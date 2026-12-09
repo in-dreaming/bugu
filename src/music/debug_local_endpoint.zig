@@ -1,11 +1,13 @@
-//! Opt-in Linux adopted-AF_UNIX provider. No listener, socket path, permissions,
+//! Opt-in local provider: adopted Linux AF_UNIX or Windows pinned named pipe.
+//! No discovery, remote listener, socket path, permissions,
 //! process creation or TCP fallback. Host tool thread only; never Control/Render.
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 pub const bridge = @import("debug_bridge.zig");
-pub const wire = @import("debug_wire_v1.zig");
+pub const wire = @import("debug_wire_v2.zig");
 const observer = bridge.observer;
+const windows_pipe = @import("debug_local_windows.zig");
 
 pub const Limits = struct {
     handshake_ms: u32 = 2000,
@@ -61,6 +63,7 @@ pub const Provider = struct {
     host: *bridge.Host,
     limits: Limits,
     fd: ?i32,
+    windows_stream: ?*windows_pipe.Stream,
     nonce: wire.Nonce,
     hello_received: bool,
     request_sequence: u64,
@@ -68,6 +71,8 @@ pub const Provider = struct {
     rx_count: usize,
     expected_request_bytes: usize,
     tx: [wire.max_response_bytes]u8,
+    details_tx: ?[]u8,
+    negotiated_details: bool,
     tx_count: usize,
     tx_offset: usize,
     tx_is_frame: bool,
@@ -81,31 +86,52 @@ pub const Provider = struct {
     last_activity_ms: u64,
     last_clock_ms: u64,
 
-    pub fn requiredBytes() !usize { return std.math.add(usize, @sizeOf(Provider), try bridge.Host.requiredBytes()); }
+    pub fn requiredBytes() !usize {
+        return std.math.add(usize, try providerAndTransportBytes(), try bridge.Host.requiredBytes());
+    }
+    pub fn requiredBytesWithDetails() !usize {
+        return std.math.add(usize, try std.math.add(usize, try providerAndTransportBytes(), wire.details_max_response_bytes), try bridge.Host.requiredBytesWithDetails());
+    }
+    fn providerAndTransportBytes() !usize {
+        return std.math.add(usize, @sizeOf(Provider), if (builtin.os.tag == .windows) @sizeOf(windows_pipe.Stream) else 0);
+    }
     pub fn create(allocator: std.mem.Allocator, max_owned_bytes: usize, limits: Limits) !*Provider {
+        return createMode(allocator, max_owned_bytes, limits, false);
+    }
+    pub fn createWithDetails(allocator: std.mem.Allocator, max_owned_bytes: usize, limits: Limits) !*Provider {
+        return createMode(allocator, max_owned_bytes, limits, true);
+    }
+    fn createMode(allocator: std.mem.Allocator, max_owned_bytes: usize, limits: Limits, enabled: bool) !*Provider {
         try limits.validate();
-        if (max_owned_bytes < try requiredBytes()) return error.ObserverBudgetExceeded;
-        const host = try bridge.Host.create(allocator, try bridge.Host.requiredBytes());
+        if (max_owned_bytes < (if (enabled) try requiredBytesWithDetails() else try requiredBytes())) return error.ObserverBudgetExceeded;
+        const host = if (enabled) try bridge.Host.createWithDetails(allocator, try bridge.Host.requiredBytesWithDetails()) else try bridge.Host.create(allocator, try bridge.Host.requiredBytes());
         errdefer host.destroy() catch unreachable;
         const self = try allocator.create(Provider);
+        errdefer allocator.destroy(self);
         @memset(std.mem.asBytes(self), 0);
         self.allocator = allocator;
+        self.details_tx = if (enabled) try allocator.alloc(u8, wire.details_max_response_bytes) else null;
         self.host = host;
         self.limits = limits;
         self.fd = null;
+        self.windows_stream = null;
         self.close_after_send = null;
         self.last_close = null;
         self.expected_request_bytes = wire.prefix_bytes;
         return self;
     }
-    pub fn storage(self: *Provider) *observer.Storage { return self.host.storage; }
-    pub fn adoptSubscription(self: *Provider, handle: observer.Handle) !void { try self.host.adopt(handle); }
+    pub fn storage(self: *Provider) *observer.Storage {
+        return self.host.storage;
+    }
+    pub fn adoptSubscription(self: *Provider, handle: observer.Handle) !void {
+        try self.host.adopt(handle);
+    }
     /// Success transfers exclusive ownership exactly once. All rejection and
     /// nonce-generation paths precede the ownership assignment. No fd flags are
     /// changed: every send/recv explicitly uses MSG_DONTWAIT (and NOSIGNAL send).
     pub fn adoptConnectedFd(self: *Provider, fd: i32, ownership: Ownership, now_ms: u64) !void {
         if (comptime builtin.os.tag != .linux) return error.UnsupportedPlatform;
-        if (self.fd != null) return error.PeerAlreadyAttached;
+        if (self.fd != null or self.windows_stream != null) return error.PeerAlreadyAttached;
         if (self.host.subscription == null) return error.StaleObserver;
         if (self.transport_loss_exhausted) return error.TransportCounterExhausted;
         try checkConnected(fd, ownership);
@@ -114,8 +140,32 @@ pub const Provider = struct {
         const got = linux.getrandom(&nonce, nonce.len, 0x0001);
         if (linux.errno(got) != .SUCCESS or got != nonce.len or std.mem.eql(u8, &nonce, &wire.zero_nonce)) return error.SessionNonceUnavailable;
         self.fd = fd; // Ownership transfer; every preceding failure is read-only.
+        self.startSession(nonce, now_ms);
+    }
+    /// Successful adoption transfers a unique pinned server Stream. Rejection
+    /// leaves it owned by caller, including any pending accept. No wire bytes
+    /// may have been read/written before adoption. Its original auth deadline
+    /// remains unchanged. A closing old stream must be drained before reconnect.
+    pub fn adoptWindowsStream(self: *Provider, stream: *windows_pipe.Stream, ownership: Ownership, now_ms: u64) !void {
+        if (comptime builtin.os.tag != .windows) return error.UnsupportedPlatform;
+        if (!ownership.exclusive_description) return error.ExclusiveOwnershipRequired;
+        if (self.fd != null or self.windows_stream != null) return error.PeerAlreadyAttached;
+        if (self.host.subscription == null) return error.StaleObserver;
+        if (self.transport_loss_exhausted) return error.TransportCounterExhausted;
+        if (!stream.server or stream.closing or stream.handle == null or stream.authenticated or stream.read_op.active or stream.write_op.active) return error.InvalidLocalPipe;
+        if (now_ms < stream.last_ms) return error.ClockRegressed;
+        const Crypto = struct {
+            extern "bcrypt" fn BCryptGenRandom(?*anyopaque, [*]u8, u32, u32) callconv(.winapi) i32;
+        };
+        var nonce: wire.Nonce = undefined;
+        if (Crypto.BCryptGenRandom(null, &nonce, nonce.len, 2) < 0 or std.mem.eql(u8, &nonce, &wire.zero_nonce)) return error.SessionNonceUnavailable;
+        self.windows_stream = stream;
+        self.startSession(nonce, now_ms);
+    }
+    fn startSession(self: *Provider, nonce: wire.Nonce, now_ms: u64) void {
         self.nonce = nonce;
         self.hello_received = false;
+        self.negotiated_details = false;
         self.request_sequence = 0;
         self.rx_count = 0;
         self.expected_request_bytes = wire.prefix_bytes;
@@ -139,9 +189,13 @@ pub const Provider = struct {
             self.accountLostFrame();
             // Linux close is attempted once. Retrying EINTR could close a reused
             // descriptor; exclusive ownership ends at this single close attempt.
-            _ = linux.close(fd);
+            if (comptime builtin.os.tag == .linux) _ = linux.close(fd);
         }
         self.fd = null;
+        if (self.windows_stream) |stream| {
+            self.accountLostFrame();
+            stream.beginClose();
+        }
         self.rx_count = 0;
         self.expected_request_bytes = wire.prefix_bytes;
         self.tx_count = 0;
@@ -150,24 +204,44 @@ pub const Provider = struct {
         self.close_after_send = null;
         self.last_close = reason;
     }
-    pub fn closePeer(self: *Provider) void { self.disconnect(.host_closed); }
+    pub fn closePeer(self: *Provider) void {
+        self.disconnect(.host_closed);
+    }
+    fn pollTransportClose(self: *Provider) bool {
+        const stream = self.windows_stream orelse return true;
+        if (!stream.closing or !stream.pollClose()) return false;
+        stream.destroy() catch return false;
+        self.windows_stream = null;
+        return true;
+    }
+    /// Cancels once and performs at most three completion polls. False retains
+    /// provider, stream, subscription and allocator custody; caller must retry.
+    pub fn pollClose(self: *Provider) bool {
+        self.closePeer();
+        return self.pollTransportClose();
+    }
     pub fn destroy(self: *Provider) !void {
         // Fail without changing the live peer if the real publisher still owns
         // storage. Caller must perform the existing guarded Control detach.
         if (self.storage().usage().publisher_attached) return error.ObserverInUse;
         self.closePeer();
+        if (!self.pollTransportClose()) return error.TransportClosePending;
         try self.host.destroy();
+        if (self.details_tx) |bytes| self.allocator.free(bytes);
         self.allocator.destroy(self);
     }
+    fn txBuffer(self: *Provider) []u8 {
+        return self.details_tx orelse &self.tx;
+    }
     fn queue(self: *Provider, kind: wire.Kind, sequence: u64, payload_bytes: usize, now_ms: u64) !void {
-        try wire.encodeEnvelope(&self.tx, .{ .kind = kind, .payload_bytes = @intCast(payload_bytes), .request_sequence = sequence, .nonce = self.nonce });
+        try wire.encodeEnvelope(self.txBuffer(), .{ .kind = kind, .payload_bytes = @intCast(payload_bytes), .request_sequence = sequence, .nonce = self.nonce });
         self.tx_count = wire.prefix_bytes + payload_bytes;
         self.tx_offset = 0;
         self.tx_started_ms = now_ms;
-        self.tx_is_frame = kind == .frame;
+        self.tx_is_frame = kind == .frame or kind == .frame_details;
     }
     fn reject(self: *Provider, envelope: wire.Envelope, reason: wire.Reject, now_ms: u64) !void {
-        var encoder: @import("sme-trace").codec.Encoder = .{ .bytes = self.tx[wire.prefix_bytes..] };
+        var encoder: @import("sme-trace").codec.Encoder = .{ .bytes = self.txBuffer()[wire.prefix_bytes..] };
         try encoder.put(@intFromEnum(reason));
         try self.queue(.rejected, envelope.request_sequence, encoder.offset, now_ms);
         self.close_after_send = .protocol;
@@ -178,11 +252,16 @@ pub const Provider = struct {
         if (!self.hello_received) {
             if (envelope.kind != .hello or !std.mem.eql(u8, &envelope.nonce, &wire.zero_nonce)) return self.reject(envelope, .unsupported_request, now_ms);
             const hello = try wire.decodeHello(payload);
-            if (wire.validateHello(hello)) |reason| return self.reject(envelope, reason, now_ms);
-            const bytes = try wire.encodeWelcome(self.tx[wire.prefix_bytes..], .{
-                .protocol_minor = wire.minor, .observer_version = observer.version, .trace_version = @import("sme-trace").schema.version,
-                .max_response_bytes = wire.max_response_bytes, .supported_sections = wire.supported_sections,
-                .subscription = self.host.subscription.?, .transport_dropped_frames = self.transport_dropped_frames,
+            if (wire.validateHelloWithDetails(hello, self.details_tx != null and self.host.storage.details_enabled)) |reason| return self.reject(envelope, reason, now_ms);
+            self.negotiated_details = hello.required_sections & wire.details_capability != 0;
+            const bytes = try wire.encodeWelcome(self.txBuffer()[wire.prefix_bytes..], .{
+                .protocol_minor = wire.minor,
+                .observer_version = observer.version,
+                .trace_version = @import("sme-trace").schema.version,
+                .max_response_bytes = if (self.negotiated_details) wire.details_max_response_bytes else wire.max_response_bytes,
+                .supported_sections = if (self.negotiated_details) wire.all_supported_sections else wire.supported_sections,
+                .subscription = self.host.subscription.?,
+                .transport_dropped_frames = self.transport_dropped_frames,
             });
             try self.queue(.welcome, envelope.request_sequence, bytes, now_ms);
             self.hello_received = true;
@@ -190,17 +269,17 @@ pub const Provider = struct {
             if (!std.mem.eql(u8, &envelope.nonce, &self.nonce)) return self.reject(envelope, .nonce, now_ms);
             if (payload.len != 0) return error.InvalidLength;
             switch (envelope.kind) {
-                .poll => switch (try self.host.poll()) {
+                .poll => switch (if (self.negotiated_details) try self.host.pollV2() else try self.host.poll()) {
                     .empty => try self.queue(.empty, envelope.request_sequence, 0, now_ms),
                     .frame => {
                         self.tx_is_frame = true; // Count a failed encode as an unsent copied frame.
                         // At most one observer copy per request. Slow writes hold
                         // only this host buffer; Control may drop its debug queue.
-                        const bytes = try wire.encodeFrame(self.tx[wire.prefix_bytes..], &self.host.frame, self.transport_dropped_frames);
-                        try self.queue(.frame, envelope.request_sequence, bytes, now_ms);
+                        const bytes = if (self.negotiated_details) try wire.encodeFrameDetails(self.txBuffer()[wire.prefix_bytes..], &self.host.frame, self.host.details_publication.?, if (self.host.details_publication.?.sample_state == .sampled) self.host.details.? else null, self.transport_dropped_frames) else try wire.encodeFrame(self.txBuffer()[wire.prefix_bytes..], &self.host.frame, self.transport_dropped_frames);
+                        try self.queue(if (self.negotiated_details) .frame_details else .frame, envelope.request_sequence, bytes, now_ms);
                     },
                     .closed => |footer| {
-                        const bytes = try wire.encodeFooter(self.tx[wire.prefix_bytes..], footer, self.transport_dropped_frames);
+                        const bytes = try wire.encodeFooter(self.txBuffer()[wire.prefix_bytes..], footer, self.transport_dropped_frames);
                         try self.queue(.closed, envelope.request_sequence, bytes, now_ms);
                         self.close_after_send = .runtime_closed;
                     },
@@ -214,44 +293,135 @@ pub const Provider = struct {
         }
         self.request_sequence = envelope.request_sequence;
     }
+    /// Test-only memory transport drives the exact production request handler.
+    /// It supplies no runtime facts and does not claim socket/authentication QA.
+    pub const Testing = if (builtin.is_test) struct {
+        pub fn exchange(self: *Provider, message: []const u8, nonce: wire.Nonce, now_ms: u64) ![]const u8 {
+            if (self.fd != null or self.windows_stream != null or self.host.subscription == null or self.tx_count != 0) return error.InvalidState;
+            if (message.len < wire.prefix_bytes or message.len > self.rx.len) return error.MessageTooLarge;
+            const envelope = try wire.decodeEnvelope(message[0..wire.prefix_bytes], wire.max_request_bytes);
+            if (message.len != wire.prefix_bytes + envelope.payload_bytes) return error.InvalidLength;
+            if (!self.hello_received) {
+                if (std.mem.eql(u8, &nonce, &wire.zero_nonce)) return error.StaleSession;
+                self.nonce = nonce;
+            }
+            @memcpy(self.rx[0..message.len], message);
+            self.rx_count = message.len;
+            try self.request(envelope, now_ms);
+            const result = self.txBuffer()[0..self.tx_count];
+            self.rx_count = 0;
+            self.tx_count = 0;
+            self.tx_offset = 0;
+            self.tx_is_frame = false;
+            return result;
+        }
+    } else struct {};
     /// One bounded nonblocking send OR recv syscall, and at most one request/
     /// observer poll per call. Host supplies a monotonic millisecond clock. All
     /// deadlines are absolute per operation, so trickled bytes cannot extend them.
     pub fn step(self: *Provider, now_ms: u64) !Step {
-        if (comptime builtin.os.tag != .linux) return error.UnsupportedPlatform;
-        const fd = self.fd orelse return .no_peer;
-        if (now_ms < self.last_clock_ms) { self.disconnect(.clock_regressed); return error.ClockRegressed; }
-        self.last_clock_ms = now_ms;
-        if (!self.hello_received and now_ms - self.session_started_ms >= self.limits.handshake_ms) { self.disconnect(.handshake_timeout); return .disconnected; }
-        if (self.tx_count != 0) {
-            if (now_ms - self.tx_started_ms >= self.limits.write_ms) { self.disconnect(.write_timeout); return .disconnected; }
-            const count = @min(self.tx_count - self.tx_offset, self.limits.bytes_per_step);
-            const sent = linux.sendto(fd, self.tx[self.tx_offset..].ptr, count, linux.MSG.DONTWAIT | linux.MSG.NOSIGNAL, null, 0);
-            switch (linux.errno(sent)) {
-                .AGAIN, .INTR => return .would_block,
-                .SUCCESS => {},
-                else => { self.disconnect(.io_failure); return .disconnected; },
+        if (comptime builtin.os.tag != .linux and builtin.os.tag != .windows) return error.UnsupportedPlatform;
+        if (self.windows_stream) |stream| {
+            if (stream.closing) {
+                _ = self.pollTransportClose();
+                return .disconnected;
             }
-            if (sent == 0) { self.disconnect(.io_failure); return .disconnected; }
+        }
+        if (self.fd == null and self.windows_stream == null) return .no_peer;
+        if (now_ms < self.last_clock_ms) {
+            self.disconnect(.clock_regressed);
+            return error.ClockRegressed;
+        }
+        self.last_clock_ms = now_ms;
+        if (!self.hello_received and now_ms - self.session_started_ms >= self.limits.handshake_ms) {
+            self.disconnect(.handshake_timeout);
+            return .disconnected;
+        }
+        if (self.tx_count != 0) {
+            if (now_ms - self.tx_started_ms >= self.limits.write_ms) {
+                self.disconnect(.write_timeout);
+                return .disconnected;
+            }
+            const count = @min(self.tx_count - self.tx_offset, self.limits.bytes_per_step);
+            const sent: usize = if (comptime builtin.os.tag == .windows) blk: {
+                const stream = self.windows_stream.?;
+                if (!stream.write_op.active) {
+                    stream.beginWrite(self.txBuffer()[self.tx_offset..][0..count], now_ms) catch {
+                        self.disconnect(.io_failure);
+                        return .disconnected;
+                    };
+                    return .writing;
+                }
+                break :blk (stream.pollWrite(now_ms) catch {
+                    self.disconnect(.io_failure);
+                    return .disconnected;
+                }) orelse return .would_block;
+            } else blk: {
+                const result = linux.sendto(self.fd.?, self.txBuffer()[self.tx_offset..].ptr, count, linux.MSG.DONTWAIT | linux.MSG.NOSIGNAL, null, 0);
+                switch (linux.errno(result)) {
+                    .AGAIN, .INTR => return .would_block,
+                    .SUCCESS => {},
+                    else => {
+                        self.disconnect(.io_failure);
+                        return .disconnected;
+                    },
+                }
+                break :blk result;
+            };
+            if (sent == 0) {
+                self.disconnect(.io_failure);
+                return .disconnected;
+            }
             self.tx_offset += sent;
             if (self.tx_offset != self.tx_count) return .writing;
             self.tx_count = 0;
             self.tx_offset = 0;
             self.tx_is_frame = false;
             self.last_activity_ms = now_ms;
-            if (self.close_after_send) |reason| { self.disconnect(reason); return .disconnected; }
+            if (self.close_after_send) |reason| {
+                self.disconnect(reason);
+                return .disconnected;
+            }
             return .response_sent;
         }
-        if (self.rx_count > 0 and now_ms - self.partial_started_ms >= self.limits.partial_request_ms) { self.disconnect(.partial_request_timeout); return .disconnected; }
-        if (self.rx_count == 0 and now_ms - self.last_activity_ms >= self.limits.idle_ms) { self.disconnect(.idle_timeout); return .disconnected; }
-        const count = @min(self.expected_request_bytes - self.rx_count, self.limits.bytes_per_step);
-        const received = linux.recvfrom(fd, self.rx[self.rx_count..].ptr, count, linux.MSG.DONTWAIT, null, null);
-        switch (linux.errno(received)) {
-            .AGAIN, .INTR => return .would_block,
-            .SUCCESS => {},
-            else => { self.disconnect(.io_failure); return .disconnected; },
+        if (self.rx_count > 0 and now_ms - self.partial_started_ms >= self.limits.partial_request_ms) {
+            self.disconnect(.partial_request_timeout);
+            return .disconnected;
         }
-        if (received == 0) { self.disconnect(.peer_eof); return .disconnected; }
+        if (self.rx_count == 0 and now_ms - self.last_activity_ms >= self.limits.idle_ms) {
+            self.disconnect(.idle_timeout);
+            return .disconnected;
+        }
+        const count = @min(self.expected_request_bytes - self.rx_count, self.limits.bytes_per_step);
+        const received: usize = if (comptime builtin.os.tag == .windows) blk: {
+            const stream = self.windows_stream.?;
+            if (!stream.connected) {
+                _ = stream.pollAccept(now_ms) catch {
+                    self.disconnect(.io_failure);
+                    return .disconnected;
+                };
+                return .would_block;
+            }
+            break :blk (stream.pollRead(self.rx[self.rx_count..][0..count], now_ms) catch {
+                self.disconnect(.io_failure);
+                return .disconnected;
+            }) orelse return .would_block;
+        } else blk: {
+            const result = linux.recvfrom(self.fd.?, self.rx[self.rx_count..].ptr, count, linux.MSG.DONTWAIT, null, null);
+            switch (linux.errno(result)) {
+                .AGAIN, .INTR => return .would_block,
+                .SUCCESS => {},
+                else => {
+                    self.disconnect(.io_failure);
+                    return .disconnected;
+                },
+            }
+            break :blk result;
+        };
+        if (received == 0) {
+            self.disconnect(.peer_eof);
+            return .disconnected;
+        }
         if (self.rx_count == 0) self.partial_started_ms = now_ms;
         self.rx_count += received;
         if (self.rx_count < wire.prefix_bytes) return .receiving;

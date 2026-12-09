@@ -131,8 +131,13 @@ pub fn stronger(_: void, a: Candidate, b: Candidate) bool {
     return a.instance_id < b.instance_id;
 }
 pub fn plan(profile: VoiceCapacityProfile, frame: u64, candidates: []const Candidate, occupied_other_real: u16) Error!Plan {
+    return planWithOccupancy(profile, frame, candidates, occupied_other_real, 0);
+}
+/// Scope-local decisions/counts; both foreign reservation classes are immutable
+/// occupied capacity. Required/available refusal facts use global capacity.
+pub fn planWithOccupancy(profile: VoiceCapacityProfile, frame: u64, candidates: []const Candidate, occupied_other_real: u16, occupied_other_virtual: u16) Error!Plan {
     try profile.validate();
-    if (candidates.len > max_logical or occupied_other_real > profile.max_real_voices) return error.VoiceBudgetExceeded;
+    if (candidates.len > max_logical or occupied_other_real > profile.max_real_voices or occupied_other_virtual > profile.max_virtual_voices) return error.VoiceBudgetExceeded;
     var ordered: [max_logical]Candidate = undefined;
     @memcpy(ordered[0..candidates.len], candidates);
     for (candidates, 0..) |v, i| {
@@ -173,10 +178,11 @@ pub fn plan(profile: VoiceCapacityProfile, frame: u64, candidates: []const Candi
             }
         }
         if (d.to == .virtual) {
-            if (result.virtual == profile.max_virtual_voices) {
+            const total_virtual = @as(u32, occupied_other_virtual) + result.virtual;
+            if (total_virtual >= profile.max_virtual_voices) {
                 d.to = .stolen;
                 d.reason = .virtual_capacity;
-                d.required = result.virtual + 1;
+                d.required = total_virtual + 1;
                 d.available = profile.max_virtual_voices;
             } else result.virtual += 1;
         }

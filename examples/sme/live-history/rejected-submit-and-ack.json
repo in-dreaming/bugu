@@ -1,0 +1,39 @@
+{
+  "auto_events": false,
+  "actions": [
+    {
+      "kind": "ack",
+      "command_id": 18446744073709551615
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "close"
+    }
+  ]
+}

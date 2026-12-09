@@ -1,0 +1,61 @@
+/** Genuine kit CLI -> HTTP saved Build/export -> recipient CLI replay.
+ * 14 native calls: two producers (4 ordinary + 5 Cue), three successful consumers,
+ * one malformed-bank rejection, one signal cancellation. No retry or compilation.
+ * node ... FRESH_ROOT KIT_ROOT RETAINED_TEMPO_ZIP EXPECTED_TEMPO_SHA
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {sha256,scanTree} from '../safety.ts';
+import {storedZip} from '../portable_export.ts';
+import {inspectRuntimeHandoff} from '../runtime_handoff.ts';
+const [root,kit,tempo,tempoHash]=process.argv.slice(2);assert.ok(root&&kit&&tempo&&tempoHash);await fs.mkdir(root,{mode:0o700});
+const persist=(name,value)=>fs.writeFile(path.join(root,name+'.json'),JSON.stringify(value,null,2)+'\n');
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const readJson=async p=>JSON.parse(await fs.readFile(p,'utf8'));
+const kitBefore=await scanTree(kit,256*1024*1024),originalTempo=await fs.readFile(tempo);assert.equal(sha256(originalTempo),tempoHash);
+const inputKitManifest=await readJson(path.join(kit,'manifest.json')),tempoInspection=inspectRuntimeHandoff(originalTempo,tempoHash,inputKitManifest.executables.runtimeV3);
+assert.equal(tempoInspection.profile,'bounded_directed_constant_tempo_v1');assert.equal(tempoInspection.routeMode,'custom');assert.ok(new Set(tempoInspection.stateIds).size<tempoInspection.stateIds.length);
+let tempoManifest;for(let p=0;originalTempo.readUInt32LE(p)===0x04034b50;){const length=originalTempo.readUInt16LE(p+26),size=originalTempo.readUInt32LE(p+22),name=originalTempo.subarray(p+30,p+30+length).toString(),start=p+30+length;if(name==='bundle/manifest.json')tempoManifest=JSON.parse(originalTempo.subarray(start,start+size));p=start+size;}assert.equal(tempoManifest.constant_tempo.bpm,128);
+const events=[],owners=[],commands=[];
+const observer=path.join(root,'observe.mjs');await fs.writeFile(observer,`import cp from 'node:child_process';import {syncBuiltinESMExports} from 'node:module';import fs from 'node:fs';const original=cp.spawn;cp.spawn=function(command,args,options){const child=original.apply(this,arguments);const emit=x=>fs.appendFileSync(process.env.BUGU_HANDOFF_TRACE,JSON.stringify(x)+'\\n');child.once('spawn',()=>{emit({type:'spawn',pid:child.pid,command,argc:args.length});if(process.env.BUGU_HANDOFF_CANCEL==='1')process.kill(process.pid,'SIGTERM');});child.once('close',(code,signal)=>{const absent=p=>{try{process.kill(p,0);return false;}catch(e){return e.code==='ESRCH';}};emit({type:'close',pid:child.pid,code,signal,processAbsent:absent(child.pid),groupAbsent:absent(-child.pid)});});return child;};syncBuiltinESMExports();\n`);
+async function cli(label,args,{cancel=false,owner=false}={}){
+ const trace=path.join(root,label+'-native.jsonl');await fs.writeFile(trace,'');const child=spawn(process.execPath,['--import='+observer,path.join(kit,'kit.mjs'),...args],{stdio:['ignore','pipe','pipe'],env:{...process.env,BUGU_HANDOFF_TRACE:trace,...(cancel?{BUGU_HANDOFF_CANCEL:'1'}:{})}});
+ let stdout='',stderr='';child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);const closed=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',(code,signal)=>resolve({code,signal}));});
+ const context={child,closed,get stdout(){return stdout;},async finish(){const result=await closed;await fs.writeFile(path.join(root,label+'.stdout.log'),stdout);await fs.writeFile(path.join(root,label+'.stderr.log'),stderr);const rows=(await fs.readFile(trace,'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);const spawned=rows.filter(x=>x.type==='spawn'),ended=rows.filter(x=>x.type==='close');assert.deepEqual(spawned.map(x=>x.pid),ended.map(x=>x.pid));assert.ok(ended.every(x=>x.processAbsent&&x.groupAbsent));for(const row of spawned)assert.equal(row.command,path.join(kit,'bin',path.basename(row.command)));events.push(...rows);const record={label,args:args.map(x=>x.startsWith('/')?path.basename(x):x),...result,nativeCalls:spawned.length};commands.push(record);await persist('commands',commands);await persist('events',events);return {...result,stdout,stderr,rows};}};
+ if(owner)return context;return context.finish();
+}
+async function api(c,url,body){const res=await fetch(c.origin+url,{method:body?'POST':'GET',headers:{'X-Bugu-Token':c.token,...(body?{'Content-Type':'application/json',Origin:c.origin}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});const v=await res.json();assert.equal(res.status,body?202:200,JSON.stringify(v));return v;}
+async function operation(c,url,body){const {operationId}=await api(c,url,body);const until=Date.now()+600000;while(Date.now()<until){const r=await api(c,'/api/operations/'+operationId);if(r.status!=='running'&&r.receiptStatus!=='pending'){await persist(c.profile+'-'+operationId,r);assert.equal(r.status,'succeeded',JSON.stringify(r));assert.equal(r.receiptStatus,'persisted');return r;}await delay(50);}throw Error('Observer deadline; preserve owner.');}
+const archives=[];
+try{
+ for(const profile of ['ordinary','cue']){
+  const workspace=path.join(root,profile+'-workspace');assert.equal((await cli(profile+'-init',['init',workspace])).code,0);assert.equal((await cli(profile+'-check',['check',workspace])).code,0);
+  const owner=await cli(profile+'-owner',['start',workspace],{owner:true});owners.push(owner);const until=Date.now()+30000;let handoff;
+  while(Date.now()<until){const match=/Private launch handoff: (.+)\n/.exec(owner.stdout);if(match){handoff=await readJson(match[1]);break;}await delay(50);}assert.ok(handoff,'Kit start did not publish handoff');const c={profile,origin:handoff.origin,token:new URL(handoff.url).hash.slice(7)};
+  const bootstrap=await api(c,'/api/bootstrap');assert.ok(bootstrap.projects.some(p=>p.id===profile));
+  let s=(await operation(c,'/api/sessions',{requestId:'open',projectId:profile})).session;
+  const route=profile==='cue'?{stateIds:['tension','combat','dialogue','explore'],expectedSourceSha256:s.draft.draft_sha256,expectedPolicySha256:s.draft.policy_sha256}:undefined;
+  if(profile==='cue'){assert.ok(s.draft.cue_timing.states.every(x=>x.frame%256!==0));assert.equal(new Set(s.draft.cue_timing.states.map(x=>x.frame)).size,4);}
+  s=(await operation(c,`/api/sessions/${s.id}/build`,{requestId:'build',expectedRevision:s.revision,...(route?{route}:{})})).session;
+  const r=await operation(c,`/api/sessions/${s.id}/export-runtime`,{requestId:'export',expectedRevision:s.revision,artifactId:s.artifact.id,expectedSourceSha256:s.draft.draft_sha256,expectedPolicySha256:s.draft.policy_sha256}),a=r.runtimeExport;
+  const res=await fetch(c.origin+a.url,{headers:{'X-Bugu-Token':c.token},signal:AbortSignal.timeout(15000)});assert.equal(res.status,200);const b=Buffer.from(await res.arrayBuffer());assert.equal(sha256(b),a.sha256);const archive=path.join(root,profile+'.zip');await fs.writeFile(archive,b);archives.push({profile,path:archive,sha256:a.sha256,artifact:a});
+  owner.child.kill('SIGTERM');const done=await owner.finish();owner.done=true;assert.equal(done.code,0);assert.equal(done.rows.filter(x=>x.type==='spawn').length,profile==='ordinary'?4:5);assert.equal(done.stdout.includes(c.token),false);
+ }
+ const copiedTempo=path.join(root,'tempo128.zip');await fs.writeFile(copiedTempo,originalTempo);archives.push({profile:'tempo128',path:copiedTempo,sha256:tempoHash});await persist('archives',archives);
+ for(const a of archives){const checked=await cli(a.profile+'-inspect',['inspect-handoff',a.path,a.sha256]);assert.equal(checked.code,0,checked.stderr);assert.equal(checked.rows.length,0);const inspection=JSON.parse(checked.stdout);assert.equal(inspection.nativeExecuted,false);
+  const out=path.join(root,a.profile+'-reproduced'),rendered=await cli(a.profile+'-reproduce',['reproduce-handoff',a.path,a.sha256,out]);assert.equal(rendered.code,0,rendered.stderr);assert.equal(rendered.rows.filter(x=>x.type==='spawn').length,1);
+  const receipt=await readJson(path.join(out,'success.json'));assert.equal(receipt.result,'passed');assert.equal(receipt.archiveSha256,a.sha256);assert.equal(receipt.kitManifestSha256,sha256(await fs.readFile(path.join(kit,'manifest.json'))));assert.equal(sha256(await fs.readFile(path.join(out,'render/output.wav'))),inspection.previewSha256);assert.equal(receipt.wav.bytes,inspection.previewBytes);assert.equal((await fs.stat(out)).mode&0o777,0o700);
+  const repeated=await cli(a.profile+'-existing-refusal',['reproduce-handoff',a.path,a.sha256,out]);assert.equal(repeated.code,1);assert.equal(repeated.rows.length,0);assert.deepEqual(await readJson(path.join(out,'success.json')),receipt);
+ }
+ // Repackage only an owned derivative. Structural hashes stay consistent, native
+ // bank semantics must reject it. Original downloaded input is never modified.
+ const input=await fs.readFile(archives[0].path),entries=[];let p=0;while(input.readUInt32LE(p)===0x04034b50){const length=input.readUInt16LE(p+26),size=input.readUInt32LE(p+22),name=input.subarray(p+30,p+30+length).toString(),start=p+30+length;entries.push({path:name.endsWith('/')?name.slice(0,-1):name,directory:name.endsWith('/'),data:Buffer.from(input.subarray(start,start+size))});p=start+size;}
+ const by=n=>entries.find(e=>e.path===n);by('bundle/bank.smebank').data[0]^=255;const manifest=JSON.parse(by('bundle/manifest.json').data);manifest.bank.sha256=sha256(by('bundle/bank.smebank').data);by('bundle/manifest.json').data=Buffer.from(JSON.stringify(manifest)+'\n');
+ const h=JSON.parse(by('handoff.json').data);h.bundle.bankSha256=manifest.bank.sha256;h.bundle.manifestSha256=sha256(by('bundle/manifest.json').data);const digest=(await import('node:crypto')).createHash('sha256');for(const e of entries.filter(e=>e.path.startsWith('bundle/')&&!e.directory).sort((a,b)=>a.path<b.path?-1:1)){digest.update(JSON.stringify([e.path.slice(7),'file'])+'\n');digest.update(sha256(e.data));}h.bundle.treeSha256=digest.digest('hex');h.inventory=entries.filter(e=>e.path!=='handoff.json').map(e=>({path:e.path,kind:e.directory?'directory':'file',bytes:e.data.length,sha256:sha256(e.data)}));by('handoff.json').data=Buffer.from(JSON.stringify(h)+'\n');const bad=storedZip(entries),badPath=path.join(root,'bad-bank.zip');await fs.writeFile(badPath,bad);
+ assert.equal((await cli('bad-bank-inspect',['inspect-handoff',badPath,sha256(bad)])).code,0);const badOutput=path.join(root,'bad-bank-output'),badResult=await cli('bad-bank-reproduce',['reproduce-handoff',badPath,sha256(bad),badOutput]);assert.equal(badResult.code,1);assert.equal(badResult.rows.filter(x=>x.type==='spawn').length,1);await assert.rejects(fs.stat(path.join(badOutput,'success.json')),{code:'ENOENT'});assert.equal((await readJson(path.join(badOutput,'failure.json'))).result,'failed');
+ const cancelOut=path.join(root,'cancelled-output'),cancelled=await cli('cancelled',['reproduce-handoff',archives[0].path,archives[0].sha256,cancelOut],{cancel:true});assert.equal(cancelled.code,1);assert.equal(cancelled.rows.filter(x=>x.type==='spawn').length,1);await assert.rejects(fs.stat(path.join(cancelOut,'success.json')),{code:'ENOENT'});assert.equal((await readJson(path.join(cancelOut,'failure.json'))).result,'cancelled');
+ assert.deepEqual(await scanTree(kit,256*1024*1024),kitBefore);assert.deepEqual(await fs.readFile(tempo),originalTempo);assert.equal(events.filter(x=>x.type==='spawn').length,14);
+ await persist('report',{result:'passed',nativeCalls:14,profiles:archives.map(a=>a.profile),actualKitEntry:true,actualHttpExports:2,retainedTempoExport:true,exactWavReproductions:3,nativeBadBankRejected:true,signalCancellationCleaned:true,kitAndOriginalInputUnchanged:true,limitations:['Same host only','No browser/device or independent PCM qualification']});console.log('PASS: actual kit export, inspect, reproduce, native rejection and cancellation; 14 native calls.');
+}catch(error){await persist('failure',{error:String(error),stack:error.stack,nativeCalls:events.filter(x=>x.type==='spawn').length});throw error;}finally{for(const owner of owners)if(!owner.done){owner.child.kill('SIGTERM');await owner.finish();owner.done=true;}await persist('cleanup',{ownersClosed:true,count:owners.length});}

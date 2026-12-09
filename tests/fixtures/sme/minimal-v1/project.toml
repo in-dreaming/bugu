@@ -1,0 +1,687 @@
+schema="bugu.music.source/v1"
+generation=1
+initial_state="explore"
+profile="base"
+[[strings]]
+id="strings-0"
+value="resident-silence"
+[[strings]]
+id="strings-1"
+value="stream-silence"
+[[strings]]
+id="strings-2"
+value="explore"
+[[strings]]
+id="strings-3"
+value="intensity"
+[[strings]]
+id="strings-4"
+value="dialogue"
+[[strings]]
+id="strings-5"
+value="silence-theme"
+[[strings]]
+id="strings-6"
+value="resident-segment"
+[[strings]]
+id="strings-7"
+value="stream-segment"
+[[strings]]
+id="strings-8"
+value="fixed-selector"
+[[strings]]
+id="strings-9"
+value="resident-layer"
+[[strings]]
+id="strings-10"
+value="stream-layer"
+[[strings]]
+id="strings-11"
+value="self-transition"
+[[strings]]
+id="strings-12"
+value="tempo"
+[[strings]]
+id="strings-13"
+value="resident-entry"
+[[strings]]
+id="strings-14"
+value="resident-exit"
+[[strings]]
+id="strings-15"
+value="stream-entry"
+[[strings]]
+id="strings-16"
+value="stream-exit"
+[[strings]]
+id="strings-17"
+value="fill"
+[[strings]]
+id="strings-18"
+value="stinger"
+[[strings]]
+id="strings-19"
+value="true"
+[[strings]]
+id="strings-20"
+value="gain"
+[[strings]]
+id="strings-21"
+value="master"
+[[strings]]
+id="strings-22"
+value="dialogue-bus"
+[[strings]]
+id="strings-23"
+value="duck"
+[[strings]]
+id="strings-24"
+value="acoustic"
+[[strings]]
+id="strings-25"
+value="base"
+[[sounds]]
+id="resident-silence"
+source="silence-mono-48k.f32le"
+codec="codecs-0"
+import_report="import_reports-0"
+quality_report="quality_reports-0"
+storage="resident"
+layout="mono"
+channels=1
+channel_mask=4
+sample_rate_hz=48000
+frames=960
+blob_offset=0
+blob_length=3840
+audio_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+normalized_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+chunks={first=0, count=0}
+seeks={first=0, count=0}
+[[sounds]]
+id="stream-silence"
+source="silence-mono-48k.f32le"
+codec="codecs-1"
+import_report="import_reports-1"
+quality_report="quality_reports-1"
+encoded_quality_report="quality_reports-2"
+storage="streaming"
+layout="mono"
+channels=1
+channel_mask=4
+sample_rate_hz=48000
+frames=960
+blob_offset=3840
+blob_length=476
+audio_hash=[135, 30, 13, 171, 97, 158, 71, 64, 66, 12, 96, 202, 198, 114, 163, 105, 82, 32, 25, 164, 65, 226, 130, 231, 11, 152, 147, 108, 214, 235, 173, 20]
+normalized_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+chunks={first=0, count=1}
+seeks={first=0, count=1}
+[[states]]
+id="explore"
+theme="silence-theme"
+selector="fixed-selector"
+required=true
+minimum_hold_bars=0
+cooldown_bars=0
+hysteresis_bars=0
+[[parameters]]
+id="intensity"
+minimum=0
+maximum=1
+initial=0
+attack_frames=0
+release_frames=0
+[[contexts]]
+id="dialogue"
+kind="boolean"
+initial_integer=0
+initial_scalar=0
+initial_id=0
+[[themes]]
+id="silence-theme"
+initial_segment="resident-segment"
+[[segments]]
+id="resident-segment"
+theme="silence-theme"
+tempo="tempo"
+layers={first=0, count=1}
+cues={first=0, count=2}
+frames=960
+loop_start=0
+loop_end=960
+pickup_ticks=0
+emergency=false
+storage="resident"
+decoded_bytes=3840
+harmony=0
+phrase=0
+energy=0
+[[segments]]
+id="stream-segment"
+theme="silence-theme"
+tempo="tempo"
+layers={first=1, count=1}
+cues={first=2, count=2}
+frames=960
+loop_start=0
+loop_end=960
+pickup_ticks=0
+emergency=false
+storage="streaming"
+decoded_bytes=3840
+harmony=0
+phrase=0
+energy=0
+[[selectors]]
+id="fixed-selector"
+kind="fixed"
+candidates={first=0, count=1}
+no_repeat_window=0
+history_capacity=0
+exhaustion="reject"
+[[layers]]
+id="resident-layer"
+segment="resident-segment"
+sound="resident-silence"
+bus="master"
+gain_curve="gain"
+gain_db=0
+required=true
+drop_rank=0
+source_start=0
+[[layers]]
+id="stream-layer"
+segment="stream-segment"
+sound="stream-silence"
+bus="master"
+gain_curve="gain"
+gain_db=0
+required=true
+drop_rank=0
+source_start=0
+[[transitions]]
+id="self-transition"
+from="explore"
+to="explore"
+condition="true"
+selector="fixed-selector"
+source_exit="resident-exit"
+target_entry="resident-entry"
+fill="fill"
+sync="next_bar"
+fade_ticks=0
+minimum_hold_bars=0
+priority=0
+specificity=0
+authored_order=0
+fallback="reject"
+compatibility=0
+harmony=0
+phrase=0
+energy=0
+[[tempos]]
+id="tempo"
+ppq=960
+spans={first=0, count=1}
+beats={first=0, count=1}
+bars={first=0, count=1}
+anchors={first=0, count=2}
+total_ticks=320
+total_frames=960
+beat_unit="quarter_note"
+ramp_domain="seconds"
+rounding="nearest_ties_even"
+pickup_ticks=0
+loop_present=false
+loop_start_tick=0
+loop_end_tick=0
+meters={first=0, count=1}
+queries={first=0, count=1}
+[[cues]]
+id="resident-entry"
+segment="resident-segment"
+kind="entry"
+tick=0
+frame=0
+harmony=0
+phrase=0
+energy=0
+[[cues]]
+id="resident-exit"
+segment="resident-segment"
+kind="exit"
+tick=320
+frame=960
+harmony=0
+phrase=0
+energy=0
+[[cues]]
+id="stream-entry"
+segment="stream-segment"
+kind="fill_entry"
+tick=0
+frame=0
+harmony=0
+phrase=0
+energy=0
+[[cues]]
+id="stream-exit"
+segment="stream-segment"
+kind="fill_exit"
+tick=320
+frame=960
+harmony=0
+phrase=0
+energy=0
+[[fills]]
+id="fill"
+source_exit="resident-exit"
+target_entry="resident-entry"
+steps={first=0, count=1}
+[[stingers]]
+id="stinger"
+segment="resident-segment"
+cue="resident-entry"
+sync="next_beat"
+protected=true
+duck_preset="duck"
+[[logic]]
+id="true"
+instructions={first=0, count=2}
+stack_limit=64
+[[curves]]
+id="gain"
+points={first=0, count=2}
+[[buses]]
+id="master"
+gain_db=0
+sends={first=0, count=0}
+layout="mono"
+channel_mask=4
+[[buses]]
+id="dialogue-bus"
+parent="master"
+gain_db=0
+sends={first=0, count=1}
+layout="mono"
+channel_mask=4
+[[sidechains]]
+id="duck"
+source_bus="dialogue-bus"
+target_bus="master"
+threshold_db=-18
+ratio=4
+attack_frames=480
+release_frames=4800
+window_frames=480
+lookahead_frames=0
+max_attenuation_db=12
+[[acoustic_profiles]]
+id="acoustic"
+parameter="intensity"
+mapping_curve="gain"
+minimum=0
+maximum=1
+smoothing_frames=480
+[[platforms]]
+id="base"
+resident_limit_bytes=16777216
+max_bank_bytes=268435456
+max_blob_bytes=201326592
+max_chunk_bytes=4194304
+max_table_records=65536
+max_grid_entries=1048576
+max_tempo_spans=65536
+max_logic_instructions=4096
+max_logic_stack=64
+max_planner_phases=64
+max_planner_candidates=4096
+profile_hash=[124, 134, 44, 139, 52, 38, 0, 29, 225, 56, 215, 52, 194, 18, 34, 39, 139, 142, 71, 80, 60, 182, 227, 215, 225, 135, 223, 79, 201, 99, 157, 36]
+[[codecs]]
+id="codecs-0"
+kind="pcm_f32le"
+version=1
+pre_skip=0
+end_trim=0
+channel_mapping_family=0
+stream_count=1
+coupled_count=0
+channel_mapping=[0, 0, 0, 0, 0, 0, 0, 0]
+encoder_hash=[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[[codecs]]
+id="codecs-1"
+kind="ogg_opus"
+version=1
+pre_skip=312
+end_trim=648
+channel_mapping_family=0
+stream_count=1
+coupled_count=0
+channel_mapping=[0, 0, 0, 0, 0, 0, 0, 0]
+encoder_hash=[91, 28, 216, 110, 22, 174, 24, 205, 230, 35, 113, 119, 49, 32, 212, 110, 148, 193, 203, 74, 180, 153, 37, 140, 85, 37, 2, 253, 17, 243, 102, 142]
+[[chunks]]
+id="chunks-0"
+sound="stream-silence"
+byte_offset=0
+byte_length=476
+first_frame=0
+frame_count=960
+hash=[135, 30, 13, 171, 97, 158, 71, 64, 66, 12, 96, 202, 198, 114, 163, 105, 82, 32, 25, 164, 65, 226, 130, 231, 11, 152, 147, 108, 214, 235, 173, 20]
+[[seeks]]
+id="seeks-0"
+sound="stream-silence"
+logical_frame=0
+page_byte_offset=127
+granule_position=1272
+packet_byte_offset=156
+recovery_byte_offset=156
+preroll_frames=0
+discard_frames=312
+stream_serial=1397572865
+link_id=0
+[[candidates]]
+id="candidates-0"
+segment="resident-segment"
+weight=1
+authored_order=0
+[[fill_steps]]
+id="fill_steps-0"
+segment="stream-segment"
+entry="stream-entry"
+exit="stream-exit"
+[[tempo_spans]]
+id="tempo_spans-0"
+start_tick=0
+end_tick=320
+start_frame=0
+end_frame=960
+start_milli_bpm=1000000
+end_milli_bpm=1000000
+curve="constant"
+numerator=4
+denominator=4
+groups={first=0, count=4}
+[[beats]]
+id="beats-0"
+tick=0
+frame=0
+ordinal=0
+span="tempo_spans-0"
+[[bars]]
+id="bars-0"
+tick=0
+frame=0
+ordinal=0
+span="tempo_spans-0"
+[[anchors]]
+id="anchors-0"
+tick=0
+frame=0
+[[anchors]]
+id="anchors-1"
+tick=320
+frame=960
+[[beat_groups]]
+id="beat_groups-0"
+value=1
+[[beat_groups]]
+id="beat_groups-1"
+value=1
+[[beat_groups]]
+id="beat_groups-2"
+value=1
+[[beat_groups]]
+id="beat_groups-3"
+value=1
+[[instructions]]
+id="instructions-0"
+op="push_bool"
+integer=1
+number=0
+unsigned=0
+[[instructions]]
+id="instructions-1"
+op="return_bool"
+integer=1
+number=0
+unsigned=0
+[[curve_points]]
+id="curve_points-0"
+position=0
+value=0
+[[curve_points]]
+id="curve_points-1"
+position=1
+value=1
+[[bus_sends]]
+id="bus_sends-0"
+target="master"
+gain_db=0
+[[import_policies]]
+id="import_policies-0"
+version=1
+target_sample_rate=48000
+src_algorithm=1396851505
+src_version=1
+coefficients_hash=[132, 213, 86, 96, 246, 63, 239, 78, 46, 130, 158, 199, 224, 49, 58, 243, 53, 17, 238, 58, 80, 120, 119, 231, 96, 229, 38, 231, 89, 100, 10, 68]
+policy_hash=[48, 108, 214, 231, 122, 216, 246, 213, 130, 189, 125, 57, 164, 205, 69, 241, 9, 44, 129, 73, 88, 53, 26, 237, 189, 47, 77, 255, 81, 172, 92, 12]
+quality_policy_hash=[157, 135, 213, 231, 224, 180, 110, 73, 245, 94, 254, 235, 173, 220, 76, 210, 172, 33, 99, 50, 251, 16, 201, 140, 224, 83, 40, 148, 62, 120, 218, 222]
+[[import_reports]]
+id="import_reports-0"
+version=1
+policy="import_policies-0"
+source_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+normalized_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+source_format="pcm_f32le"
+source_sample_rate=48000
+target_sample_rate=48000
+channels=1
+layout="mono"
+channel_mask=4
+source_frames=960
+target_frames=960
+src_algorithm=1396851505
+src_version=1
+coefficients_hash=[132, 213, 86, 96, 246, 63, 239, 78, 46, 130, 158, 199, 224, 49, 58, 243, 53, 17, 238, 58, 80, 120, 119, 231, 96, 229, 38, 231, 89, 100, 10, 68]
+bypass=true
+opus_input_rate_hint_present=false
+opus_input_rate_hint=0
+loop_present=true
+source_loop_start=0
+source_loop_end=960
+target_loop_start=0
+target_loop_end=960
+loop_play_count=0
+remaps={first=0, count=3}
+verdict="pass"
+[[import_reports]]
+id="import_reports-1"
+version=1
+policy="import_policies-0"
+source_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+normalized_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+source_format="pcm_f32le"
+source_sample_rate=48000
+target_sample_rate=48000
+channels=1
+layout="mono"
+channel_mask=4
+source_frames=960
+target_frames=960
+src_algorithm=1396851505
+src_version=1
+coefficients_hash=[132, 213, 86, 96, 246, 63, 239, 78, 46, 130, 158, 199, 224, 49, 58, 243, 53, 17, 238, 58, 80, 120, 119, 231, 96, 229, 38, 231, 89, 100, 10, 68]
+bypass=true
+opus_input_rate_hint_present=false
+opus_input_rate_hint=0
+loop_present=true
+source_loop_start=0
+source_loop_end=960
+target_loop_start=0
+target_loop_end=960
+loop_play_count=0
+remaps={first=0, count=3}
+verdict="pass"
+[[quality_reports]]
+id="quality_reports-0"
+version=1
+algorithm_version=2
+source_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+encoded_hash_present=false
+encoded_hash=[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+audio_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+policy_hash=[157, 135, 213, 231, 224, 180, 110, 73, 245, 94, 254, 235, 173, 220, 76, 210, 172, 33, 99, 50, 251, 16, 201, 140, 224, 83, 40, 148, 62, 120, 218, 222]
+effective_policy_hash=[246, 75, 60, 134, 52, 83, 169, 71, 47, 19, 215, 53, 107, 195, 43, 119, 61, 218, 82, 83, 19, 11, 199, 183, 106, 72, 227, 181, 252, 47, 68, 60]
+profile_hash=[124, 134, 44, 139, 52, 38, 0, 29, 225, 56, 215, 52, 194, 18, 34, 39, 139, 142, 71, 80, 60, 182, 227, 215, 225, 135, 223, 79, 201, 99, 157, 36]
+stage="normalized"
+sample_rate_hz=48000
+layout="mono"
+channel_mask=4
+channels=1
+measurement_frames=960
+completed_measurements=63
+policy={version=1, dc_absolute_maximum=0.001, dc_severity="warn", normalized_true_peak_maximum_dbtp=0, normalized_true_peak_severity="warn", loop_window_frames=256, loop_seam_excess_maximum=0.01, loop_slope_excess_maximum=0.02, loop_dc_difference_maximum=0.01, loop_severity="warn", require_loop=true, lufs_range_present=false, lufs_range={minimum=0, maximum=0}, lufs_severity="report_only", require_lufs_range=false, required_measurements=31}
+channel=[{speaker={mask_bit=4, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=1}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="measured", window_frames=256, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}]
+sample_peak=0
+sample_peak_dbfs=0
+true_peak=0
+true_peak_dbtp=0
+peak_silence=true
+rms=0
+integrated_lufs=0
+loudness_state="insufficient_duration"
+loudness_window_frames=19200
+loudness_hop_frames=4800
+absolute_gate_lufs=-70
+relative_gate_lu=-10
+measured_relative_gate_lufs=0
+loudness_blocks=0
+absolute_gated_blocks=0
+relative_gated_blocks=0
+true_peak_oversample=4
+loop_minimum_support_frames=64
+loop_present=true
+loop={start=0, end=960}
+warnings=0
+failures=0
+verdict="pass"
+[[quality_reports]]
+id="quality_reports-1"
+version=1
+algorithm_version=2
+source_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+encoded_hash_present=false
+encoded_hash=[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+audio_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+policy_hash=[157, 135, 213, 231, 224, 180, 110, 73, 245, 94, 254, 235, 173, 220, 76, 210, 172, 33, 99, 50, 251, 16, 201, 140, 224, 83, 40, 148, 62, 120, 218, 222]
+effective_policy_hash=[246, 75, 60, 134, 52, 83, 169, 71, 47, 19, 215, 53, 107, 195, 43, 119, 61, 218, 82, 83, 19, 11, 199, 183, 106, 72, 227, 181, 252, 47, 68, 60]
+profile_hash=[124, 134, 44, 139, 52, 38, 0, 29, 225, 56, 215, 52, 194, 18, 34, 39, 139, 142, 71, 80, 60, 182, 227, 215, 225, 135, 223, 79, 201, 99, 157, 36]
+stage="normalized"
+sample_rate_hz=48000
+layout="mono"
+channel_mask=4
+channels=1
+measurement_frames=960
+completed_measurements=63
+policy={version=1, dc_absolute_maximum=0.001, dc_severity="warn", normalized_true_peak_maximum_dbtp=0, normalized_true_peak_severity="warn", loop_window_frames=256, loop_seam_excess_maximum=0.01, loop_slope_excess_maximum=0.02, loop_dc_difference_maximum=0.01, loop_severity="warn", require_loop=true, lufs_range_present=false, lufs_range={minimum=0, maximum=0}, lufs_severity="report_only", require_lufs_range=false, required_measurements=31}
+channel=[{speaker={mask_bit=4, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=1}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="measured", window_frames=256, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}]
+sample_peak=0
+sample_peak_dbfs=0
+true_peak=0
+true_peak_dbtp=0
+peak_silence=true
+rms=0
+integrated_lufs=0
+loudness_state="insufficient_duration"
+loudness_window_frames=19200
+loudness_hop_frames=4800
+absolute_gate_lufs=-70
+relative_gate_lu=-10
+measured_relative_gate_lufs=0
+loudness_blocks=0
+absolute_gated_blocks=0
+relative_gated_blocks=0
+true_peak_oversample=4
+loop_minimum_support_frames=64
+loop_present=true
+loop={start=0, end=960}
+warnings=0
+failures=0
+verdict="pass"
+[[quality_reports]]
+id="quality_reports-2"
+version=1
+algorithm_version=2
+source_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+encoded_hash_present=true
+encoded_hash=[135, 30, 13, 171, 97, 158, 71, 64, 66, 12, 96, 202, 198, 114, 163, 105, 82, 32, 25, 164, 65, 226, 130, 231, 11, 152, 147, 108, 214, 235, 173, 20]
+audio_hash=[168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+policy_hash=[157, 135, 213, 231, 224, 180, 110, 73, 245, 94, 254, 235, 173, 220, 76, 210, 172, 33, 99, 50, 251, 16, 201, 140, 224, 83, 40, 148, 62, 120, 218, 222]
+effective_policy_hash=[246, 75, 60, 134, 52, 83, 169, 71, 47, 19, 215, 53, 107, 195, 43, 119, 61, 218, 82, 83, 19, 11, 199, 183, 106, 72, 227, 181, 252, 47, 68, 60]
+profile_hash=[124, 134, 44, 139, 52, 38, 0, 29, 225, 56, 215, 52, 194, 18, 34, 39, 139, 142, 71, 80, 60, 182, 227, 215, 225, 135, 223, 79, 201, 99, 157, 36]
+stage="decoded_encoded"
+sample_rate_hz=48000
+layout="mono"
+channel_mask=4
+channels=1
+measurement_frames=960
+completed_measurements=63
+policy={version=1, dc_absolute_maximum=0.001, dc_severity="warn", normalized_true_peak_maximum_dbtp=0, normalized_true_peak_severity="warn", loop_window_frames=256, loop_seam_excess_maximum=0.01, loop_slope_excess_maximum=0.02, loop_dc_difference_maximum=0.01, loop_severity="warn", require_loop=true, lufs_range_present=false, lufs_range={minimum=0, maximum=0}, lufs_severity="report_only", require_lufs_range=false, required_measurements=31}
+channel=[{speaker={mask_bit=4, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=1}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="measured", window_frames=256, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}, {speaker={mask_bit=0, azimuth_degrees=0, elevation_degrees=0, lfe=false, loudness_weight=0}, sample_peak=0, true_peak=0, rms=0, dc=0, loop={state="not_requested", window_frames=0, seam_delta=0, difference_before=0, difference_after=0, slope_change_before=0, slope_change_after=0, dc_before=0, dc_after=0, dc_difference=0, local_max_difference=0, local_max_slope_change=0, seam_excess=0, slope_excess=0, dc_anomaly=false}}]
+sample_peak=0
+sample_peak_dbfs=0
+true_peak=0
+true_peak_dbtp=0
+peak_silence=true
+rms=0
+integrated_lufs=0
+loudness_state="insufficient_duration"
+loudness_window_frames=19200
+loudness_hop_frames=4800
+absolute_gate_lufs=-70
+relative_gate_lu=-10
+measured_relative_gate_lufs=0
+loudness_blocks=0
+absolute_gated_blocks=0
+relative_gated_blocks=0
+true_peak_oversample=4
+loop_minimum_support_frames=64
+loop_present=true
+loop={start=0, end=960}
+warnings=0
+failures=0
+verdict="pass"
+[[remaps]]
+id="remaps-0"
+source_frame=0
+target_frame=0
+marker_id=1
+kind="cue"
+[[remaps]]
+id="remaps-1"
+source_frame=0
+target_frame=0
+marker_id=0
+kind="loop_start"
+[[remaps]]
+id="remaps-2"
+source_frame=960
+target_frame=960
+marker_id=0
+kind="loop_end"
+[[tempo_meters]]
+id="tempo_meters-0"
+tick=0
+numerator=4
+denominator=4
+groups={first=0, count=4}
+[[tempo_queries]]
+id="tempo_queries-0"
+start_tick=0
+end_tick=320
+kind="rational"
+origin_numerator=0
+step_numerator=3
+denominator=1
+frames={first=0, count=0}

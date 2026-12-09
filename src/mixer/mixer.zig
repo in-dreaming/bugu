@@ -462,9 +462,14 @@ pub const Mixer = struct {
         self.graph = binding.graph;
     }
 
-    pub fn unbindGraph(self: *Mixer) !void {
+    /// Real Render preflight. Includes music groups/releasing sources, not
+    /// merely the legacy RuntimeRenderer voice array.
+    pub fn validateGraphRetirement(self: *const Mixer) !void {
         const graph = self.graph orelse return error.InvalidState;
         if (self.hasLiveSources() or graph.frame_open) return error.InvalidState;
+    }
+    pub fn unbindGraph(self: *Mixer) !void {
+        try self.validateGraphRetirement();
         self.group_routes = @splat(@splat(.{}));
         self.graph_binding = null;
         self.graph = null;

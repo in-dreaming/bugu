@@ -136,6 +136,12 @@ pub fn build(allocator: std.mem.Allocator) ![]u8 {
 /// complete normal Registry path. Useful for public capability rejection tests;
 /// unlike build(), this does not enforce the fixed direct-transition fixture.
 pub fn buildSource(allocator: std.mem.Allocator, source_text: []const u8) ![]u8 {
+    return buildSourceWithPasses(allocator, source_text, null);
+}
+
+/// Test-authored extensions can install their actual capability producers.
+/// The original buildSource path passes null and retains its existing registry.
+pub fn buildSourceWithPasses(allocator: std.mem.Allocator, source_text: []const u8, comptime install_extra: ?*const fn (*compiler.Registry) compiler.CompileError!void) ![]u8 {
     var sources: Sources = .{};
     var pipeline: media.Pipeline = .{ .resolver = .{ .context = &sources, .read = Sources.read } };
     var registry: compiler.Registry = .{};
@@ -144,6 +150,7 @@ pub fn buildSource(allocator: std.mem.Allocator, source_text: []const u8) ![]u8 
     try selection.install(&registry);
     try transitions.install(&registry);
     try buses.install(&registry);
+    if (install_extra) |install| try install(&registry);
     var compiled = try registry.buildSource(allocator, source_text);
     errdefer compiled.deinit();
     const bytes = compiled.bytes;

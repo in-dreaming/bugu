@@ -1,0 +1,98 @@
+# Original Bugu policy. MIT, Copyright (c) 2026 in dreaming.
+id = "Bugu.QualityPolicyV1"
+version = 1
+algorithm_version = 2
+standard = "ITU-R BS.1770-5 (11/2023)"
+standard_url = "https://www.itu.int/rec/R-REC-BS.1770-5-202311-I/en"
+input_sample_rate_hz = 48000
+input = "interleaved IEEE754 binary32, explicit known speaker layout, 1..8 channels"
+arithmetic = "IEEE754 binary64, strict floating point, fixed channel/frame order"
+nonfinite_severity = "fail"
+sample_out_of_range_severity = "fail"
+invalid_loop_severity = "fail"
+required_unscanned_measurement_severity = "fail"
+maximum_frames = 2073600000 # 12 hours at 48 kHz; checked before allocation/scanning
+
+[sample_peak]
+unit = "dBFS"
+window = "all samples of all channels, LFE included"
+maximum_linear = 1.0
+comparison = "strict greater-than; equality passes"
+severity = "fail"
+
+[true_peak]
+unit = "dBTP"
+window = "all samples, zero extension before/after, all 11 tail input frames; LFE included"
+method = "BS.1770-5 Annex 2 4-phase x 12-tap FIR; maximum includes original sample peak"
+oversample = 4
+coefficients = "exact published binary-rational coefficients; no arbitrary interpolation"
+float_attenuation = "none; Annex 2 permits omitting integer-only headroom attenuation"
+normalized_maximum = 0.0
+normalized_severity = "warn" # configurable report_only/warn/fail and threshold <= 0
+encoded_maximum = 0.0
+encoded_severity = "fail" # immutable hard floor
+silence = "peak_silence=true; finite zero dB placeholder, never interpreted as 0 dB level"
+oracle_tolerance_db = 0.1
+qualification = "numerical agreement with independent Annex 2 estimator; not universal analog accuracy"
+
+[rms]
+unit = "FS"
+window = "whole input per channel; overall sqrt(sum of every sample squared / sample count)"
+severity = "report_only"
+maximum = 1.0
+silence = 0.0
+oracle_absolute_tolerance = 0.000001
+
+[loudness]
+unit = "LUFS (numerically LKFS)"
+window_frames = 19200
+hop_frames = 4800
+absolute_gate_lufs = -70.0
+relative_gate_lu = -10.0
+comparison = "strict greater-than at both gates, BS.1770-5 equations 4-7"
+partial_tail = "discard incomplete gating block"
+filter_initial_state = "zero, no warm-up samples omitted"
+filter = "exact BS.1770-5 Tables 1 and 2 coefficients at 48000 Hz"
+short_input = "insufficient_duration; required authored LUFS range fails"
+silence = "no block above absolute gate: silence; required authored LUFS range fails"
+default_severity = "report_only"
+normalization = "none"
+authored_range = "optional inclusive finite [minimum,maximum] in [-200,100] LUFS; severity warn or fail"
+required_range_missing = "fail"
+oracle_tolerance_lu = 0.1
+
+[channel_weights]
+mono = "FC(0deg)=1"
+stereo = "FL(+30deg)=1, FR(-30deg)=1"
+surround_5_1 = "FL=1, FR=1, FC=1, LFE=0, BL(+110deg)=1.41, BR(-110deg)=1.41"
+surround_7_1 = "FL=1, FR=1, FC=1, LFE=0, BL(+135deg)=1, BR(-135deg)=1, SL(+90deg)=1.41, SR(-90deg)=1.41"
+explicit_mask = "ascending WAVE mask bit order; BL/BR=135deg, SL/SR=90deg; known bits 0..17; all height channels=1; LFE=0"
+reference = "BS.1770-5 Annex 1 Table 3 and Annex 3 Tables 4/5"
+
+[dc]
+unit = "FS"
+window = "whole input arithmetic mean, per channel including LFE"
+absolute_maximum = 0.001
+comparison = "strict greater-than"
+severity = "warn" # configurable report_only/warn/fail
+
+[loop]
+unit = "FS (slope changes FS/frame)"
+window_frames = 256
+short_window = "min(configured window, floor(loop_length/2)); raw diagnostics retained for every valid loop"
+minimum_complete_length = 128
+minimum_boundary_support_frames = 64
+insufficient_support = "fewer than 64 frames in either boundary window: no discontinuity classification; required/fail gate reports loop_insufficient"
+short_required_loop = "fail insufficient measurement when required or severity fail; otherwise visible warning"
+missing_required_loop = "fail"
+raw_fields = "signed seam delta, before and after first differences, both derivative changes, signed first/last local DC and absolute difference"
+baseline = "max absolute interior first/second differences in each boundary window independently; never bridge or coalesce windows, even when touching"
+seam_excess = "max(0, abs(seam_delta) - local_max_first_difference)"
+slope_excess = "max(0, max(abs(change_before),abs(change_after)) - local_max_second_difference)"
+seam_excess_maximum = 0.01
+slope_excess_maximum = 0.02
+local_dc_difference_maximum = 0.01
+local_dc_condition = "visible raw field always; violation only if seam_excess or slope_excess exceeds its threshold"
+comparison = "strict greater-than; equality passes"
+severity = "warn" # authored fail severity makes anomalies build gates
+qualification = "64-frame support bounds full-scale single-tone phase extrema below frozen seam/slope thresholds; arbitrary audio remains a continuity heuristic; short loops may be valid but unqualified"

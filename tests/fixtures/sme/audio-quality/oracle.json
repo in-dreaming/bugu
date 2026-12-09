@@ -1,0 +1,863 @@
+{
+  "version": 1,
+  "standard": "ITU-R BS.1770-5",
+  "sample_rate": 48000,
+  "analytic_997_half_peak_lufs": -9.030885774453424,
+  "cases": [
+    {
+      "name": "silence",
+      "layout": "mono",
+      "mask": 4,
+      "channels": 1,
+      "frames": 19200,
+      "weights": [
+        1.0
+      ],
+      "formula": "0",
+      "sha256": "e2cc2a1fa6131cf4d86faa3baf78851f35a36853e2467c257b3df9d89e85cce5",
+      "sample_peak": 0.0,
+      "true_peak": 0.0,
+      "true_peak_dbtp": 0.0,
+      "rms": 0.0,
+      "channel_rms": [
+        0.0
+      ],
+      "dc": [
+        0.0
+      ],
+      "loudness_state": "silence",
+      "integrated_lufs": 0.0,
+      "blocks": 1,
+      "absolute_gated_blocks": 0,
+      "relative_gated_blocks": 0
+    },
+    {
+      "name": "sine997",
+      "layout": "mono",
+      "mask": 4,
+      "channels": 1,
+      "frames": 48000,
+      "weights": [
+        1.0
+      ],
+      "formula": "0.5*sin(2*pi*997*n/48000), 48000 frames",
+      "sha256": "4a4ccf6fbb7ad87ecf8826209033e18e9ffae4cd7b80b72368c2f0ae41540f6e",
+      "sample_peak": 0.5,
+      "true_peak": 0.5005096295208205,
+      "true_peak_dbtp": -6.0117512505054265,
+      "rms": 0.3535533905804627,
+      "channel_rms": [
+        0.3535533905804627
+      ],
+      "dc": [
+        -5.41517551128173e-19
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -9.030803467151621,
+      "blocks": 7,
+      "absolute_gated_blocks": 7,
+      "relative_gated_blocks": 7
+    },
+    {
+      "name": "stereo997",
+      "layout": "stereo",
+      "mask": 3,
+      "channels": 2,
+      "frames": 48000,
+      "weights": [
+        1.0,
+        1.0
+      ],
+      "formula": "dual-mono 0.1*sin(2*pi*997*n/48000)",
+      "sha256": "3a7a16d9d4646052bc2897a43f8f9c49b649f9b1b779f4fe2813bbdb8dd8f88e",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.10010192690151598,
+      "true_peak_dbtp": -19.991151250685125,
+      "rms": 0.0707106781145669,
+      "channel_rms": [
+        0.0707106781145669,
+        0.0707106781145669
+      ],
+      "dc": [
+        -3.8350468228270465e-14,
+        -3.8350468228270465e-14
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -19.999903597605073,
+      "blocks": 7,
+      "absolute_gated_blocks": 7,
+      "relative_gated_blocks": 7
+    },
+    {
+      "name": "dc",
+      "layout": "mono",
+      "mask": 4,
+      "channels": 1,
+      "frames": 19200,
+      "weights": [
+        1.0
+      ],
+      "formula": "constant 0.002",
+      "sha256": "ef0a4a0e520c35d611749c1378801338e9da20700d121247a60dddf95160754b",
+      "sample_peak": 0.0020000000949949026,
+      "true_peak": 0.002231689559124561,
+      "true_peak_dbtp": -53.02732436795115,
+      "rms": 0.0020000000949949026,
+      "channel_rms": [
+        0.0020000000949949026
+      ],
+      "dc": [
+        0.0020000000949949026
+      ],
+      "loudness_state": "silence",
+      "integrated_lufs": 0.0,
+      "blocks": 1,
+      "absolute_gated_blocks": 0,
+      "relative_gated_blocks": 0
+    },
+    {
+      "name": "intersample",
+      "layout": "mono",
+      "mask": 4,
+      "channels": 1,
+      "frames": 19200,
+      "weights": [
+        1.0
+      ],
+      "formula": "[0.9,0.9,-0.9,-0.9] repeated",
+      "sha256": "e93d7f6505d8b8be6ca2d4ab818fb92163bf0d92325e942fa5cdfbeb1d2cfd70",
+      "sample_peak": 0.8999999761581421,
+      "true_peak": 1.28496090346016,
+      "true_peak_dbtp": 2.177798278329592,
+      "rms": 0.8999999761581421,
+      "channel_rms": [
+        0.8999999761581421
+      ],
+      "dc": [
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": 2.4364855754628825,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "impulse",
+      "layout": "mono",
+      "mask": 4,
+      "channels": 1,
+      "frames": 96,
+      "weights": [
+        1.0
+      ],
+      "formula": "single 0.9 impulse at frame 1, length96",
+      "sha256": "434bb69d49f93b095cf8b273d994799f233c0b53aeaf61c2060fe4fac5474241",
+      "sample_peak": 0.8999999761581421,
+      "true_peak": 0.8999999761581421,
+      "true_peak_dbtp": -0.9151500413110016,
+      "rms": 0.09185586292101974,
+      "channel_rms": [
+        0.09185586292101974
+      ],
+      "dc": [
+        0.009374999751647314
+      ],
+      "loudness_state": "insufficient_duration",
+      "integrated_lufs": 0.0,
+      "blocks": 0,
+      "absolute_gated_blocks": 0,
+      "relative_gated_blocks": 0
+    },
+    {
+      "name": "high_periodic",
+      "layout": "mono",
+      "mask": 4,
+      "channels": 1,
+      "frames": 19200,
+      "weights": [
+        1.0
+      ],
+      "formula": "0.9*sin(2*pi*8000*n/48000+0.3)",
+      "sha256": "fae0597989c31be03adf5ea9c2bdfa6be51122742d82d46d7cef566c258271be",
+      "sample_peak": 0.8775951862335205,
+      "true_peak": 0.9130716688850953,
+      "true_peak_dbtp": -0.7899026491006479,
+      "rms": 0.6363960890035889,
+      "channel_rms": [
+        0.6363960890035889
+      ],
+      "dc": [
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -0.5770942918233237,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "gated",
+      "layout": "mono",
+      "mask": 4,
+      "channels": 1,
+      "frames": 192000,
+      "weights": [
+        1.0
+      ],
+      "formula": "successive1s997Hz0.2,0.00001,0.002,silence",
+      "sha256": "760c71020009d335221e01af5a770fd213e9750eb8bd118cb1a575466dcfa582",
+      "sample_peak": 0.20000000298023224,
+      "true_peak": 0.20020385380303196,
+      "true_peak_dbtp": -13.970551337405501,
+      "rms": 0.07071421364847083,
+      "channel_rms": [
+        0.07071421364847083
+      ],
+      "dc": [
+        -1.9175234658360365e-14
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -17.695566269633847,
+      "blocks": 37,
+      "absolute_gated_blocks": 24,
+      "relative_gated_blocks": 10
+    },
+    {
+      "name": "surround_5_1_ch0",
+      "layout": "surround_5_1",
+      "mask": 63,
+      "channels": 6,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel0:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "f7bf27336350350d70e6d93c1257bd0089952348f62271c9780fd116fdd496ca",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.028868516751255374,
+      "channel_rms": [
+        0.0707131356715644,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        3.0013647185664166e-05,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -23.009335287601754,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_5_1_ch1",
+      "layout": "surround_5_1",
+      "mask": 63,
+      "channels": 6,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel1:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "b6cdd5947fa4159bcd09570e8c95511a3309eaf63b55e98d57d23c668eb47f9d",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.028868516751255374,
+      "channel_rms": [
+        0.0,
+        0.0707131356715644,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        3.0013647185664166e-05,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -23.009335287601754,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_5_1_ch2",
+      "layout": "surround_5_1",
+      "mask": 63,
+      "channels": 6,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel2:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "0a5431c2b99fe3b4e6a91c42c543abe2ddda784253339e3a956d397a3c391200",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.028868516751255374,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0707131356715644,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        3.0013647185664166e-05,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -23.009335287601754,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_5_1_ch3",
+      "layout": "surround_5_1",
+      "mask": 63,
+      "channels": 6,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel3:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "2206f54ea95d716dee1e8eb8b36a436b620fd1c358a3cafcd7b320bba93064ad",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.028868516751255374,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0,
+        0.0707131356715644,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        0.0,
+        3.0013647185664166e-05,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "silence",
+      "integrated_lufs": 0.0,
+      "blocks": 1,
+      "absolute_gated_blocks": 0,
+      "relative_gated_blocks": 0
+    },
+    {
+      "name": "surround_5_1_ch4",
+      "layout": "surround_5_1",
+      "mask": 63,
+      "channels": 6,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel4:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "84c0f5307e91701339ded8655d3432e7240c148b36f4c0698059823f7d12aff9",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.028868516751255374,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0707131356715644,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        3.0013647185664166e-05,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -21.51714416104796,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_5_1_ch5",
+      "layout": "surround_5_1",
+      "mask": 63,
+      "channels": 6,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel5:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "d9e913ad73b06b3f83b4eb0af9199dbd950ac5c3c48f85bc1d931d1f11926be8",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.028868516751255374,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0707131356715644
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        3.0013647185664166e-05
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -21.51714416104796,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_7_1_ch0",
+      "layout": "surround_7_1",
+      "mask": 1599,
+      "channels": 8,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel0:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "02ba0a5ca2634419bb86090695547bbbef1869314c5551d57b5a3bc1a54d7591",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.025000868876163766,
+      "channel_rms": [
+        0.0707131356715644,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        3.0013647185664166e-05,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -23.009335287601754,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_7_1_ch1",
+      "layout": "surround_7_1",
+      "mask": 1599,
+      "channels": 8,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel1:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "428e0aff5a0cf91cb0d23b9e99baaeb30f714c09c35406c3cccea301b4799a0d",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.025000868876163766,
+      "channel_rms": [
+        0.0,
+        0.0707131356715644,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        3.0013647185664166e-05,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -23.009335287601754,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_7_1_ch2",
+      "layout": "surround_7_1",
+      "mask": 1599,
+      "channels": 8,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel2:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "c7aa74344a324fc16b8c69cfdd90b432204b1d476db98c3b2094d825ca9ccc0d",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.025000868876163766,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0707131356715644,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        3.0013647185664166e-05,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -23.009335287601754,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_7_1_ch3",
+      "layout": "surround_7_1",
+      "mask": 1599,
+      "channels": 8,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel3:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "3d4f1a432d19c9ba72954b13323b52bf4e3a2526ff46690c1ba5c56fecc2735d",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.025000868876163766,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0,
+        0.0707131356715644,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        0.0,
+        3.0013647185664166e-05,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "silence",
+      "integrated_lufs": 0.0,
+      "blocks": 1,
+      "absolute_gated_blocks": 0,
+      "relative_gated_blocks": 0
+    },
+    {
+      "name": "surround_7_1_ch4",
+      "layout": "surround_7_1",
+      "mask": 1599,
+      "channels": 8,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel4:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "cacfdf9adf45ed46ff03619779a1d8cab125bdee20abc8f514b266224436e971",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.025000868876163766,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0707131356715644,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        3.0013647185664166e-05,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -23.009335287601754,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_7_1_ch5",
+      "layout": "surround_7_1",
+      "mask": 1599,
+      "channels": 8,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel5:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "9daf6c8c3e3fc8091c582593ca7b037a261996cd9118fb89a9662ddb531489bc",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.025000868876163766,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0707131356715644,
+        0.0,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        3.0013647185664166e-05,
+        0.0,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -23.009335287601754,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_7_1_ch6",
+      "layout": "surround_7_1",
+      "mask": 1599,
+      "channels": 8,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel6:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "02a186a306bfe3999347de146dca1894e100489ac19d60c3ab816d0fb68042ec",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.025000868876163766,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0707131356715644,
+        0.0
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        3.0013647185664166e-05,
+        0.0
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -21.51714416104796,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    },
+    {
+      "name": "surround_7_1_ch7",
+      "layout": "surround_7_1",
+      "mask": 1599,
+      "channels": 8,
+      "frames": 19200,
+      "weights": [
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1.41,
+        1.41
+      ],
+      "formula": "only canonical channel7:0.1*sin(2*pi*997*n/48000)",
+      "sha256": "e174a9c535e5554000ea8894774d3966c60a8e8d9a2a029bb1a13ed9a250be49",
+      "sample_peak": 0.10000000149011612,
+      "true_peak": 0.11055130897875642,
+      "true_peak_dbtp": -19.12872221613587,
+      "rms": 0.025000868876163766,
+      "channel_rms": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0707131356715644
+      ],
+      "dc": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        3.0013647185664166e-05
+      ],
+      "loudness_state": "measured",
+      "integrated_lufs": -21.51714416104796,
+      "blocks": 1,
+      "absolute_gated_blocks": 1,
+      "relative_gated_blocks": 1
+    }
+  ]
+}

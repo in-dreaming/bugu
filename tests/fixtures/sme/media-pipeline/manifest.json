@@ -1,0 +1,56 @@
+[
+  {
+    "file": "mono.wav",
+    "sha256": "0395d92e3ee5624d8f230989074fedb7052cd6293d716d70cd27378312677b24",
+    "source_rate": 48000,
+    "channels": 1,
+    "source_frames": 2400,
+    "target_frames": 2400,
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "stereo.wav",
+    "sha256": "0692d44469a5bfb75cfebcfc947ef25a881fc9abde72c51e15e8a52f0fb0266c",
+    "source_rate": 48000,
+    "channels": 2,
+    "source_frames": 2400,
+    "target_frames": 2400,
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "src44100.wav",
+    "sha256": "e8b76ef8b3da837d9fc50b5d2b56c6d4df351610af2a5036aeb7c993229465be",
+    "source_rate": 44100,
+    "channels": 1,
+    "source_frames": 2205,
+    "target_frames": 2400,
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "dc.wav",
+    "sha256": "91688c5c8dc2bc80578e1c2c13becda98e181169cc3abcddf7f5b9bc1eedaf9f",
+    "source_rate": 48000,
+    "channels": 1,
+    "source_frames": 2400,
+    "target_frames": 2400,
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "short.wav",
+    "sha256": "862119c84f0c7204db000793ef93b9c42b9102597dc728cb203abf6579d5ddb5",
+    "source_rate": 48000,
+    "channels": 1,
+    "source_frames": 96,
+    "target_frames": 96,
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "explicit3.wav",
+    "sha256": "da55aea9c30d77e10680a326e16c2276d61503c3ba8e1ca9ef53a30cdf188eec",
+    "source_rate": 48000,
+    "channels": 3,
+    "source_frames": 2400,
+    "target_frames": 2400,
+    "license": "CC0-1.0"
+  }
+]

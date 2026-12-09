@@ -1,0 +1,90 @@
+{
+  "bindings": [
+    {
+      "attack_frames": 256,
+      "layer": "explore-harmony-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "explore-bass-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "explore-motif-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "explore-percussion-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "rolling-tension-fill-harmony-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "rolling-tension-fill-bass-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "rolling-tension-fill-motif-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "rolling-tension-fill-percussion-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "dialogue-harmony-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "dialogue-bass-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "dialogue-motif-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    },
+    {
+      "attack_frames": 256,
+      "layer": "dialogue-percussion-layer",
+      "output_policy": "reject",
+      "parameter": "scene-gain",
+      "release_frames": 256
+    }
+  ],
+  "parameter_sampling": "accepted_only",
+  "scope": "checked documentation only; construct public typed MusicRuntimeConfigV1.layer_gain in Zig; never loaded as configuration or bank wire"
+}

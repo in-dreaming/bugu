@@ -1,0 +1,15 @@
+# private metadata /home/alice
+
+  schema = "bugu.music.source/v1"
+  generation = 1
+  initial_state = "initial"
+  profile = "base"
+  [[states]]
+  id = "initial"
+  [[platforms]]
+  id = "base"
+
+  [[author_metadata]]
+  id = "private"
+  optional = true
+	   value   =   "bad\q"

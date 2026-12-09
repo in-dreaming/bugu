@@ -37,6 +37,8 @@ pub const CapacityV1 = struct {
     }
 };
 /// Explicit partial support; this is not complete capability13 admission.
+/// Independent constructor opt-in; deliberately not a ConfigV1 field/wire byte.
+pub const PolicyEnvelopeV1 = enum(u8) { resident_stinger_startup_v1 = 1, _ };
 pub const PolicySupportV1 = enum(u8) { disabled = 0, duck_v1 = 1, resident_stinger_v1 = 2, _ };
 pub const DuckLifetimeV1 = struct {
     begin_ticket: RequestTicketV1,

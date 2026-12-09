@@ -1,0 +1,17 @@
+{
+  "auto_events": true,
+  "actions": [
+    {
+      "kind": "play",
+      "ready": true
+    },
+    {
+      "kind": "stop",
+      "at_frame": 32768
+    },
+    {
+      "kind": "close",
+      "at_frame": 34816
+    }
+  ]
+}

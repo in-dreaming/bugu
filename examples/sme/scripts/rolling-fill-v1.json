@@ -1,0 +1,22 @@
+{
+  "schema": "bugu.sme.rolling-fill-script/v1",
+  "sample_rate": 48000,
+  "quantum_frames": 256,
+  "seed": 20,
+  "total_frames": 1310720,
+  "start_state": "explore",
+  "target_state": "dialogue",
+  "transition_at_frame": 65536,
+  "start_deadline_frame": 8192,
+  "fill_frames": 384000,
+  "intervention_after_fill_frames": 16384,
+  "pause_frames": 8192,
+  "slow_worker_interval_quanta": 4,
+  "fault_deadline_frames": 32768,
+  "request_ids": {
+    "start": 1,
+    "transition": 2,
+    "pause": 3,
+    "resume": 4
+  }
+}

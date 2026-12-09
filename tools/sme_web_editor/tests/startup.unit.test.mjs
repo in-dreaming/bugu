@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseLaunchArguments as parse } from '../launch_args.mjs';
+const flags = port => ['launch.json', '--host', '127.0.0.1', '--port', port, '--strictPort'];
+test('plain launch retains configured port', () => assert.deepEqual(parse(['launch.json']), { configPath: 'launch.json', port: undefined }));
+test('trusted PORT retains ordinary launcher behavior', () => { assert.equal(parse(['launch.json'], '4173').port, 4173); assert.equal(parse(['launch.json'], '0').port, 0); });
+test('exact managed loopback tuple is accepted', () => { assert.equal(parse(flags('4173')).port, 4173); assert.equal(parse(flags('4173'), '4173').port, 4173); });
+test('nonloopback and alternative host literals are rejected', () => { for (const host of ['0.0.0.0', 'localhost', '::1', 'example.com', '127.0.0.1:4173']) { const a = flags('4173'); a[2] = host; assert.throws(() => parse(a)); } });
+test('unknown missing duplicated and reordered flags are rejected', () => { for (const a of [[], ['launch.json','--public'], flags('4173').slice(0,5), [...flags('4173'),'--host','127.0.0.1'], ['launch.json','--port','4173','--host','127.0.0.1','--strictPort'], ['--host']]) assert.throws(() => parse(a)); });
+test('strict CLI port bounds and exact decimal syntax are enforced', () => { for (const p of ['0','65536','-1','1.5','1e3','4173x','', ' 4173']) assert.throws(() => parse(flags(p))); assert.equal(parse(flags('65535')).port,65535); });
+test('environment port rejects malformed or out of range values', () => { for (const p of ['65536','-1','1.5','x','', ' 4173']) assert.throws(() => parse(['launch.json'],p)); });
+test('conflicting process and CLI port selection fails closed', () => assert.throws(() => parse(flags('4173'),'4174')));

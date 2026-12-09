@@ -12,3 +12,6 @@ pub const SourceIdentity = @import("source.zig").Identity;
 pub const FileSource = @import("file_source.zig").FileSource;
 
 pub const visibility = @import("visibility.zig");
+
+/// Independent, compile-time-disabled visibility observer.
+pub const LiveVisibilityDiagnostic = @import("live_visibility_diagnostic.zig");

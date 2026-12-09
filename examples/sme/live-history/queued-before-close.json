@@ -1,0 +1,20 @@
+{
+  "auto_events": false,
+  "actions": [
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "stop"
+    },
+    {
+      "kind": "play"
+    },
+    {
+      "kind": "stop"
+    },
+    {
+      "kind": "close"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+1/1 tail_probe.test.independent importer rejects malformed wholly trimmed Opus packet payload...accepted malformed wholly trimmed payload; audible frames=13128
+FAIL (TestUnexpectedResult)
+0 passed; 0 skipped; 1 failed.
+error: the following test command failed with exit code 1:
+./zig-out/sme-validation/TASK-010/import-independent/tail_probe --seed=0x9e1bdca8

@@ -1,0 +1,72 @@
+//! Original authored consumer fixture. Audio bytes come from existing CC0 sources.
+const std = @import("std");
+pub fn source(a: std.mem.Allocator, limit: u64, channels: u16, layout: []const u8, mask: u32) ![]u8 {
+    return std.fmt.allocPrint(a,
+        \\schema="bugu.music.source/v1"
+        \\generation=17
+        \\initial_state="idle"
+        \\profile="analysis"
+        \\required_capabilities=["core","tempo","selection","bus","multichannel"]
+        \\[[platforms]]
+        \\id="analysis"
+        \\profile_hash="1717171717171717171717171717171717171717171717171717171717171717"
+        \\resident_limit_bytes={d}
+        \\[[sounds]]
+        \\id="stem"
+        \\source="audio/private-recording.wav"
+        \\channels={d}
+        \\layout="{s}"
+        \\channel_mask={d}
+        \\[[states]]
+        \\id="idle"
+        \\theme="theme"
+        \\selector="fixed"
+        \\[[themes]]
+        \\id="theme"
+        \\initial_segment="loop"
+        \\[[selectors]]
+        \\id="fixed"
+        \\candidates={{first=0,count=1}}
+        \\[[candidates]]
+        \\id="candidate"
+        \\segment="loop"
+        \\[[segments]]
+        \\id="loop"
+        \\theme="theme"
+        \\tempo="clock"
+        \\layers={{first=0,count=1}}
+        \\cues={{first=0,count=2}}
+        \\[[layers]]
+        \\id="layer"
+        \\segment="loop"
+        \\sound="stem"
+        \\bus="master"
+        \\[[buses]]
+        \\id="master"
+        \\layout="{s}"
+        \\channel_mask={d}
+        \\[[tempos]]
+        \\id="clock"
+        \\ppq=960
+        \\spans={{first=0,count=1}}
+        \\[[tempo_spans]]
+        \\id="span"
+        \\end_tick=800
+        \\start_milli_bpm=1000000
+        \\end_milli_bpm=1000000
+        \\[[cues]]
+        \\id="entry"
+        \\segment="loop"
+        \\kind="entry"
+        \\[[cues]]
+        \\id="exit"
+        \\segment="loop"
+        \\kind="exit"
+        \\tick=800
+        \\[[author_metadata]]
+        \\id="vendor.note"
+        \\optional=true
+        \\value="private production note"
+        \\
+    , .{ limit, channels, layout, mask, layout, mask });
+}

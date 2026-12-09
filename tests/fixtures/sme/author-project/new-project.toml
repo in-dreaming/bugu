@@ -1,0 +1,10 @@
+schema = "bugu.music.source/v1"
+generation = 1
+initial_state = "initial"
+profile = "base"
+
+[[states]]
+id = "initial"
+
+[[platforms]]
+id = "base"

@@ -1,0 +1,780 @@
+schema = "bugu.music.source/v1"
+generation = 1
+initial_state = "explore"
+profile = "base"
+
+[[strings]]
+id = "strings-0"
+value = "resident-silence"
+
+[[strings]]
+id = "strings-1"
+value = "stream-silence"
+
+[[strings]]
+id = "strings-2"
+value = "explore"
+
+[[strings]]
+id = "strings-3"
+value = "intensity"
+
+[[strings]]
+id = "strings-4"
+value = "dialogue"
+
+[[strings]]
+id = "strings-5"
+value = "silence-theme"
+
+[[strings]]
+id = "strings-6"
+value = "resident-segment"
+
+[[strings]]
+id = "strings-7"
+value = "stream-segment"
+
+[[strings]]
+id = "strings-8"
+value = "fixed-selector"
+
+[[strings]]
+id = "strings-9"
+value = "resident-layer"
+
+[[strings]]
+id = "strings-10"
+value = "stream-layer"
+
+[[strings]]
+id = "strings-11"
+value = "self-transition"
+
+[[strings]]
+id = "strings-12"
+value = "tempo"
+
+[[strings]]
+id = "strings-13"
+value = "resident-entry"
+
+[[strings]]
+id = "strings-14"
+value = "resident-exit"
+
+[[strings]]
+id = "strings-15"
+value = "stream-entry"
+
+[[strings]]
+id = "strings-16"
+value = "stream-exit"
+
+[[strings]]
+id = "strings-17"
+value = "fill"
+
+[[strings]]
+id = "strings-18"
+value = "stinger"
+
+[[strings]]
+id = "strings-19"
+value = "true"
+
+[[strings]]
+id = "strings-20"
+value = "gain"
+
+[[strings]]
+id = "strings-21"
+value = "master"
+
+[[strings]]
+id = "strings-22"
+value = "dialogue-bus"
+
+[[strings]]
+id = "strings-23"
+value = "duck"
+
+[[strings]]
+id = "strings-24"
+value = "acoustic"
+
+[[strings]]
+id = "strings-25"
+value = "base"
+
+[[sounds]]
+id = "resident-silence"
+audio_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+blob_length = 3840
+blob_offset = 0
+channel_mask = 4
+channels = 1
+chunks = {first = 0, count = 0}
+codec = "codecs-0"
+frames = 960
+import_report = "import_reports-0"
+layout = "mono"
+normalized_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+quality_report = "quality_reports-0"
+sample_rate_hz = 48000
+seeks = {first = 0, count = 0}
+source = "audio/silence-mono-48k.f32le"
+storage = "resident"
+
+[[sounds]]
+id = "stream-silence"
+audio_hash = [135, 30, 13, 171, 97, 158, 71, 64, 66, 12, 96, 202, 198, 114, 163, 105, 82, 32, 25, 164, 65, 226, 130, 231, 11, 152, 147, 108, 214, 235, 173, 20]
+blob_length = 476
+blob_offset = 3840
+channel_mask = 4
+channels = 1
+chunks = {first = 0, count = 1}
+codec = "codecs-1"
+encoded_quality_report = "quality_reports-2"
+frames = 960
+import_report = "import_reports-1"
+layout = "mono"
+normalized_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+quality_report = "quality_reports-1"
+sample_rate_hz = 48000
+seeks = {first = 0, count = 1}
+source = "audio/silence-mono-48k.f32le"
+storage = "streaming"
+
+[[states]]
+id = "explore"
+cooldown_bars = 0
+hysteresis_bars = 0
+minimum_hold_bars = 0
+required = true
+selector = "fixed-selector"
+theme = "silence-theme"
+
+[[parameters]]
+id = "intensity"
+attack_frames = 0
+initial = 0
+maximum = 1
+minimum = 0
+release_frames = 0
+
+[[contexts]]
+id = "dialogue"
+initial_id = 0
+initial_integer = 0
+initial_scalar = 0
+kind = "boolean"
+
+[[themes]]
+id = "silence-theme"
+initial_segment = "resident-segment"
+
+[[segments]]
+id = "resident-segment"
+cues = {first = 0, count = 2}
+decoded_bytes = 3840
+emergency = false
+energy = 0
+frames = 960
+harmony = 0
+layers = {first = 0, count = 1}
+loop_end = 960
+loop_start = 0
+phrase = 0
+pickup_ticks = 0
+storage = "resident"
+tempo = "tempo"
+theme = "silence-theme"
+
+[[segments]]
+id = "stream-segment"
+cues = {first = 2, count = 2}
+decoded_bytes = 3840
+emergency = false
+energy = 0
+frames = 960
+harmony = 0
+layers = {first = 1, count = 1}
+loop_end = 960
+loop_start = 0
+phrase = 0
+pickup_ticks = 0
+storage = "streaming"
+tempo = "tempo"
+theme = "silence-theme"
+
+[[selectors]]
+id = "fixed-selector"
+candidates = {first = 0, count = 1}
+exhaustion = "reject"
+history_capacity = 0
+kind = "fixed"
+no_repeat_window = 0
+
+[[layers]]
+id = "resident-layer"
+bus = "master"
+drop_rank = 0
+gain_curve = "gain"
+gain_db = 0
+required = true
+segment = "resident-segment"
+sound = "resident-silence"
+source_start = 0
+
+[[layers]]
+id = "stream-layer"
+bus = "master"
+drop_rank = 0
+gain_curve = "gain"
+gain_db = 0
+required = true
+segment = "stream-segment"
+sound = "stream-silence"
+source_start = 0
+
+[[transitions]]
+id = "self-transition"
+authored_order = 0
+compatibility = 0
+condition = "true"
+energy = 0
+fade_ticks = 0
+fallback = "reject"
+fill = "fill"
+from = "explore"
+harmony = 0
+minimum_hold_bars = 0
+phrase = 0
+priority = 0
+selector = "fixed-selector"
+source_exit = "resident-exit"
+specificity = 0
+sync = "next_bar"
+target_entry = "resident-entry"
+to = "explore"
+
+[[tempos]]
+id = "tempo"
+anchors = {first = 0, count = 2}
+bars = {first = 0, count = 1}
+beat_unit = "quarter_note"
+beats = {first = 0, count = 1}
+loop_end_tick = 0
+loop_present = false
+loop_start_tick = 0
+meters = {first = 0, count = 1}
+pickup_ticks = 0
+ppq = 960
+queries = {first = 0, count = 1}
+ramp_domain = "seconds"
+rounding = "nearest_ties_even"
+spans = {first = 0, count = 1}
+total_frames = 960
+total_ticks = 320
+
+[[cues]]
+id = "resident-entry"
+energy = 0
+frame = 0
+harmony = 0
+kind = "entry"
+phrase = 0
+segment = "resident-segment"
+tick = 0
+
+[[cues]]
+id = "resident-exit"
+energy = 0
+frame = 960
+harmony = 0
+kind = "exit"
+phrase = 0
+segment = "resident-segment"
+tick = 320
+
+[[cues]]
+id = "stream-entry"
+energy = 0
+frame = 0
+harmony = 0
+kind = "fill_entry"
+phrase = 0
+segment = "stream-segment"
+tick = 0
+
+[[cues]]
+id = "stream-exit"
+energy = 0
+frame = 960
+harmony = 0
+kind = "fill_exit"
+phrase = 0
+segment = "stream-segment"
+tick = 320
+
+[[fills]]
+id = "fill"
+source_exit = "resident-exit"
+steps = {first = 0, count = 1}
+target_entry = "resident-entry"
+
+[[stingers]]
+id = "stinger"
+cue = "resident-entry"
+duck_preset = "duck"
+protected = true
+segment = "resident-segment"
+sync = "next_beat"
+
+[[logic]]
+id = "true"
+instructions = {first = 0, count = 2}
+stack_limit = 64
+
+[[curves]]
+id = "gain"
+points = {first = 0, count = 2}
+
+[[buses]]
+id = "master"
+channel_mask = 4
+gain_db = 0
+layout = "mono"
+sends = {first = 0, count = 0}
+
+[[buses]]
+id = "dialogue-bus"
+channel_mask = 4
+gain_db = 0
+layout = "mono"
+parent = "master"
+sends = {first = 0, count = 1}
+
+[[sidechains]]
+id = "duck"
+attack_frames = 480
+lookahead_frames = 0
+max_attenuation_db = 12
+ratio = 4
+release_frames = 4800
+source_bus = "dialogue-bus"
+target_bus = "master"
+threshold_db = -18
+window_frames = 480
+
+[[acoustic_profiles]]
+id = "acoustic"
+mapping_curve = "gain"
+maximum = 1
+minimum = 0
+parameter = "intensity"
+smoothing_frames = 480
+
+[[platforms]]
+id = "base"
+max_bank_bytes = 268435456
+max_blob_bytes = 201326592
+max_chunk_bytes = 4194304
+max_grid_entries = 1048576
+max_logic_instructions = 4096
+max_logic_stack = 64
+max_planner_candidates = 4096
+max_planner_phases = 64
+max_table_records = 65536
+max_tempo_spans = 65536
+profile_hash = [124, 134, 44, 139, 52, 38, 0, 29, 225, 56, 215, 52, 194, 18, 34, 39, 139, 142, 71, 80, 60, 182, 227, 215, 225, 135, 223, 79, 201, 99, 157, 36]
+resident_limit_bytes = 16777216
+
+[[codecs]]
+id = "codecs-0"
+channel_mapping = [0, 0, 0, 0, 0, 0, 0, 0]
+channel_mapping_family = 0
+coupled_count = 0
+encoder_hash = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+end_trim = 0
+kind = "pcm_f32le"
+pre_skip = 0
+stream_count = 1
+version = 1
+
+[[codecs]]
+id = "codecs-1"
+channel_mapping = [0, 0, 0, 0, 0, 0, 0, 0]
+channel_mapping_family = 0
+coupled_count = 0
+encoder_hash = [91, 28, 216, 110, 22, 174, 24, 205, 230, 35, 113, 119, 49, 32, 212, 110, 148, 193, 203, 74, 180, 153, 37, 140, 85, 37, 2, 253, 17, 243, 102, 142]
+end_trim = 648
+kind = "ogg_opus"
+pre_skip = 312
+stream_count = 1
+version = 1
+
+[[chunks]]
+id = "chunks-0"
+byte_length = 476
+byte_offset = 0
+first_frame = 0
+frame_count = 960
+hash = [135, 30, 13, 171, 97, 158, 71, 64, 66, 12, 96, 202, 198, 114, 163, 105, 82, 32, 25, 164, 65, 226, 130, 231, 11, 152, 147, 108, 214, 235, 173, 20]
+sound = "stream-silence"
+
+[[seeks]]
+id = "seeks-0"
+discard_frames = 312
+granule_position = 1272
+link_id = 0
+logical_frame = 0
+packet_byte_offset = 156
+page_byte_offset = 127
+preroll_frames = 0
+recovery_byte_offset = 156
+sound = "stream-silence"
+stream_serial = 1397572865
+
+[[candidates]]
+id = "candidates-0"
+authored_order = 0
+segment = "resident-segment"
+weight = 1
+
+[[fill_steps]]
+id = "fill_steps-0"
+entry = "stream-entry"
+exit = "stream-exit"
+segment = "stream-segment"
+
+[[tempo_spans]]
+id = "tempo_spans-0"
+curve = "constant"
+denominator = 4
+end_frame = 960
+end_milli_bpm = 1000000
+end_tick = 320
+groups = {first = 0, count = 4}
+numerator = 4
+start_frame = 0
+start_milli_bpm = 1000000
+start_tick = 0
+
+[[beats]]
+id = "beats-0"
+frame = 0
+ordinal = 0
+span = "tempo_spans-0"
+tick = 0
+
+[[bars]]
+id = "bars-0"
+frame = 0
+ordinal = 0
+span = "tempo_spans-0"
+tick = 0
+
+[[anchors]]
+id = "anchors-0"
+frame = 0
+tick = 0
+
+[[anchors]]
+id = "anchors-1"
+frame = 960
+tick = 320
+
+[[beat_groups]]
+id = "beat_groups-0"
+value = 1
+
+[[beat_groups]]
+id = "beat_groups-1"
+value = 1
+
+[[beat_groups]]
+id = "beat_groups-2"
+value = 1
+
+[[beat_groups]]
+id = "beat_groups-3"
+value = 1
+
+[[instructions]]
+id = "instructions-0"
+integer = 1
+number = 0
+op = "push_bool"
+unsigned = 0
+
+[[instructions]]
+id = "instructions-1"
+integer = 1
+number = 0
+op = "return_bool"
+unsigned = 0
+
+[[curve_points]]
+id = "curve_points-0"
+position = 0
+value = 0
+
+[[curve_points]]
+id = "curve_points-1"
+position = 1
+value = 1
+
+[[bus_sends]]
+id = "bus_sends-0"
+gain_db = 0
+target = "master"
+
+[[import_policies]]
+id = "import_policies-0"
+coefficients_hash = [132, 213, 86, 96, 246, 63, 239, 78, 46, 130, 158, 199, 224, 49, 58, 243, 53, 17, 238, 58, 80, 120, 119, 231, 96, 229, 38, 231, 89, 100, 10, 68]
+policy_hash = [48, 108, 214, 231, 122, 216, 246, 213, 130, 189, 125, 57, 164, 205, 69, 241, 9, 44, 129, 73, 88, 53, 26, 237, 189, 47, 77, 255, 81, 172, 92, 12]
+quality_policy_hash = [157, 135, 213, 231, 224, 180, 110, 73, 245, 94, 254, 235, 173, 220, 76, 210, 172, 33, 99, 50, 251, 16, 201, 140, 224, 83, 40, 148, 62, 120, 218, 222]
+src_algorithm = 1396851505
+src_version = 1
+target_sample_rate = 48000
+version = 1
+
+[[import_reports]]
+id = "import_reports-0"
+bypass = true
+channel_mask = 4
+channels = 1
+coefficients_hash = [132, 213, 86, 96, 246, 63, 239, 78, 46, 130, 158, 199, 224, 49, 58, 243, 53, 17, 238, 58, 80, 120, 119, 231, 96, 229, 38, 231, 89, 100, 10, 68]
+layout = "mono"
+loop_play_count = 0
+loop_present = true
+normalized_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+opus_input_rate_hint = 0
+opus_input_rate_hint_present = false
+policy = "import_policies-0"
+remaps = {first = 0, count = 3}
+source_format = "pcm_f32le"
+source_frames = 960
+source_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+source_loop_end = 960
+source_loop_start = 0
+source_sample_rate = 48000
+src_algorithm = 1396851505
+src_version = 1
+target_frames = 960
+target_loop_end = 960
+target_loop_start = 0
+target_sample_rate = 48000
+verdict = "pass"
+version = 1
+
+[[import_reports]]
+id = "import_reports-1"
+bypass = true
+channel_mask = 4
+channels = 1
+coefficients_hash = [132, 213, 86, 96, 246, 63, 239, 78, 46, 130, 158, 199, 224, 49, 58, 243, 53, 17, 238, 58, 80, 120, 119, 231, 96, 229, 38, 231, 89, 100, 10, 68]
+layout = "mono"
+loop_play_count = 0
+loop_present = true
+normalized_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+opus_input_rate_hint = 0
+opus_input_rate_hint_present = false
+policy = "import_policies-0"
+remaps = {first = 0, count = 3}
+source_format = "pcm_f32le"
+source_frames = 960
+source_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+source_loop_end = 960
+source_loop_start = 0
+source_sample_rate = 48000
+src_algorithm = 1396851505
+src_version = 1
+target_frames = 960
+target_loop_end = 960
+target_loop_start = 0
+target_sample_rate = 48000
+verdict = "pass"
+version = 1
+
+[[quality_reports]]
+id = "quality_reports-0"
+absolute_gate_lufs = -70
+absolute_gated_blocks = 0
+algorithm_version = 2
+audio_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+channel = [{speaker = {mask_bit = 4, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 1}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "measured", window_frames = 256, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}]
+channel_mask = 4
+channels = 1
+completed_measurements = 63
+effective_policy_hash = [246, 75, 60, 134, 52, 83, 169, 71, 47, 19, 215, 53, 107, 195, 43, 119, 61, 218, 82, 83, 19, 11, 199, 183, 106, 72, 227, 181, 252, 47, 68, 60]
+encoded_hash = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+encoded_hash_present = false
+failures = 0
+integrated_lufs = 0
+layout = "mono"
+loop = {start = 0, end = 960}
+loop_minimum_support_frames = 64
+loop_present = true
+loudness_blocks = 0
+loudness_hop_frames = 4800
+loudness_state = "insufficient_duration"
+loudness_window_frames = 19200
+measured_relative_gate_lufs = 0
+measurement_frames = 960
+peak_silence = true
+policy = {version = 1, dc_absolute_maximum = 0.001, dc_severity = "warn", normalized_true_peak_maximum_dbtp = 0, normalized_true_peak_severity = "warn", loop_window_frames = 256, loop_seam_excess_maximum = 0.01, loop_slope_excess_maximum = 0.02, loop_dc_difference_maximum = 0.01, loop_severity = "warn", require_loop = true, lufs_range_present = false, lufs_range = {minimum = 0, maximum = 0}, lufs_severity = "report_only", require_lufs_range = false, required_measurements = 31}
+policy_hash = [157, 135, 213, 231, 224, 180, 110, 73, 245, 94, 254, 235, 173, 220, 76, 210, 172, 33, 99, 50, 251, 16, 201, 140, 224, 83, 40, 148, 62, 120, 218, 222]
+profile_hash = [124, 134, 44, 139, 52, 38, 0, 29, 225, 56, 215, 52, 194, 18, 34, 39, 139, 142, 71, 80, 60, 182, 227, 215, 225, 135, 223, 79, 201, 99, 157, 36]
+relative_gate_lu = -10
+relative_gated_blocks = 0
+rms = 0
+sample_peak = 0
+sample_peak_dbfs = 0
+sample_rate_hz = 48000
+source_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+stage = "normalized"
+true_peak = 0
+true_peak_dbtp = 0
+true_peak_oversample = 4
+verdict = "pass"
+version = 1
+warnings = 0
+
+[[quality_reports]]
+id = "quality_reports-1"
+absolute_gate_lufs = -70
+absolute_gated_blocks = 0
+algorithm_version = 2
+audio_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+channel = [{speaker = {mask_bit = 4, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 1}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "measured", window_frames = 256, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}]
+channel_mask = 4
+channels = 1
+completed_measurements = 63
+effective_policy_hash = [246, 75, 60, 134, 52, 83, 169, 71, 47, 19, 215, 53, 107, 195, 43, 119, 61, 218, 82, 83, 19, 11, 199, 183, 106, 72, 227, 181, 252, 47, 68, 60]
+encoded_hash = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+encoded_hash_present = false
+failures = 0
+integrated_lufs = 0
+layout = "mono"
+loop = {start = 0, end = 960}
+loop_minimum_support_frames = 64
+loop_present = true
+loudness_blocks = 0
+loudness_hop_frames = 4800
+loudness_state = "insufficient_duration"
+loudness_window_frames = 19200
+measured_relative_gate_lufs = 0
+measurement_frames = 960
+peak_silence = true
+policy = {version = 1, dc_absolute_maximum = 0.001, dc_severity = "warn", normalized_true_peak_maximum_dbtp = 0, normalized_true_peak_severity = "warn", loop_window_frames = 256, loop_seam_excess_maximum = 0.01, loop_slope_excess_maximum = 0.02, loop_dc_difference_maximum = 0.01, loop_severity = "warn", require_loop = true, lufs_range_present = false, lufs_range = {minimum = 0, maximum = 0}, lufs_severity = "report_only", require_lufs_range = false, required_measurements = 31}
+policy_hash = [157, 135, 213, 231, 224, 180, 110, 73, 245, 94, 254, 235, 173, 220, 76, 210, 172, 33, 99, 50, 251, 16, 201, 140, 224, 83, 40, 148, 62, 120, 218, 222]
+profile_hash = [124, 134, 44, 139, 52, 38, 0, 29, 225, 56, 215, 52, 194, 18, 34, 39, 139, 142, 71, 80, 60, 182, 227, 215, 225, 135, 223, 79, 201, 99, 157, 36]
+relative_gate_lu = -10
+relative_gated_blocks = 0
+rms = 0
+sample_peak = 0
+sample_peak_dbfs = 0
+sample_rate_hz = 48000
+source_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+stage = "normalized"
+true_peak = 0
+true_peak_dbtp = 0
+true_peak_oversample = 4
+verdict = "pass"
+version = 1
+warnings = 0
+
+[[quality_reports]]
+id = "quality_reports-2"
+absolute_gate_lufs = -70
+absolute_gated_blocks = 0
+algorithm_version = 2
+audio_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+channel = [{speaker = {mask_bit = 4, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 1}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "measured", window_frames = 256, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}, {speaker = {mask_bit = 0, azimuth_degrees = 0, elevation_degrees = 0, lfe = false, loudness_weight = 0}, sample_peak = 0, true_peak = 0, rms = 0, dc = 0, loop = {state = "not_requested", window_frames = 0, seam_delta = 0, difference_before = 0, difference_after = 0, slope_change_before = 0, slope_change_after = 0, dc_before = 0, dc_after = 0, dc_difference = 0, local_max_difference = 0, local_max_slope_change = 0, seam_excess = 0, slope_excess = 0, dc_anomaly = false}}]
+channel_mask = 4
+channels = 1
+completed_measurements = 63
+effective_policy_hash = [246, 75, 60, 134, 52, 83, 169, 71, 47, 19, 215, 53, 107, 195, 43, 119, 61, 218, 82, 83, 19, 11, 199, 183, 106, 72, 227, 181, 252, 47, 68, 60]
+encoded_hash = [135, 30, 13, 171, 97, 158, 71, 64, 66, 12, 96, 202, 198, 114, 163, 105, 82, 32, 25, 164, 65, 226, 130, 231, 11, 152, 147, 108, 214, 235, 173, 20]
+encoded_hash_present = true
+failures = 0
+integrated_lufs = 0
+layout = "mono"
+loop = {start = 0, end = 960}
+loop_minimum_support_frames = 64
+loop_present = true
+loudness_blocks = 0
+loudness_hop_frames = 4800
+loudness_state = "insufficient_duration"
+loudness_window_frames = 19200
+measured_relative_gate_lufs = 0
+measurement_frames = 960
+peak_silence = true
+policy = {version = 1, dc_absolute_maximum = 0.001, dc_severity = "warn", normalized_true_peak_maximum_dbtp = 0, normalized_true_peak_severity = "warn", loop_window_frames = 256, loop_seam_excess_maximum = 0.01, loop_slope_excess_maximum = 0.02, loop_dc_difference_maximum = 0.01, loop_severity = "warn", require_loop = true, lufs_range_present = false, lufs_range = {minimum = 0, maximum = 0}, lufs_severity = "report_only", require_lufs_range = false, required_measurements = 31}
+policy_hash = [157, 135, 213, 231, 224, 180, 110, 73, 245, 94, 254, 235, 173, 220, 76, 210, 172, 33, 99, 50, 251, 16, 201, 140, 224, 83, 40, 148, 62, 120, 218, 222]
+profile_hash = [124, 134, 44, 139, 52, 38, 0, 29, 225, 56, 215, 52, 194, 18, 34, 39, 139, 142, 71, 80, 60, 182, 227, 215, 225, 135, 223, 79, 201, 99, 157, 36]
+relative_gate_lu = -10
+relative_gated_blocks = 0
+rms = 0
+sample_peak = 0
+sample_peak_dbfs = 0
+sample_rate_hz = 48000
+source_hash = [168, 234, 200, 176, 211, 177, 253, 227, 104, 129, 52, 56, 221, 91, 164, 21, 167, 150, 253, 109, 208, 162, 164, 47, 182, 165, 162, 223, 178, 66, 149, 118]
+stage = "decoded_encoded"
+true_peak = 0
+true_peak_dbtp = 0
+true_peak_oversample = 4
+verdict = "pass"
+version = 1
+warnings = 0
+
+[[remaps]]
+id = "remaps-0"
+kind = "cue"
+marker_id = 1
+source_frame = 0
+target_frame = 0
+
+[[remaps]]
+id = "remaps-1"
+kind = "loop_start"
+marker_id = 0
+source_frame = 0
+target_frame = 0
+
+[[remaps]]
+id = "remaps-2"
+kind = "loop_end"
+marker_id = 0
+source_frame = 960
+target_frame = 960
+
+[[tempo_meters]]
+id = "tempo_meters-0"
+denominator = 4
+groups = {first = 0, count = 4}
+numerator = 4
+tick = 0
+
+[[tempo_queries]]
+id = "tempo_queries-0"
+denominator = 1
+end_tick = 320
+frames = {first = 0, count = 0}
+kind = "rational"
+origin_numerator = 0
+start_tick = 0
+step_numerator = 3
+
+[[author_metadata]]
+id = "example.editor.layout"
+optional = true
+value = "{\"zoom\":1,\"selected\":\"explore\"}"
+
+[[author_metadata]]
+id = "unknown.vendor.future-option"
+optional = true
+value = "kept verbatim: # = [ ] λ"

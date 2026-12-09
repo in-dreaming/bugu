@@ -2,9 +2,6 @@
     .schema_version = 1,
     .task_id = "TASK-010",
     .modules = .{
-        .{ .name = "sme-audio-quality", .root_source_file = "tools/sme_compiler/audio_quality.zig", .imports = .{.{ .name = "sme-bank", .module = "sme-bank" }} },
-        .{ .name = "sme-import", .root_source_file = "tools/sme_compiler/import_audio.zig", .imports = .{ .{ .name = "sme-opus", .module = "sme-opus" }, .{ .name = "sme-channels", .module = "sme-channels" } } },
-        .{ .name = "sme-media-pipeline", .root_source_file = "tools/sme_compiler/media_pipeline.zig", .imports = .{ .{ .name = "sme-compiler", .module = "sme-compiler" }, .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-import", .module = "sme-import" }, .{ .name = "sme-audio-quality", .module = "sme-audio-quality" }, .{ .name = "sme-quality-record", .module = "sme-quality-record" }, .{ .name = "sme-opus", .module = "sme-opus" }, .{ .name = "sme-stream-index", .module = "sme-stream-index" } } },
         .{
             .name = "sme-opus",
             .root_source_file = "third_party_adapters/opus/root.zig",
@@ -147,7 +144,15 @@
                 },
             },
         },
-        .{ .name = "sme-quality-record", .root_source_file = "tools/sme_compiler/quality_record.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-audio-quality", .module = "sme-audio-quality" } } },
+        .{ .name = "sme-import", .root_source_file = "tools/sme_compiler/import_audio.zig", .imports = .{ .{ .name = "sme-opus", .module = "sme-opus" }, .{ .name = "sme-channels", .module = "sme-channels" } } },
+        .{ .name = "sme-import-fixtures", .root_source_file = "tests/fixtures/sme/audio-import/fixture.zig" },
         .{ .name = "sme-stream-index", .root_source_file = "tools/sme_compiler/stream_index.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-opus", .module = "sme-opus" } } },
+        .{ .name = "sme-audio-quality", .root_source_file = "tools/sme_compiler/audio_quality.zig", .imports = .{.{ .name = "sme-bank", .module = "sme-bank" }} },
+        .{ .name = "sme-audio-quality-fixtures", .root_source_file = "tests/fixtures/sme/audio-quality/fixture.zig" },
+        .{ .name = "sme-quality-record", .root_source_file = "tools/sme_compiler/quality_record.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-audio-quality", .module = "sme-audio-quality" } } },
+        .{ .name = "sme-media-pipeline", .root_source_file = "tools/sme_compiler/media_pipeline.zig", .imports = .{ .{ .name = "sme-compiler", .module = "sme-compiler" }, .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-import", .module = "sme-import" }, .{ .name = "sme-audio-quality", .module = "sme-audio-quality" }, .{ .name = "sme-quality-record", .module = "sme-quality-record" }, .{ .name = "sme-opus", .module = "sme-opus" }, .{ .name = "sme-stream-index", .module = "sme-stream-index" } } },
+        .{ .name = "sme-media-pipeline-fixtures", .root_source_file = "tests/fixtures/sme/media-pipeline/fixture.zig" },
+        .{ .name = "sme-opus-fixtures", .root_source_file = "tests/fixtures/sme/opus/fixture.zig" },
     },
+    .checks = .{ .{ .name = "sme-media-layout-test", .tests = .{"tests/sme/media_layout_identity_test.zig"} }, .{ .name = "sme-explicit-wav-test", .tests = .{"tests/sme/explicit_wav_import_test.zig"} }, .{ .name = "sme-media-pipeline-test", .tests = .{"tests/sme/media_pipeline_test.zig"} }, .{ .name = "sme-quality-record-test", .tests = .{"tests/sme/quality_record_test.zig"} }, .{ .name = "sme-codec-test", .tests = .{"tests/sme/opus_adapter_test.zig"} }, .{ .name = "sme-quality-test", .tests = .{"tests/sme/audio_quality_test.zig"} }, .{ .name = "sme-stream-index-test", .tests = .{"tests/sme/stream_index_test.zig"} }, .{ .name = "sme-import-test", .tests = .{"tests/sme/audio_import_test.zig"} } },
 }

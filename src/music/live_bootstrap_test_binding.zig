@@ -356,7 +356,7 @@ pub const Session = struct {
             service.test_consumed_hook != null or service.test_readiness_hook != null or
             service.test_availability_hook != null or service.test_supply_hook != null or service.test_supply_return_hook != null or service.test_worker_clock_observer != null or
             service.test_frontier_hook != null or service.test_worker_hook != null or
-            service.test_worker_stage_hook != null or service.test_publication_hook != null or
+            service.test_worker_stage_hook != null or service.test_publication_hook != null or service.test_visibility_attempt != null or
             service.next_generation != 1 or service.next_job != 1 or service.next_snapshot != 1 or
             service.worker_busy.load(.acquire) or service.free_stream_count != service.slots.len or service.free_job_count != service.jobs.len or
             service.publication_head.load(.acquire) != 0 or service.publication_read.load(.acquire) != 0 or service.publication_tail.load(.acquire) != 0 or

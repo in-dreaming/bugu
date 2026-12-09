@@ -1,0 +1,85 @@
+{
+  "schema": "bugu.sme.scene-cycle-script/v1",
+  "actions": [
+    {
+      "action_id": 1,
+      "at_frame": 0,
+      "deadline_frame": 16384,
+      "operation": "start",
+      "scene": "explore",
+      "expected": "executed"
+    },
+    {
+      "action_id": 2,
+      "at_frame": 49152,
+      "deadline_frame": 169216,
+      "operation": "state",
+      "scene": "tension",
+      "expected": "executed"
+    },
+    {
+      "action_id": 3,
+      "at_frame": 145152,
+      "deadline_frame": 265216,
+      "operation": "state",
+      "scene": "combat",
+      "expected": "executed"
+    },
+    {
+      "action_id": 4,
+      "at_frame": 241152,
+      "deadline_frame": 361216,
+      "operation": "state",
+      "scene": "dialogue",
+      "expected": "executed"
+    },
+    {
+      "action_id": 5,
+      "at_frame": 337152,
+      "deadline_frame": 457216,
+      "operation": "state",
+      "scene": "explore",
+      "expected": "executed"
+    },
+    {
+      "action_id": 6,
+      "at_frame": 433152,
+      "deadline_frame": 553216,
+      "operation": "state",
+      "scene": "tension",
+      "expected": "executed"
+    },
+    {
+      "action_id": 7,
+      "at_frame": 529152,
+      "deadline_frame": 649216,
+      "operation": "state",
+      "scene": "combat",
+      "expected": "executed"
+    },
+    {
+      "action_id": 8,
+      "at_frame": 625152,
+      "deadline_frame": 745216,
+      "operation": "state",
+      "scene": "dialogue",
+      "expected": "executed"
+    },
+    {
+      "action_id": 9,
+      "at_frame": 721152,
+      "deadline_frame": 841216,
+      "operation": "state",
+      "scene": "explore",
+      "expected": "executed"
+    },
+    {
+      "action_id": 10,
+      "at_frame": 819200,
+      "deadline_frame": 870144,
+      "operation": "stop",
+      "scene": null,
+      "expected": "executed"
+    }
+  ]
+}

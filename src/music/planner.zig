@@ -921,6 +921,8 @@ pub const Planner = struct {
         const lead_origin = if (self.require_actual_pcm) q.request_position.accepted_control_frame else q.position.accepted_control_frame;
         const first_minimum = @max(strict_request, q.position.accepted_control_frame, try add(lead_origin, cue.min_lead_frames), q.frontier.earliest_submit_frame);
         const minimum = @max(first_minimum, retry_minimum);
+        if (@hasDecl(@import("root"), "graph_live_diagnostic")) @import("root").graph_live_diagnostic.noteMinimum(minimum);
+        if (@hasDecl(@import("root"), "graph_live_diagnostic")) @import("root").graph_live_diagnostic.recordAttempt(.{ .kind = "planner_minimum", .control = q.position.accepted_control_frame, .tick = q.position.control_tick, .data = .{ q.plan_id, strict_request, lead_origin, cue.min_lead_frames, q.frontier.earliest_submit_frame, retry_minimum, minimum, cue.frame } });
         if (rule.sync == .immediate and path.handoff == .hard_cut) return .{ .frame = first_minimum, .penalty = path.sync_penalty };
         if (rule.sync == .segment_end) {
             const tempo = q.source_clock.map.tempo;

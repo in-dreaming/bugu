@@ -1,0 +1,236 @@
+{
+  "budget_bytes": 131072,
+  "compiler_bank_budget_bytes": 16777216,
+  "compiler_blob_budget_bytes": 8388608,
+  "compiler_output_bank_hashes": null,
+  "files": [
+    {
+      "bytes": 3251,
+      "path": "examples/sme/owned-stage-v1/plain-project.toml",
+      "sha256": "e2fbb79f033a33b73dcd8eaaa950bd8a804dfe5aab0721a8dc930d32d9f708b8"
+    },
+    {
+      "bytes": 3264,
+      "path": "examples/sme/owned-stage-v1/stream-project.toml",
+      "sha256": "0a4f05c2d6e17f387de9bff88df934acb19c326718e8d522569d5c8d5a18d2cc"
+    },
+    {
+      "bytes": 14792,
+      "path": "examples/sme/owned-stage-v1/materialize.py",
+      "sha256": "adcb7c115f49bb44f9c11da8a7d342e3c51352dc6c967aee0a5be8023e7a425e"
+    },
+    {
+      "bytes": 28581,
+      "path": "examples/sme/owned-stage-v1/test_source.py",
+      "sha256": "f41022a17b72a4c6fe3a7091c5c28e6bf36ad20a4f1b249a14adf1ec98d10950"
+    }
+  ],
+  "generated_banks": null,
+  "manifest_self_hash_excluded": true,
+  "original_generator_audio_budget_bytes": 13631488,
+  "original_generator_audio_count": 19,
+  "original_generator_audio_total_bytes": 12768836,
+  "package_bytes": 58197,
+  "pinned_dependencies": [
+    {
+      "bytes": 15373,
+      "path": "examples/sme/stream-direct-v1/materialize.py",
+      "sha256": "97cc8d017315fe54a795563631613784882a1464717b5aa72ea5c8dc2749cb36"
+    },
+    {
+      "bytes": 1507,
+      "path": "examples/sme/stream-direct-v1/source-package-v1.json",
+      "sha256": "ee7b513fa8a48709a6871f07bb1b9ed65523a7b5a31aa0e4421c2bc4f2fe0aab"
+    },
+    {
+      "bytes": 2891,
+      "path": "examples/sme/package-manifest.json",
+      "sha256": "10103fb41f57a9a77725ad40203b2dab39eac89d9266cff3498df9517b623914"
+    },
+    {
+      "bytes": 15730,
+      "path": "examples/sme/assets/generate.py",
+      "sha256": "a59277f25b17bf830495995eae432b960a4e020ff6b4f91831294f977a9229a5"
+    },
+    {
+      "bytes": 13980,
+      "path": "examples/sme/assets/score.json",
+      "sha256": "ba5985ccb7009b8666d0f563aea91b32b2b7ab286e4b9da6ead71c7ebe6550bb"
+    },
+    {
+      "bytes": 12595,
+      "path": "examples/sme/LICENSES/assets.toml",
+      "sha256": "db668bb73fe1ce2ca0b1a1edddc619d0e33256aada32e9b92711f5b0eef391c6"
+    },
+    {
+      "bytes": 1198,
+      "path": "examples/sme/LICENSES/NOTICE.md",
+      "sha256": "1f55be5fe37df05917f699aba9a689a3f24ed5a527194beec8bcbca5fe4eb399"
+    },
+    {
+      "bytes": 1068,
+      "path": "LICENSE",
+      "sha256": "96fe9a6bfb048caffc33f3000d73afa1dc8e00c9a694e9c159947ebd9691f9c1"
+    },
+    {
+      "bytes": 29075,
+      "path": "src/assets/music_schema.zig",
+      "sha256": "cd6c9b442a4998ee4a2f80239f2474db1cc5300799bd58a2230169e8b85cd325"
+    },
+    {
+      "bytes": 60966,
+      "path": "src/assets/music_bank.zig",
+      "sha256": "9313ad605b98f55c21c1a60bce7854ec10311f5998137672991b21cf5cc1afc6"
+    },
+    {
+      "bytes": 61150,
+      "path": "tools/sme_compiler/schema.zig",
+      "sha256": "790a3f291d746c844dc28040cc63bc3f71233bc3190d255458ae5134b31ff862"
+    },
+    {
+      "bytes": 39756,
+      "path": "tools/sme_compiler/media_pipeline.zig",
+      "sha256": "cf96275c6202aa12b2df301a6a7332deb458f186ce62c540ee7de92ca86c7aea"
+    },
+    {
+      "bytes": 42876,
+      "path": "tools/sme_compiler/tempo.zig",
+      "sha256": "6954a69c223bb77f5533a345cfc435713c66b29a2110143086ff9d7bd1b7d984"
+    },
+    {
+      "bytes": 3255,
+      "path": "tools/sme_compiler/selection.zig",
+      "sha256": "561fc5a01308c0e6b81dec8bf5c43e97b71f62fe56310dc7a3b0eefb78f62e84"
+    },
+    {
+      "bytes": 5197,
+      "path": "tools/sme_compiler/buses.zig",
+      "sha256": "4cd2676c65ef68387f52e71f75c2c89f47e0bddaaf1fba5905a241d4c7ba53d1"
+    },
+    {
+      "bytes": 8691,
+      "path": "tools/sme_authoring/core/pipeline.zig",
+      "sha256": "a79a7ca3d11e2a8897ae59abdd849872ad189c279eefb4993ce4dcba4159103b"
+    },
+    {
+      "bytes": 5756,
+      "path": "src/streaming/prefetch.zig",
+      "sha256": "a26c81045118318a17403ce9ac59c855fb33b6b1be66a06bd00ee3b990b02eb3"
+    }
+  ],
+  "required_directories": [
+    "plain/audio",
+    "plain/markers",
+    "stream/audio",
+    "stream/markers"
+  ],
+  "runtime_verified": false,
+  "schema": "bugu.sme.owned-stage-source-package/v1",
+  "scope": "source-only real Lantern derivative; compiler/demo/oracle not executed",
+  "selected_assets": [
+    {
+      "bits_per_sample": 16,
+      "bytes": 768044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 384000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": true,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "explore-harmony",
+      "loop": true,
+      "path": "examples/sme/audio/explore-harmony.wav",
+      "role": "harmony",
+      "sample_rate_hz": 48000,
+      "sha256": "ede2f4f9a85951f7d8515d3a034b18204425479756712b253c177995d3252272",
+      "source": "examples/sme/assets/score.json#states.explore.harmony",
+      "state": "explore"
+    },
+    {
+      "bits_per_sample": 16,
+      "bytes": 768044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 384000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": true,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "explore-bass",
+      "loop": true,
+      "path": "examples/sme/audio/explore-bass.wav",
+      "role": "bass",
+      "sample_rate_hz": 48000,
+      "sha256": "3c88f75469ef251dba8d3c28440f208fc3724c66a2dfe32e00974c04c08c32af",
+      "source": "examples/sme/assets/score.json#states.explore.bass",
+      "state": "explore"
+    },
+    {
+      "bits_per_sample": 16,
+      "bytes": 768044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 384000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": true,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "explore-motif",
+      "loop": true,
+      "path": "examples/sme/audio/explore-motif.wav",
+      "role": "motif",
+      "sample_rate_hz": 48000,
+      "sha256": "d3214c12e595629a583a1e42d48997a7c4b6fbc61dc40f71a83125b95d4b0545",
+      "source": "examples/sme/assets/score.json#states.explore.motif",
+      "state": "explore"
+    },
+    {
+      "bits_per_sample": 16,
+      "bytes": 768044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 384000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": true,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "explore-percussion",
+      "loop": true,
+      "path": "examples/sme/audio/explore-percussion.wav",
+      "role": "percussion",
+      "sample_rate_hz": 48000,
+      "sha256": "a1b477aff2fbf80769df5f4ee5c678e4a1de52724bcce77767715b0c39af91ec",
+      "source": "examples/sme/assets/score.json#states.explore.percussion",
+      "state": "explore"
+    },
+    {
+      "bits_per_sample": 16,
+      "bytes": 96044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 48000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": false,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "stinger-resolve",
+      "loop": false,
+      "path": "examples/sme/audio/stinger-resolve.wav",
+      "role": "stinger",
+      "sample_rate_hz": 48000,
+      "sha256": "046dbbfaa7b07e93fdbf79df7930be985b75ecf3535977121324e730062438a4",
+      "source": "examples/sme/assets/score.json#one_shots.stinger-resolve",
+      "state": "reserved"
+    }
+  ],
+  "selected_audio_bytes": 3168220,
+  "single_audio_budget_bytes": 768044,
+  "staged_audio_bytes": 6240396,
+  "staged_project_budget_bytes": 8388608
+}

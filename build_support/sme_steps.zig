@@ -33,6 +33,9 @@ pub const Target = struct {
     args: []const []const u8 = &.{},
     run_in_test: bool = false,
     install: bool = false,
+    /// Independent package install step; existing executable targets still run.
+    build_only: bool = false,
+    artifact_name: ?[]const u8 = null,
     causal_resource_profile: CausalResourceProfile = .baseline256,
 };
 pub const CausalResourceProfile = enum { baseline256, partitioned544 };
@@ -108,9 +111,8 @@ fn loadModuleGraph(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
     try modules.put("bugu_audio", audio);
     const music = b.createModule(.{ .root_source_file = b.path("src/music/api.zig"), .target = target, .optimize = optimize });
     try modules.put("music", music);
-    // Hashing is a separate compilation unit: its official std SHA-256 is
-    // ReleaseSafe, while music/engine/tests keep the requested optimize mode.
-    // Link the object itself so production archives contain the implementation.
+    // Explicit hybrid profile: only integrity SHA object and registered wire
+    // encoders use ReleaseSafe. Runtime, queues and Recorder retain caller mode.
     const integrity_object = b.addObject(.{
         .name = "sme-live-integrity-sha256",
         .use_llvm = true,
@@ -159,6 +161,39 @@ fn loadModuleGraph(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
         }
     }
 
+    // Existing executables retain root-derived immutable roles. The initial
+    // attachment bridge alone imports a separate versioned module graph.
+    const role = b.createModule(.{ .root_source_file = b.path("tools/sme_authoring/core/graph_role.zig"), .target = target, .optimize = optimize });
+    const role_names = [_][]const u8{ "sme-author-graph-project-v3", "sme-author-graph-stinger-edit-v3", "sme-author-graph-layer-gain-edit-v3" };
+    for (role_names) |name| modules.get(name).?.addImport("sme-author-graph-role", role);
+    const clone_names = role_names ++ [_][]const u8{"sme-author-graph-sidechain-edit-v3"};
+    var copies: ModuleCopies = .empty;
+    const role_sources = b.addWriteFiles();
+    for (clone_names) |name| {
+        const canonical = modules.get(name).?;
+        const copy = try cloneConfiguredModule(b, canonical);
+        // Zig requires distinct source ownership within one compilation. These
+        // exact generated copies retain one maintained implementation per file.
+        copy.root_source_file = role_sources.addCopyFile(canonical.root_source_file.?, b.fmt("{s}.zig", .{name}));
+        try copies.put(b.allocator, canonical, copy);
+    }
+    const versioned_role = b.addOptions();
+    versioned_role.addOption(bool, "constant_tempo_stinger_v1", true);
+    const versioned_role_module = versioned_role.createModule();
+    for (copies.keys(), copies.values()) |canonical, copy| {
+        var imports = canonical.import_table.iterator();
+        while (imports.next()) |entry| {
+            if (std.mem.eql(u8, entry.key_ptr.*, "sme-author-graph-role")) continue;
+            copy.addImport(entry.key_ptr.*, copies.get(entry.value_ptr.*) orelse entry.value_ptr.*);
+        }
+        copy.addImport("sme-author-graph-role", versioned_role_module);
+    }
+    const ordinary = modules.get("sme-author-graph-project-v3").?;
+    const versioned = copies.get(ordinary).?;
+    versioned.addImport("sme-author-ordinary-graph-project-v3", ordinary);
+    try modules.put("sme-author-attach-versioned-graph-project-v3", versioned);
+    ordinary.addImport("sme-author-attach-versioned-graph-project-v3", versioned);
+
     return .{ .fragments = try fragments.toOwnedSlice(b.allocator), .modules = modules, .music = music };
 }
 
@@ -171,34 +206,22 @@ fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Op
     // Explicit test-backed SERIAL qualification runner. This step installs one
     // filtered artifact only; it neither runs it nor joins the default gate or
     // default install step. The launcher owns its two separate processes.
-    // This optional historical runner is available only when its explicit
-    // source suite is included. Do not suppress any other filesystem error.
-    const serial_suite_present = blk: {
-        const stat = b.build_root.handle.statFile(b.graph.io, "tests/fixtures/sme/semantic_owner_capture/serial_replay_probe.zig", .{}) catch |err| switch (err) {
-            error.FileNotFound => break :blk false,
-            else => return err,
-        };
-        if (stat.kind != .file) return error.InvalidSmeSource;
-        break :blk true;
-    };
-    if (serial_suite_present) {
-        const serial_root = b.createModule(.{
-            .root_source_file = b.path("tests/fixtures/sme/semantic_owner_capture/serial_replay_probe.zig"),
-            .target = target,
-            .optimize = optimize,
-        });
-        var serial_modules = modules.iterator();
-        while (serial_modules.next()) |entry| serial_root.addImport(entry.key_ptr.*, entry.value_ptr.*);
-        const serial_runner = b.addTest(.{
-            .name = "sme-semantic-serial-runner",
-            .use_llvm = true,
-            .root_module = serial_root,
-            .filters = &.{"semantic serial independent process bounded recipe entry"},
-        });
-        const serial_install = b.addInstallArtifact(serial_runner, .{});
-        b.step("sme-semantic-serial-build", "Build the restricted test-backed serial capture/replay runner")
-            .dependOn(&serial_install.step);
-    }
+    const serial_root = b.createModule(.{
+        .root_source_file = b.path("tests/fixtures/sme/semantic_owner_capture/serial_replay_probe.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    var serial_modules = modules.iterator();
+    while (serial_modules.next()) |entry| serial_root.addImport(entry.key_ptr.*, entry.value_ptr.*);
+    const serial_runner = b.addTest(.{
+        .name = "sme-semantic-serial-runner",
+        .use_llvm = true,
+        .root_module = serial_root,
+        .filters = &.{"semantic serial independent process bounded recipe entry"},
+    });
+    const serial_install = b.addInstallArtifact(serial_runner, .{});
+    b.step("sme-semantic-serial-build", "Build the restricted test-backed serial capture/replay runner")
+        .dependOn(&serial_install.step);
     const discovered_test_paths = try discover(b, "tests/sme", ".zig");
     if (discovered_test_paths.len == 0) return error.EmptySmeRegistration;
     // Source-local tests must run in their existing named module. Arbitrary
@@ -228,7 +251,7 @@ fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Op
     var test_runs: std.StringHashMap(*std.Build.Step) = .init(b.allocator);
     var test_modules: std.StringHashMap(*std.Build.Module) = .init(b.allocator);
     var partitioned_test_runs: std.StringHashMap(*std.Build.Step) = .init(b.allocator);
-    const test_use_llvm = b.option(bool, "sme-test-use-llvm", "LLVM is required for the mixed-mode SME codec graph") orelse true;
+    const test_use_llvm = b.option(bool, "sme-test-use-llvm", "LLVM is required for the explicit mixed-mode SME codec graph") orelse true;
     if (!test_use_llvm) return error.MixedModeRequiresLLVM;
     const partitioned_test_filter = b.option([]const u8, "sme-partitioned544-test-filter", "Compile only matching tests in named partitioned544 checks; default checks are unchanged");
     var resource_roots: std.StringHashMap(void) = .init(b.allocator);
@@ -280,7 +303,105 @@ fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Op
                     try addTestImport(root, entry.key_ptr.*, entry.value_ptr.*);
             }
         }
-        const executable = b.addTest(.{ .name = std.fs.path.stem(path), .root_module = root, .use_llvm = test_use_llvm });
+        if (std.mem.eql(u8, path, "tests/sme/debug_semantic_process_test.zig")) {
+            // Harmless subprocess fixture; never installed or available in a
+            // production module. Its output is not semantic replay evidence.
+            const fixture = b.addExecutable(.{
+                .name = "sme-debug-process-fixture",
+                .use_llvm = true,
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("tests/fixtures/sme/debug_semantic_process_fixture.zig"),
+                    .target = target,
+                    .optimize = optimize,
+                }),
+            });
+            const fixture_options = b.addOptions();
+            fixture_options.addOptionPath("fixture_path", fixture.getEmittedBin());
+            root.addOptions("options", fixture_options);
+        }
+        // Only this positive authored-role test needs a real runner-root opt-in.
+        // Test source declarations are not declarations of @import("root").
+        // Keep the compiler's own server/logging implementation, and leave all
+        // legacy roots and shared role modules untouched.
+        const authored_test_runner: ?std.Build.Step.Compile.TestRunner = if (std.mem.eql(u8, path, "tests/sme/authored_scene_author_v1_test.zig")) blk: {
+            const standard_runner = b.createModule(.{
+                .root_source_file = .{ .cwd_relative = try b.graph.zig_lib_directory.join(b.allocator, &.{ "compiler", "test_runner.zig" }) },
+                .target = target,
+                .optimize = optimize,
+            });
+            try addTestImport(root, "sme-standard-test-runner", standard_runner);
+            break :blk .{ .path = b.path("tests/fixtures/sme/authored_scene_author_test_runner.zig"), .mode = .server };
+        } else null;
+        const executable = b.addTest(.{ .name = std.fs.path.stem(path), .root_module = root, .use_llvm = test_use_llvm, .test_runner = authored_test_runner });
+        // Exact same test artifact, built without running it so external
+        // qualification can enforce separate fixed compilation/execution budgets.
+        if (std.mem.eql(u8, path, "tests/sme/runtime_owned_stream_stage_test.zig") or
+            std.mem.eql(u8, path, "tests/sme/stream_stage_frontier_test.zig"))
+        {
+            const name = if (std.mem.eql(u8, path, "tests/sme/runtime_owned_stream_stage_test.zig"))
+                "sme-runtime-owned-stream-stage-build"
+            else
+                "sme-stream-stage-frontier-build";
+            try registerName(b, &names, name);
+            const install = b.addInstallArtifact(executable, .{});
+            b.step(name, "Build only the bounded stream stage test artifact").dependOn(&install.step);
+        }
+        // Fixed focused regression allowlist (the new selector root includes one
+        // approved synthetic stream rejection case). Reuse each canonical
+        // addTest artifact so compilation and execution have separate budgets;
+        // no copied root, filters, altered test bodies or implicit test execution.
+        const resident_builds = [_]struct { path: []const u8, name: []const u8 }{
+            .{ .path = "tests/sme/media_pipeline_test.zig", .name = "sme-authored-scene-media-v1-test-build" },
+            .{ .path = "tests/sme/authored_scene_bundle_v1_test.zig", .name = "sme-authored-scene-wire-v1-test-build" },
+            .{ .path = "tools/sme_authoring/core/authored_scene_bundle_v1.zig", .name = "sme-authored-scene-producer-v1-test-build" },
+            .{ .path = "tests/sme/authored_scene_author_v1_test.zig", .name = "sme-authored-scene-author-v1-test-build" },
+            .{ .path = "tests/sme/authored_scene_author_legacy_guard_test.zig", .name = "sme-authored-scene-author-legacy-guard-test-build" },
+            .{ .path = "tools/sme_authoring/tests/authored_timing_edit_v1_test.zig", .name = "sme-authored-timing-edit-v1-test-build" },
+            .{ .path = "tools/sme_authoring/tests/authored_scene_source_v1_test.zig", .name = "sme-authored-scene-source-v1-test-build" },
+            .{ .path = "tests/sme/runtime_authored_scene_timing_test.zig", .name = "sme-runtime-authored-scene-timing-v1-build" },
+            .{ .path = "tests/sme/runtime_constant_tempo_stinger_sidechain_test.zig", .name = "sme-runtime-constant-tempo-stinger-sidechain-v1-build" },
+            .{ .path = "tests/sme/scene_constant_tempo_stinger_sidechain_bundle_v1_test.zig", .name = "sme-scene-constant-tempo-stinger-sidechain-bundle-v1-test-build" },
+            .{ .path = "tools/sme_authoring/core/constant_tempo_stinger_sidechain_bundle_v1.zig", .name = "sme-constant-tempo-stinger-sidechain-producer-v1-test-build" },
+            .{ .path = "tests/sme/scene_edge_live_test.zig", .name = "sme-scene-edge-live-build" },
+            .{ .path = "tests/sme/live_final_free_boundary_test.zig", .name = "sme-visibility-guard-final-build" },
+            .{ .path = "tests/sme/live_semantic_service_test.zig", .name = "sme-visibility-guard-service-build" },
+            .{ .path = "tests/sme/retained_edge_source_failure_test.zig", .name = "sme-retained-edge-source-failure-build" },
+            .{ .path = "tests/sme/graph_live_diagnostic_test.zig", .name = "sme-graph-live-diagnostic-build" },
+            .{ .path = "tests/sme/live_visibility_diagnostic_test.zig", .name = "sme-live-visibility-diagnostic-build" },
+            .{ .path = "tests/sme/scene_initial_live_test.zig", .name = "sme-scene-initial-live-build" },
+            .{ .path = "tests/sme/web_draft_test.zig", .name = "sme-web-draft-build" },
+            .{ .path = "tests/sme/edit_scene_test.zig", .name = "sme-edit-scene-build" },
+            .{ .path = "tests/sme/author_workspace_test.zig", .name = "sme-edit-workspace-regression-build" },
+            .{ .path = "tests/sme/author_typed_field_controls_test.zig", .name = "sme-edit-field-controls-regression-build" },
+            .{ .path = "tests/sme/create_scene_test.zig", .name = "sme-create-scene-build" },
+            .{ .path = "tests/sme/authoring_cli_test.zig", .name = "sme-create-author-cli-regression-build" },
+            .{ .path = "tests/sme/debug_scene_artifact_test.zig", .name = "sme-debug-scene-artifact-build" },
+            .{ .path = "tests/sme/debug_observation_model_test.zig", .name = "sme-debug-observation-model-build" },
+            .{ .path = "tests/sme/scene_bundle_contract_test.zig", .name = "sme-scene-bundle-contract-build" },
+            .{ .path = "tests/sme/author_scene_bundle_test.zig", .name = "sme-author-scene-bundle-build" },
+            .{ .path = "tests/sme/runtime_owned_stream_crossfade_test.zig", .name = "sme-runtime-owned-stream-crossfade-build" },
+            .{ .path = "tests/sme/runtime_owned_stream_selector_crossfade_test.zig", .name = "sme-runtime-owned-stream-selector-crossfade-build" },
+            .{ .path = "tests/sme/runtime_owned_scene_cycle_test.zig", .name = "sme-runtime-owned-scene-cycle-build" },
+            .{ .path = "tests/sme/scene_script_contract_test.zig", .name = "sme-scene-script-contract-build" },
+            .{ .path = "tests/sme/runtime_owned_resident_selector_test.zig", .name = "sme-runtime-owned-resident-selector-build" },
+            .{ .path = "tests/sme/runtime_context_test.zig", .name = "sme-runtime-context-build" },
+            .{ .path = "tests/sme/resident_rebind_frontier_test.zig", .name = "sme-resident-rebind-frontier-build" },
+            .{ .path = "tests/sme/runtime_resident_rebind_test.zig", .name = "sme-runtime-resident-rebind-build" },
+            .{ .path = "tests/sme/resident_stage_frontier_test.zig", .name = "sme-resident-stage-frontier-build" },
+            .{ .path = "tests/sme/runtime_resident_stage_test.zig", .name = "sme-runtime-resident-stage-build" },
+            .{ .path = "tests/sme/resident_graph_frontier_test.zig", .name = "sme-resident-graph-frontier-build" },
+            .{ .path = "tests/sme/runtime_resident_graph_stage_test.zig", .name = "sme-runtime-resident-graph-stage-build" },
+            .{ .path = "tests/sme/offline_bound_session_test.zig", .name = "sme-offline-bound-session-build" },
+            .{ .path = "tests/sme/runtime_offline_boundary_test.zig", .name = "sme-runtime-offline-boundary-build" },
+            .{ .path = "tests/sme/runtime_lifecycle_test.zig", .name = "sme-runtime-lifecycle-build" },
+            .{ .path = "tests/sme/runtime_device_recovery_test.zig", .name = "sme-runtime-device-recovery-build" },
+        };
+        for (resident_builds) |item| {
+            if (!std.mem.eql(u8, path, item.path)) continue;
+            try registerName(b, &names, item.name);
+            const install = b.addInstallArtifact(executable, .{});
+            b.step(item.name, "Build only the fixed focused regression test artifact").dependOn(&install.step);
+        }
         const run = b.addRunArtifact(executable);
         test_step.dependOn(&run.step);
         try test_runs.put(path, &run.step);
@@ -293,36 +414,73 @@ fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Op
         b.step("sme-semantic-live-process-build", "Build independent actual record/replay process runner without running it").dependOn(&install.step);
     }
 
+    // Finite admission fault evidence only. Reuse the canonical scheduler test
+    // module and retain this exact executable; never select the runtime root.
+    const admission_source_name = "sme-admission-fault-source-check";
+    try registerName(b, &names, admission_source_name);
+    const admission_source = b.addTest(.{
+        .name = admission_source_name,
+        .root_module = test_modules.get("tests/sme/scheduler_test.zig").?,
+        .use_llvm = test_use_llvm,
+        .filters = &.{
+            "fixed command block and terminal receipt saturation are lossless and bounded",
+            "bounded emergency lane remains usable under full normal ingress",
+            "full immediate journal retains accepted play ticket and owner through bounded shutdown drain",
+        },
+    });
+    const admission_source_run = b.addRunArtifact(admission_source);
+    // Reports require a current actual run, not a replay of Zig's cached test result.
+    admission_source_run.has_side_effects = true;
+    const admission_source_install = b.addInstallArtifact(admission_source, .{});
+    const admission_source_step = b.step(admission_source_name, "Run only three finite admission fault cases and retain their exact executable");
+    admission_source_step.dependOn(&admission_source_run.step);
+    admission_source_step.dependOn(&admission_source_install.step);
+
+    // Only these three complete, unique source-test names are selected. Keep
+    // the unfiltered runtime-unit-test artifact/default graph unchanged: this
+    // focused gate does not authorize socket/provider/small-stack tests.
+    const completion_source_name = "sme-host-completion-runtime-source-check";
+    try registerName(b, &names, completion_source_name);
+    const completion_source = b.addTest(.{
+        .name = completion_source_name,
+        .root_module = audio,
+        .use_llvm = test_use_llvm,
+        .filters = &.{
+            "TASK-025 render completion saturation retries without restart or lost pin",
+            "TASK-025 host completion saturation preserves lifecycle and reports loss",
+            "TASK-022 host loss saturation preserves legacy counts and exact max",
+        },
+    });
+    const completion_source_run = b.addRunArtifact(completion_source);
+    b.step(completion_source_name, "Run only three host completion source fault and retry cases")
+        .dependOn(&completion_source_run.step);
+
     // Ordinary Host compatibility only. Keep all original test bodies and the
     // full legacy target unchanged; exclude the two private forensic captures.
-    if (test_modules.get("tests/sme/author_live_owner_test.zig")) |ordinary_owner_root| {
-        const ordinary_owner_name = "sme-author-live-ordinary-owner-test";
-        try registerName(b, &names, ordinary_owner_name);
-        const ordinary_owner = b.addTest(.{
-            .name = ordinary_owner_name,
-            .root_module = ordinary_owner_root,
-            .use_llvm = test_use_llvm,
-            .filters = &.{ "live author", "live active background" },
-        });
-        const ordinary_owner_run = b.addRunArtifact(ordinary_owner);
-        b.step(ordinary_owner_name, "Run the eight ordinary Host compatibility tests without private forensic captures")
-            .dependOn(&ordinary_owner_run.step);
-    }
+    const ordinary_owner_name = "sme-author-live-ordinary-owner-test";
+    try registerName(b, &names, ordinary_owner_name);
+    const ordinary_owner = b.addTest(.{
+        .name = ordinary_owner_name,
+        .root_module = test_modules.get("tests/sme/author_live_owner_test.zig").?,
+        .use_llvm = test_use_llvm,
+        .filters = &.{ "live author", "live active background" },
+    });
+    const ordinary_owner_run = b.addRunArtifact(ordinary_owner);
+    b.step(ordinary_owner_name, "Run the eight ordinary Host compatibility tests without private forensic captures")
+        .dependOn(&ordinary_owner_run.step);
 
     // Build-only compatibility artifact: the external launcher owns distinct
     // record/replay processes and selects the retained lifecycle test. This
     // neither executes the 92-test root nor changes any default check.
-    if (test_modules.get("tests/sme/live_tick_test.zig")) |lifecycle_root| {
-        const lifecycle_runner = b.addTest(.{
-            .name = "sme-live-lifecycle-process-runner",
-            .root_module = lifecycle_root,
-            .use_llvm = test_use_llvm,
-            .filters = &.{"private lifecycle files use explicit record-only or replay-only process branch"},
-        });
-        const lifecycle_install = b.addInstallArtifact(lifecycle_runner, .{});
-        b.step("sme-live-lifecycle-process-build", "Build only the retained lifecycle process compatibility test")
-            .dependOn(&lifecycle_install.step);
-    }
+    const lifecycle_runner = b.addTest(.{
+        .name = "sme-live-lifecycle-process-runner",
+        .root_module = test_modules.get("tests/sme/live_tick_test.zig").?,
+        .use_llvm = test_use_llvm,
+        .filters = &.{"private lifecycle files use explicit record-only or replay-only process branch"},
+    });
+    const lifecycle_install = b.addInstallArtifact(lifecycle_runner, .{});
+    b.step("sme-live-lifecycle-process-build", "Build only the retained lifecycle process compatibility test")
+        .dependOn(&lifecycle_install.step);
 
     // Clone only after canonical test imports are complete. All defaults keep
     // the original graph; an extended artifact gets one disjoint graph using
@@ -371,6 +529,9 @@ fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Op
                 if (std.mem.eql(u8, item.root_source_file, module.root_source_file)) return error.TargetOverlapsSmeModuleSource;
             };
             if (item.kind == .static_library and (item.run_in_test or item.args.len != 0)) return error.UnsupportedLibraryRun;
+            if (item.build_only and (item.kind != .executable or !item.install or item.run_in_test or item.args.len != 0)) return error.InvalidBuildOnlyTarget;
+            if (item.artifact_name) |artifact_name| try validName(artifact_name);
+            const artifact_name = item.artifact_name orelse item.name;
             const root = b.createModule(.{ .root_source_file = b.path(item.root_source_file), .target = target, .optimize = optimize });
             try applyNative(b, root, item.native);
             const target_modules = switch (item.causal_resource_profile) {
@@ -379,12 +540,10 @@ fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Op
             };
             try applyImports(root, item.imports, target_modules);
             const artifact = switch (item.kind) {
-                .executable => b.addExecutable(.{ .name = item.name, .root_module = root, .use_llvm = true }),
+                .executable => b.addExecutable(.{ .name = artifact_name, .root_module = root, .use_llvm = true }),
                 .static_library => b.addLibrary(.{ .name = item.name, .linkage = .static, .root_module = root, .use_llvm = true }),
             };
-            // Preserve an actual production-check archive for independent
-            // downstream integrity-object linkage qualification (no install).
-            if (std.mem.eql(u8, item.name, "sme-author-live-production-check"))
+            if (std.mem.eql(u8, item.name, "sme-author-live-production-check") or std.mem.eql(u8, item.name, "sme-owned-device-route-production-check"))
                 _ = artifact.getEmittedBin();
             // The authoring archive is finally linked by the native C/C++
             // toolchain, so it must carry Zig's required runtime helpers.
@@ -410,6 +569,7 @@ fn add(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Op
             if (installation) |install| step.dependOn(&install.step);
             switch (item.kind) {
                 .executable => {
+                    if (item.build_only) continue;
                     const run = b.addRunArtifact(artifact);
                     run.addArgs(item.args);
                     if (b.args) |args| run.addArgs(args);

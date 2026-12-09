@@ -1,0 +1,49 @@
+.{
+    .schema_version = 1,
+    .task_id = "TASK-023",
+    .targets = .{ .{
+        .name = "sme-public-owned-stream-stage-bank-generator-build",
+        .root_source_file = "tests/fixtures/sme/public-runtime/generate_owned_stream_stage_banks.zig",
+        .kind = .executable,
+        .build_only = true,
+        .install = true,
+        .imports = .{
+            .{ .name = "sme-owned-stream-stage-fixture", .module = "sme-owned-stream-stage-fixture" },
+            .{ .name = "sme-bank", .module = "sme-bank" },
+        },
+    }, .{
+        .name = "sme-public-resident-graph-stage-bank-generate",
+        .root_source_file = "tests/fixtures/sme/public-runtime/generate_resident_graph_stage_banks.zig",
+        .kind = .executable,
+        .imports = .{.{ .name = "sme-resident-graph-stage-fixture", .module = "sme-resident-graph-stage-fixture" }},
+    }, .{
+        .name = "sme-public-resident-stage-bank-generate",
+        .root_source_file = "tests/fixtures/sme/public-runtime/generate_resident_stage_bank.zig",
+        .kind = .executable,
+        .imports = .{.{ .name = "sme-optional-resident-owner-fixture", .module = "sme-optional-resident-owner-fixture" }},
+    }, .{
+        .name = "sme-public-optional-consumer-bank-generate",
+        .root_source_file = "tests/fixtures/sme/public-runtime/generate_optional_bank.zig",
+        .kind = .executable,
+        .imports = .{.{ .name = "sme-optional-resident-owner-fixture", .module = "sme-optional-resident-owner-fixture" }},
+    }, .{
+        .name = "sme-public-rebind-consumer-bank-generate",
+        .root_source_file = "tests/fixtures/sme/public-runtime/generate_rebind_bank.zig",
+        .kind = .executable,
+        .imports = .{.{ .name = "sme-early-bank-fixture", .module = "sme-early-bank-fixture" }},
+    }, .{
+        .name = "sme-public-consumer-bank-generate",
+        .root_source_file = "tests/fixtures/sme/public-runtime/generate_bank.zig",
+        .kind = .executable,
+        .imports = .{.{ .name = "sme-early-bank-fixture", .module = "sme-early-bank-fixture" }},
+    }, .{
+        .name = "sme-compiler-install",
+        .artifact_name = "sme-compiler",
+        .root_source_file = "tools/sme_authoring/cli/main.zig",
+        .kind = .executable,
+        .build_only = true,
+        .install = true,
+        .imports = .{.{ .name = "sme-authoring-cli", .module = "sme-authoring-cli" }},
+    } },
+    .checks = .{ .{ .name = "sme-ui-resources-check", .tests = .{"tests/sme/ui_resources_test.zig"} }, .{ .name = "sme-package-migration-diagnostics-check", .tests = .{"tests/sme/package_migration_diagnostics_test.zig"} } },
+}

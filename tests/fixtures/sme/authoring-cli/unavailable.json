@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "command": "build",
+  "success": false,
+  "project_id": null,
+  "project_hash": null,
+  "diagnostics": [
+    {
+      "code": "cli.CapabilityUnavailable",
+      "severity": "error",
+      "file": null,
+      "line": null,
+      "column": null,
+      "location_kind": null,
+      "table": null,
+      "record_index": null,
+      "object_id": null,
+      "field": null,
+      "message_key": "cli.capability_unavailable",
+      "args": {
+        "capability": "shared_media_build"
+      }
+    }
+  ],
+  "outputs": []
+}

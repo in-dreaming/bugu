@@ -66,6 +66,7 @@ pub const RuntimeSampleOwner = runtime.SampleOwner;
 pub const RuntimeVoiceParams = runtime.VoiceParams;
 pub const RuntimeCompletion = runtime.Completion;
 pub const RuntimeOfflineBackend = device.RuntimeOfflineBackend;
+pub const BoundOfflineSession = device.BoundOfflineSession;
 pub const RuntimeMiniaudioBackend = device.RuntimeMiniaudioBackend;
 pub const RuntimeDeviceState = device.RuntimeDeviceState;
 

@@ -1,0 +1,152 @@
+{
+  "audio_bytes": 3072176,
+  "budget_bytes": 131072,
+  "compiler_bank_budget_bytes": 16777216,
+  "decoded_bytes": 6144000,
+  "files": [
+    {
+      "bytes": 5493,
+      "path": "examples/sme/owned-selector-v1/project.toml",
+      "sha256": "e19c9f201145edd5a45c560dbc69ef533526fa12acec69320af4daff3ca8d98f"
+    },
+    {
+      "bytes": 19275,
+      "path": "examples/sme/owned-selector-v1/materialize.py",
+      "sha256": "8a5648f8c2dcb226792f785c2668ee0b56effedb29babd6ee903f41b35054303"
+    },
+    {
+      "bytes": 5094,
+      "path": "examples/sme/owned-selector-v1/test_source.py",
+      "sha256": "2d2cc0e165dc55d9caf40a4b34b6da664c06eb9806205fbaa1e0d4e02d1e0581"
+    },
+    {
+      "bytes": 5187,
+      "path": "examples/sme/owned-selector-v1/SOURCE-CONTRACT.json",
+      "sha256": "bb818c23c9d6ca4d9f9881ed09a18bc50fa262719dd232e6ca0ff8b7d6a39f01"
+    }
+  ],
+  "generated_bank_sha256": null,
+  "manifest_self_hash_excluded": true,
+  "package_bytes": 40381,
+  "pinned_dependencies": [
+    {
+      "bytes": 14792,
+      "path": "examples/sme/owned-stage-v1/materialize.py",
+      "sha256": "adcb7c115f49bb44f9c11da8a7d342e3c51352dc6c967aee0a5be8023e7a425e"
+    },
+    {
+      "bytes": 3251,
+      "path": "examples/sme/owned-stage-v1/plain-project.toml",
+      "sha256": "e2fbb79f033a33b73dcd8eaaa950bd8a804dfe5aab0721a8dc930d32d9f708b8"
+    },
+    {
+      "bytes": 8309,
+      "path": "examples/sme/owned-stage-v1/source-package-v1.json",
+      "sha256": "585b1534a6272ead14de0d6a719594ae24647f393851768b12b9c65b5899ddcd"
+    },
+    {
+      "bytes": 12595,
+      "path": "examples/sme/LICENSES/assets.toml",
+      "sha256": "db668bb73fe1ce2ca0b1a1edddc619d0e33256aada32e9b92711f5b0eef391c6"
+    },
+    {
+      "bytes": 1198,
+      "path": "examples/sme/LICENSES/NOTICE.md",
+      "sha256": "1f55be5fe37df05917f699aba9a689a3f24ed5a527194beec8bcbca5fe4eb399"
+    },
+    {
+      "bytes": 1068,
+      "path": "LICENSE",
+      "sha256": "96fe9a6bfb048caffc33f3000d73afa1dc8e00c9a694e9c159947ebd9691f9c1"
+    }
+  ],
+  "required_directories": [
+    "audio",
+    "markers"
+  ],
+  "runtime_verified": false,
+  "schema": "bugu.sme.owned-selector-source-package/v1",
+  "selected_assets": [
+    {
+      "bits_per_sample": 16,
+      "bytes": 768044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 384000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": true,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "explore-harmony",
+      "loop": true,
+      "path": "examples/sme/audio/explore-harmony.wav",
+      "role": "harmony",
+      "sample_rate_hz": 48000,
+      "sha256": "ede2f4f9a85951f7d8515d3a034b18204425479756712b253c177995d3252272",
+      "source": "examples/sme/assets/score.json#states.explore.harmony",
+      "state": "explore"
+    },
+    {
+      "bits_per_sample": 16,
+      "bytes": 768044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 384000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": true,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "explore-percussion",
+      "loop": true,
+      "path": "examples/sme/audio/explore-percussion.wav",
+      "role": "percussion",
+      "sample_rate_hz": 48000,
+      "sha256": "a1b477aff2fbf80769df5f4ee5c678e4a1de52724bcce77767715b0c39af91ec",
+      "source": "examples/sme/assets/score.json#states.explore.percussion",
+      "state": "explore"
+    },
+    {
+      "bits_per_sample": 16,
+      "bytes": 768044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 384000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": true,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "combat-harmony",
+      "loop": true,
+      "path": "examples/sme/audio/combat-harmony.wav",
+      "role": "harmony",
+      "sample_rate_hz": 48000,
+      "sha256": "638c779b91c4af4f3f937a1a0ef26f0ec64fb2ec9e1a97ab4c6ebf57bd01a7b8",
+      "source": "examples/sme/assets/score.json#states.combat.harmony",
+      "state": "combat"
+    },
+    {
+      "bits_per_sample": 16,
+      "bytes": 768044,
+      "channels": 1,
+      "copyright": "Copyright (c) 2026 in dreaming",
+      "frames": 384000,
+      "generation_command": "python3 examples/sme/assets/generate.py --output-dir examples/sme/audio",
+      "include_as_raw_runtime_file": false,
+      "include_in_foundation_project": true,
+      "include_in_source_package": true,
+      "license": "MIT",
+      "logical_id": "combat-percussion",
+      "loop": true,
+      "path": "examples/sme/audio/combat-percussion.wav",
+      "role": "percussion",
+      "sample_rate_hz": 48000,
+      "sha256": "0a10675d160adf04fcc94d3ac8b8be90c5c391a53ea0c99599147d46c45f81e2",
+      "source": "examples/sme/assets/score.json#states.combat.percussion",
+      "state": "combat"
+    }
+  ],
+  "staged_budget_bytes": 4194304
+}

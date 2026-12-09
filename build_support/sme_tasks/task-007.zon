@@ -2,10 +2,11 @@
     .schema_version = 1,
     .task_id = "TASK-007",
     .modules = .{
+        .{ .name = "sme-tempo-fixture", .root_source_file = "tests/fixtures/sme/tempo-clock/fixture.zig" },
         .{ .name = "sme-clock", .root_source_file = "src/music/clock.zig", .imports = .{.{ .name = "sme-bank", .module = "sme-bank" }} },
         .{ .name = "sme-tempo", .root_source_file = "tools/sme_compiler/tempo.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-clock", .module = "sme-clock" }, .{ .name = "sme-compiler", .module = "sme-compiler" } } },
     },
-    .music_imports = .{
-        .{ .name = "sme-clock", .module = "sme-clock" },
-    },
+    .music_imports = .{.{ .name = "sme-clock", .module = "sme-clock" }},
+    .targets = .{.{ .name = "sme-tempo-grid", .root_source_file = "tools/sme_compiler/tempo_grid.zig", .kind = .executable, .imports = .{ .{ .name = "sme-tempo", .module = "sme-tempo" }, .{ .name = "sme-clock", .module = "sme-clock" } } }},
+    .checks = .{.{ .name = "sme-tempo-clock-test", .tests = .{"tests/sme/tempo_clock_test.zig"} }},
 }

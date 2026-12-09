@@ -86,7 +86,7 @@ fn options(args: []const []const u8) !Options {
     }
     return result;
 }
-fn executableHash(io: std.Io) !format.Hash {
+pub fn executableHash(io: std.Io) !format.Hash {
     var path: [std.fs.max_path_bytes]u8 = undefined;
     const len = try std.process.executablePath(io, &path);
     const file = try std.Io.Dir.openFileAbsolute(io, path[0..len], .{ .mode = .read_only });

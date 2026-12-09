@@ -1,0 +1,25 @@
+.runtime-timeline-panel { min-width: 0; }
+.runtime-event-list { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .5rem; }
+.runtime-time-axis { display: flex; justify-content: space-between; color: var(--muted, #a7aaa8); font: .75rem ui-monospace, monospace; margin-left: 46%; border-bottom: 1px solid #52625c; padding-bottom: .4rem; }
+.runtime-event { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); align-items: center; gap: .6rem; }
+.runtime-event-select { width: 100%; text-align: left; overflow-wrap: anywhere; font: inherit; font-size: .8rem; line-height: 1.5; color: inherit; padding: .7rem; border: 1px solid #46584e; border-radius: .5rem; background: #18241e; cursor: pointer; }
+.runtime-event-select.is-selected { background: #294539; border-color: #a6ddc1; }
+.runtime-event-select:focus-visible { outline: 3px solid #a5c7f3; outline-offset: 2px; }
+.runtime-event-select:disabled { opacity: .5; cursor: not-allowed; }
+.runtime-event-track { position: relative; height: 1.5rem; border-bottom: 1px solid #52625c; margin-right: .5rem; }
+.runtime-event-point, .runtime-event-overlap { position: absolute; left: var(--event-position); bottom: -.3rem; }
+.runtime-event-point { background: #a6ddc1; width: .6rem; height: .6rem; border-radius: 50%; transform: translateX(-50%); }
+.runtime-event-overlap { width: var(--event-width); min-width: 2px; height: .6rem; background: #e8bd88; }
+.runtime-event-stop .runtime-event-point { border-radius: 0; background: #a5c7f3; }
+.runtime-event-details { padding: 1rem; border: 1px solid #46584e; border-radius: .7rem; margin-top: 1.3rem; }
+.runtime-facts { display: grid; grid-template-columns: minmax(11rem, 1fr) minmax(0, 2fr); gap: .5rem 1rem; font-size: .85rem; }
+.runtime-facts dt { color: #b7c7be; }
+.runtime-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+@media (max-width: 680px) {
+  .runtime-event { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .runtime-event-track { margin: 0 .7rem .5rem; }
+  .runtime-time-axis { margin-left: .7rem; margin-right: .7rem; }
+  .runtime-facts { grid-template-columns: minmax(0, 1fr); }
+  .runtime-facts dd { padding-bottom: .65rem; }
+  .runtime-event-details { padding: .7rem; }
+}

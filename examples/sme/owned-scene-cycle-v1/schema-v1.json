@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bounded persistent four-state streamed scene cycle script v1",
+  "description": "Success-path Control script; no arbitrary runtime commands or complete replay claim. Parser is authoritative for cross-field and bank identity constraints.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "actions"
+  ],
+  "properties": {
+    "schema": {
+      "const": "bugu.sme.scene-cycle-script/v1"
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action_id",
+          "at_frame",
+          "deadline_frame",
+          "operation",
+          "scene",
+          "expected"
+        ],
+        "properties": {
+          "action_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "at_frame": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1048576,
+            "multipleOf": 256
+          },
+          "deadline_frame": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 1048576,
+            "multipleOf": 256
+          },
+          "operation": {
+            "enum": [
+              "start",
+              "state",
+              "stop"
+            ]
+          },
+          "scene": {
+            "enum": [
+              "explore",
+              "tension",
+              "combat",
+              "dialogue",
+              null
+            ]
+          },
+          "expected": {
+            "const": "executed"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "operation": {
+                  "const": "stop"
+                }
+              },
+              "required": [
+                "operation"
+              ]
+            },
+            "then": {
+              "properties": {
+                "scene": {
+                  "type": "null"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "scene": {
+                  "type": "string",
+                  "enum": [
+                    "explore",
+                    "tension",
+                    "combat",
+                    "dialogue"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "anyOf": [
+        {
+          "minItems": 6,
+          "maxItems": 6
+        },
+        {
+          "minItems": 10,
+          "maxItems": 10
+        },
+        {
+          "minItems": 14,
+          "maxItems": 14
+        }
+      ]
+    }
+  },
+  "$comment": "Byte cap 16384 enforced before parsing. Additional semantic checks: admitted bank catalog has four unique valid typed states; action_id equals index+1; first is start of catalog state0 at frame0; middle operations follow exactly one outgoing cycle edge; last is stop after 1..3 complete cycles; at_frame <= subsequent at_frame; at_frame < deadline_frame. Every accepted/executed receipt must match actual returned ticket/bank. Each state execution must settle through the actual facade observation with outgoing group/window retirement before the next submission; stop must observe actual drain. These are not expressible as general JSON Schema cross-field comparisons and remain mandatory parser/host/runtime checks."
+}

@@ -4,6 +4,8 @@ pub const c = @cImport({
     @cInclude("gpu_viz_api.h");
 });
 
+pub const startup_diagnostics = @import("startup_diagnostics.zig");
+
 pub const GpuError = error{
     GpuFailed,
 };

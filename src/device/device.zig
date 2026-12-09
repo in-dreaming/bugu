@@ -169,6 +169,10 @@ const AccountingPublication = struct {
 };
 
 pub const RuntimeFixedQuantumAdapter = struct {
+    // Host-init-latched; never changed after publication. Only the offline
+    // backend enables this capability. Live adapters must not be reset/copied.
+    offline_gate_enabled: bool = false,
+    offline_access: std.atomic.Value(bool) = .init(false),
     renderer: *runtime.RuntimeRenderer,
     quantum_frames: u32,
     channels: u16,
@@ -201,6 +205,14 @@ pub const RuntimeFixedQuantumAdapter = struct {
     // Retained across stop/changeEpoch and all shutdown drain invocations.
     semantic_audio: ?SemanticAudioSink = null,
 
+    fn enterOfflineAccess(self: *RuntimeFixedQuantumAdapter) core.BuguError!void {
+        try self.renderer.validateAdapterRoute(self);
+        if (self.offline_gate_enabled and self.offline_access.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.InvalidState;
+    }
+    fn leaveOfflineAccess(self: *RuntimeFixedQuantumAdapter) void {
+        if (self.offline_gate_enabled) self.offline_access.store(false, .release);
+    }
+
     /// Parameter-only validation; never constructs the large pending buffer.
     pub fn validateConfig(renderer: *const runtime.RuntimeRenderer, quantum_frames: u32, channel_count: u16) core.BuguError!void {
         try validateAdapter(quantum_frames, channel_count, renderer.mixer.output_layout);
@@ -217,6 +229,8 @@ pub const RuntimeFixedQuantumAdapter = struct {
     /// precede destination mutation. Do not reset a live/bound adapter here.
     pub fn initInPlace(self: *RuntimeFixedQuantumAdapter, renderer: *runtime.RuntimeRenderer, quantum_frames: u32, channel_count: u16) core.BuguError!void {
         try validateConfig(renderer, quantum_frames, channel_count);
+        self.offline_gate_enabled = false;
+        self.offline_access = .init(false);
         self.renderer = renderer;
         self.quantum_frames = quantum_frames;
         self.channels = channel_count;
@@ -245,6 +259,10 @@ pub const RuntimeFixedQuantumAdapter = struct {
     }
 
     pub fn renderChecked(self: *RuntimeFixedQuantumAdapter, output: []f32, frame_count: u32) core.BuguError!void {
+        try self.enterOfflineAccess();
+        defer self.leaveOfflineAccess();
+        const bound_render = try self.renderer.enterBoundAdapterRender(self);
+        defer if (bound_render) self.renderer.leaveBoundAdapterRender(self) catch @panic("bound render release failed");
         const witnessing = self.beginWitnessCallback(.adapter_call, frame_count, self.channels);
         var witness_failure: render_witness.Failure = .callback_error;
         defer self.endWitnessCallback(witnessing, witness_failure);
@@ -260,6 +278,8 @@ pub const RuntimeFixedQuantumAdapter = struct {
     /// between callbacks. Also serialize any unregistered direct adapter
     /// caller through its entire call, and exclude the witness consumer.
     pub fn attachWitnessQuiescent(self: *RuntimeFixedQuantumAdapter, bridge: *render_witness.Bridge, token: runtime.RuntimeRenderer.DeviceQuiescence) !render_witness.Session {
+        try self.enterOfflineAccess();
+        defer self.leaveOfflineAccess();
         try self.renderer.validateDeviceQuiescence(token);
         if (self.witness != null) return error.InvalidState;
         const session = try bridge.attachQuiescent(self);
@@ -278,6 +298,8 @@ pub const RuntimeFixedQuantumAdapter = struct {
     /// Host fallback when there is no next callback to acknowledge stop. This
     /// seals only the metadata interval; existing audio lifetime is unchanged.
     pub fn closeWitnessQuiescent(self: *RuntimeFixedQuantumAdapter, token: runtime.RuntimeRenderer.DeviceQuiescence) !void {
+        try self.enterOfflineAccess();
+        defer self.leaveOfflineAccess();
         try self.renderer.validateDeviceQuiescence(token);
         const binding = self.witness orelse return error.InvalidState;
         const observation = self.witnessObservation();
@@ -289,6 +311,8 @@ pub const RuntimeFixedQuantumAdapter = struct {
     /// Closed does not make the pointer safe to free: callbacks still inspect
     /// this binding. Require actual quiescence and serialized consumer lifetime.
     pub fn detachWitnessQuiescent(self: *RuntimeFixedQuantumAdapter, token: runtime.RuntimeRenderer.DeviceQuiescence) !void {
+        try self.enterOfflineAccess();
+        defer self.leaveOfflineAccess();
         try self.renderer.validateDeviceQuiescence(token);
         const binding = self.witness orelse return error.InvalidState;
         try binding.bridge.detachQuiescent(binding.session, self);
@@ -357,7 +381,9 @@ pub const RuntimeFixedQuantumAdapter = struct {
         };
         // Always the sole production renderer. Evidence failure never changes
         // PCM, skips a render, substitutes silence, or takes an offline route.
-        self.renderer.renderFromAdapter(output, self.quantum_frames, self.channels);
+        if (self.renderer.runtime.hasBoundOfflineRoute()) {
+            self.renderer.renderBoundAdapterOwned(self, output, self.quantum_frames, self.channels) catch @panic("bound render authority failed");
+        } else self.renderer.renderFromAdapter(output, self.quantum_frames, self.channels);
         if (self.witness_callback_active) if (self.witness) |binding| {
             binding.bridge.endQuantum(binding.session, self.witnessObservation());
         };
@@ -413,6 +439,11 @@ pub const RuntimeFixedQuantumAdapter = struct {
     /// Control/host only, after the callback has quiesced. This operation drops
     /// only a genuinely lost device's pending PCM, never music stop/pause PCM.
     pub fn changeEpoch(self: *RuntimeFixedQuantumAdapter, next: u64) core.BuguError!music.DeviceFlushRecord {
+        try self.enterOfflineAccess();
+        defer self.leaveOfflineAccess();
+        return self.changeEpochOwned(next);
+    }
+    fn changeEpochOwned(self: *RuntimeFixedQuantumAdapter, next: u64) core.BuguError!music.DeviceFlushRecord {
         if (next <= self.device_epoch) return error.InvalidState;
         const count = self.pending_len / self.channels;
         const first = if (count != 0) self.pending_first_frame else self.renderer.renderFrame();
@@ -441,11 +472,18 @@ pub const RuntimeFixedQuantumAdapter = struct {
     /// Host-only shutdown progress after callbacks have stopped. No driver
     /// callback is needed; exactly generated frames are charged as discarded.
     pub fn drainShutdownQuiescent(self: *RuntimeFixedQuantumAdapter, token: runtime.RuntimeRenderer.DeviceQuiescence) !void {
+        try self.enterOfflineAccess();
+        defer self.leaveOfflineAccess();
+        return self.drainShutdownQuiescentOwned(token);
+    }
+    fn drainShutdownQuiescentOwned(self: *RuntimeFixedQuantumAdapter, token: runtime.RuntimeRenderer.DeviceQuiescence) !void {
         if (self.pending_len != 0) return error.InvalidState;
         const samples = try checkedSamples(self.quantum_frames, self.channels);
         const before = self.renderer.renderFrame();
         _ = try std.math.add(u64, self.flushed_frames, self.quantum_frames);
-        try self.renderer.renderShutdownQuiescent(token, self.pending[0..samples], self.quantum_frames, self.channels);
+        if (self.renderer.runtime.hasBoundOfflineRoute()) {
+            try self.renderer.renderBoundShutdownOwned(self, token, self.pending[0..samples], self.quantum_frames, self.channels);
+        } else try self.renderer.renderShutdownQuiescent(token, self.pending[0..samples], self.quantum_frames, self.channels);
         if (self.semantic_audio) |sink| sink.call(sink.context, .{ .pcm = .{
             .disposition = .discarded_generated,
             .device_epoch = self.device_epoch,
@@ -461,6 +499,8 @@ pub const RuntimeFixedQuantumAdapter = struct {
     /// Adapter owner, or host after callback quiescence. Live readers use
     /// tryAccounting; external observers never write the callback-owned fields.
     pub fn observeDelivery(self: *RuntimeFixedQuantumAdapter, epoch: u64, delivered: music.DeliveredFrames) core.BuguError!void {
+        try self.enterOfflineAccess();
+        defer self.leaveOfflineAccess();
         if (epoch != self.device_epoch) return error.InvalidState;
         const observation: music.DeliveryObservation = .{ .device_epoch = @enumFromInt(epoch), .render_frame = self.renderer.renderFrame(), .submitted_frames = self.epoch_submitted_frames, .delivered_frames = delivered };
         observation.validate() catch return error.InvalidState;
@@ -597,6 +637,86 @@ pub const RuntimeOfflineBackend = struct {
     loss: ?music.DeviceRecoveryV1.Loss = null,
     loss_queued: bool = false,
     lost: bool = false,
+    access: std.atomic.Value(u8) = .init(0), // idle / operation / held boundary
+    boundary_serial: u64 = 0,
+    held_boundary: ?struct { renderer_token: runtime.RuntimeRenderer.DeviceQuiescence, observation: BoundaryObservationV1 } = null,
+    /// Valid only while this backend and its embedded adapter remain pinned.
+    pub const BoundaryV1 = struct { backend: *const RuntimeOfflineBackend, serial: u64 };
+    pub const BoundaryObservationV1 = struct {
+        renderer: *const runtime.RuntimeRenderer,
+        control: *const runtime.ControlRuntime,
+        serial: u64,
+        render_frame: u64,
+        render_call_sequence: u64,
+        accounting: RuntimeAccounting,
+        hardware_tail_known: bool = false,
+    };
+    fn enter(self: *RuntimeOfflineBackend) !void {
+        try self.renderer.validateAdapterRoute(&self.adapter);
+        if (self.access.cmpxchgStrong(0, 1, .acquire, .monotonic) != null) return error.OfflineBackendBusy;
+    }
+    fn leave(self: *RuntimeOfflineBackend) void {
+        self.access.store(0, .release);
+    }
+    fn availableOwned(self: *const RuntimeOfflineBackend) !void {
+        if (self.lost or self.loss_signal.pending.load(.acquire)) return error.DeviceUnavailable;
+    }
+    /// Software-only exclusion; never a flush or physical-silence assertion.
+    /// Host order: backend, adapter, renderer. Every failed claim unwinds.
+    pub fn acquireBoundaryV1(self: *RuntimeOfflineBackend) !BoundaryV1 {
+        try self.enter();
+        errdefer self.leave();
+        try self.availableOwned();
+        if (!self.adapter.offline_gate_enabled or self.adapter.renderer != self.renderer) return error.UnsupportedBoundary;
+        if (self.boundary_serial == std.math.maxInt(u64)) return error.BoundaryExhausted;
+        try self.adapter.enterOfflineAccess();
+        errdefer self.adapter.leaveOfflineAccess();
+        const renderer_token = try self.renderer.acquireDeviceQuiescence();
+        errdefer self.renderer.releaseDeviceQuiescence(renderer_token) catch unreachable;
+        try self.availableOwned(); // notification may arrive during acquisition
+        // Plain observer metadata is read only after actual renderer exclusion,
+        // not during a registered native callback's outer observer interval.
+        if (self.adapter.witness != null or self.adapter.semantic_audio != null or self.adapter.witness_callback_active) return error.UnsupportedBoundary;
+        const accounting = self.adapter.accounting();
+        if (accounting.pending_frames != 0) return error.PendingPcm;
+        const disposed = try std.math.add(u64, accounting.submitted_frames, accounting.flushed_frames);
+        if (accounting.generated_frames != disposed) return error.InvalidBoundary;
+        const call = self.renderer.callObservation();
+        if (call.exhausted) return error.BoundaryExhausted;
+        self.boundary_serial += 1;
+        self.held_boundary = .{ .renderer_token = renderer_token, .observation = .{
+            .renderer = self.renderer,
+            .control = self.renderer.runtime,
+            .serial = self.boundary_serial,
+            .render_frame = self.renderer.renderFrame(),
+            .render_call_sequence = call.sequence,
+            .accounting = accounting,
+        } };
+        const token: BoundaryV1 = .{ .backend = self, .serial = self.boundary_serial };
+        self.access.store(2, .release);
+        return token;
+    }
+    fn claimBoundary(self: *RuntimeOfflineBackend, token: BoundaryV1) !void {
+        if (token.backend != self or token.serial == 0) return error.InvalidBoundary;
+        if (self.access.cmpxchgStrong(2, 1, .acquire, .monotonic) != null) return error.InvalidBoundary;
+        errdefer self.access.store(2, .release);
+        if (token.serial != self.boundary_serial or self.held_boundary == null) return error.InvalidBoundary;
+        try self.renderer.validateDeviceQuiescence(self.held_boundary.?.renderer_token);
+    }
+    pub fn validateBoundaryV1(self: *RuntimeOfflineBackend, token: BoundaryV1) !BoundaryObservationV1 {
+        try self.claimBoundary(token);
+        defer self.access.store(2, .release);
+        try self.availableOwned(); // a new notification invalidates availability only
+        return self.held_boundary.?.observation;
+    }
+    pub fn releaseBoundaryV1(self: *RuntimeOfflineBackend, token: BoundaryV1) !void {
+        try self.claimBoundary(token);
+        errdefer self.access.store(2, .release); // failure retains custody
+        try self.renderer.releaseDeviceQuiescence(self.held_boundary.?.renderer_token);
+        self.held_boundary = null;
+        self.adapter.leaveOfflineAccess();
+        self.leave();
+    }
 
     pub fn init(renderer: *runtime.RuntimeRenderer, quantum_frames: u32, channel_count: u16) core.BuguError!RuntimeOfflineBackend {
         var backend: RuntimeOfflineBackend = undefined;
@@ -608,15 +728,24 @@ pub const RuntimeOfflineBackend = struct {
     /// validation before mutation; remaining field initialization cannot fail.
     pub fn initInPlace(self: *RuntimeOfflineBackend, renderer: *runtime.RuntimeRenderer, quantum_frames: u32, channel_count: u16) core.BuguError!void {
         try self.adapter.initInPlace(renderer, quantum_frames, channel_count);
+        self.adapter.offline_gate_enabled = true;
         self.renderer = renderer;
         self.loss_signal = .{};
         self.loss = null;
         self.loss_queued = false;
         self.lost = false;
+        self.access = .init(0);
+        self.boundary_serial = 0;
+        self.held_boundary = null;
     }
 
     pub fn renderFrames(self: *RuntimeOfflineBackend, allocator: std.mem.Allocator, frame_count: u32) ![]f32 {
-        if (self.lost or self.loss_signal.pending.load(.acquire)) return error.DeviceUnavailable;
+        try self.enter();
+        defer self.leave();
+        return self.renderFramesOwned(allocator, frame_count);
+    }
+    fn renderFramesOwned(self: *RuntimeOfflineBackend, allocator: std.mem.Allocator, frame_count: u32) ![]f32 {
+        try self.availableOwned();
         const buffer = try allocator.alloc(f32, try checkedSamples(frame_count, self.adapter.channels));
         errdefer allocator.free(buffer);
         try self.adapter.renderChecked(buffer, frame_count);
@@ -630,15 +759,26 @@ pub const RuntimeOfflineBackend = struct {
     }
     pub fn notifyLost(self: *RuntimeOfflineBackend) !void {
         _ = self.signalLost();
-        try self.serviceDeviceLoss(.restart_at_bar);
+        try self.enter();
+        defer self.leave();
+        try self.serviceDeviceLossOwned(.restart_at_bar);
     }
     pub fn serviceDeviceLoss(self: *RuntimeOfflineBackend, policy: music.DeviceRecoveryPolicy) !void {
+        try self.enter();
+        defer self.leave();
+        try self.serviceDeviceLossOwned(policy);
+    }
+    fn serviceDeviceLossOwned(self: *RuntimeOfflineBackend, policy: music.DeviceRecoveryPolicy) !void {
         if (!self.loss_signal.pending.load(.acquire)) return;
         try checkRuntimeLossThread(self.renderer);
         self.lost = true;
         try publishRuntimeLoss(self, policy);
     }
     pub fn reopen(self: *RuntimeOfflineBackend, epoch: u64) !void {
+        try self.enter();
+        defer self.leave();
+        try self.adapter.enterOfflineAccess();
+        defer self.adapter.leaveOfflineAccess();
         if (!self.lost or epoch != self.adapter.device_epoch or !self.loss_queued) return error.InvalidState;
         if (self.renderer.runtime.music_runtime) |owner| if (owner.usesDeviceControlV1() and !owner.deviceEpochAcceptedV1(epoch)) return error.DrainPending;
         self.loss = null;
@@ -647,29 +787,332 @@ pub const RuntimeOfflineBackend = struct {
         self.lost = false;
     }
     pub fn drainShutdown(self: *RuntimeOfflineBackend) !void {
+        try self.enter();
+        defer self.leave();
         if (!self.lost) return error.InvalidState;
+        try self.adapter.enterOfflineAccess();
+        defer self.adapter.leaveOfflineAccess();
         const token = try self.renderer.acquireDeviceQuiescence();
         defer self.renderer.releaseDeviceQuiescence(token) catch unreachable;
-        try self.adapter.drainShutdownQuiescent(token);
+        try self.adapter.drainShutdownQuiescentOwned(token);
     }
 
     pub fn renderPcm(self: *RuntimeOfflineBackend, allocator: std.mem.Allocator, frame_count: u32) !OfflinePcm {
-        return .{ .samples = try self.renderFrames(allocator, frame_count), .frame_count = frame_count, .sample_rate = self.renderer.mixer.sample_rate, .layout = self.renderer.mixer.output_layout };
+        try self.enter();
+        defer self.leave();
+        return .{ .samples = try self.renderFramesOwned(allocator, frame_count), .frame_count = frame_count, .sample_rate = self.renderer.mixer.sample_rate, .layout = self.renderer.mixer.output_layout };
     }
 
     pub fn renderWav(self: *RuntimeOfflineBackend, writer: *std.Io.Writer, frame_count: u32) !void {
+        try self.enter();
+        defer self.leave();
+        try self.renderWavOwned(writer, frame_count);
+    }
+    fn renderWavOwned(self: *RuntimeOfflineBackend, writer: *std.Io.Writer, frame_count: u32) !void {
+        try self.availableOwned();
         try writeRenderedWav(&self.adapter, writer, frame_count, self.renderer.mixer.sample_rate, self.adapter.quantum_frames, self.renderer.mixer.output_layout);
     }
 
     pub fn renderWavFile(self: *RuntimeOfflineBackend, io: std.Io, path: []const u8, seconds: f32) !void {
+        try self.enter();
+        defer self.leave();
+        try self.availableOwned();
         const frames = try durationFrames(seconds, self.renderer.mixer.sample_rate);
         _ = try wavSizes(frames, self.renderer.mixer.sample_rate, self.renderer.mixer.output_layout);
         const file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = true });
         defer file.close(io);
         var writer_buffer: [4096]u8 = undefined;
         var writer = file.writer(io, &writer_buffer);
-        try self.renderWav(&writer.interface, frames);
+        try self.renderWavOwned(&writer.interface, frames);
         try writer.interface.flush();
+    }
+};
+
+/// Explicit startup-only offline route. Backend/adapter storage never escapes.
+/// Host joins every caller (including signalLost), Control producer and Worker
+/// before close, as required by Control.destroy. Renderer borrows
+/// and this handle both expire at successful close; a tombstone is NOT UAF safety.
+pub const BoundOfflineSession = opaque {
+    pub const Boundary = struct { session: *const BoundOfflineSession, serial: u64 };
+    pub const Observation = struct {
+        serial: u64,
+        render_frame: u64,
+        render_call_sequence: u64,
+        accounting: RuntimeAccounting,
+        hardware_tail_known: bool = false,
+    };
+    pub const LossStatus = struct { lost: bool, pending: bool, epoch: u64 };
+    fn storage(self: *BoundOfflineSession) *BoundOfflineStorage {
+        return @ptrCast(@alignCast(self));
+    }
+    fn storageConst(self: *const BoundOfflineSession) *const BoundOfflineStorage {
+        return @ptrCast(@alignCast(self));
+    }
+    pub fn create(allocator: std.mem.Allocator, control: *runtime.ControlRuntime, sample_rate: u32, layout: channel_layout.ChannelLayout, quantum_frames: u32) !*BoundOfflineSession {
+        try layout.validate();
+        if (sample_rate == 0 or quantum_frames == 0 or quantum_frames > max_quantum_frames) return error.InvalidArgument;
+        if (control.rendererSampleRate() != null or control.hasBoundOfflineRoute() or control.music_runtime != null or !control.accepting.load(.acquire) or control.scheduled.context_id != 0) return error.InvalidState;
+        try control.drainStatus();
+        const owned = try allocator.create(BoundOfflineStorage);
+        errdefer allocator.destroy(owned);
+        owned.allocator = allocator;
+        owned.control = control;
+        owned.sample_rate = sample_rate;
+        owned.layout = layout;
+        owned.quantum = quantum_frames;
+        owned.constructing = true;
+        owned.close_control_cleaned = false;
+        owned.closing = false;
+        owned.resident_operation = null;
+        owned.next_resident_operation = 1;
+        const self: *BoundOfflineSession = @ptrCast(owned);
+        try owned.renderer.initBoundOfflineInPlace(control, sample_rate, layout, self);
+        // Initialization authority closed before publication; no writes here.
+        return self;
+    }
+    /// Internal typed constructor handshake. A caller cannot create an opaque
+    /// session through an ordinary initializer or substitute an adapter pointer.
+    pub fn validateConstruction(self: *BoundOfflineSession, renderer_ptr: *runtime.RuntimeRenderer, control: *runtime.ControlRuntime, sample_rate: u32, layout: channel_layout.ChannelLayout) core.BuguError!void {
+        const owned = self.storage();
+        if (!owned.constructing or renderer_ptr != &owned.renderer or control != owned.control or sample_rate != owned.sample_rate or !channel_layout.ChannelLayout.eql(layout, owned.layout)) return error.InvalidState;
+    }
+    pub fn initializeAdapterOwned(self: *BoundOfflineSession, renderer_ptr: *runtime.RuntimeRenderer) core.BuguError!void {
+        const owned = self.storage();
+        if (!owned.constructing or renderer_ptr != &owned.renderer) return error.InvalidState;
+        owned.backend.initInPlace(renderer_ptr, owned.quantum, owned.layout.count) catch unreachable;
+        // Close initialization authority BEFORE shared Control publishes us.
+        owned.constructing = false;
+    }
+    pub fn ownsAdapter(self: *const BoundOfflineSession, adapter: *const RuntimeFixedQuantumAdapter) bool {
+        return adapter == &self.storageConst().backend.adapter;
+    }
+    /// Borrow only; lifetime ends at session close. No backend/adapter accessor.
+    pub fn renderer(self: *BoundOfflineSession) *runtime.RuntimeRenderer {
+        return &self.storage().renderer;
+    }
+    pub fn renderInto(self: *BoundOfflineSession, output: []f32, frames: u32) !void {
+        const backend = &self.storage().backend;
+        try backend.enter();
+        defer backend.leave();
+        try backend.availableOwned();
+        try backend.adapter.renderChecked(output, frames);
+    }
+    pub fn renderFrames(self: *BoundOfflineSession, allocator: std.mem.Allocator, frames: u32) ![]f32 {
+        return self.storage().backend.renderFrames(allocator, frames);
+    }
+    pub fn renderPcm(self: *BoundOfflineSession, allocator: std.mem.Allocator, frames: u32) !OfflinePcm {
+        return self.storage().backend.renderPcm(allocator, frames);
+    }
+    fn enterWav(self: *BoundOfflineSession, frames: u32) !void {
+        const backend = &self.storage().backend;
+        try backend.enter();
+        errdefer backend.leave();
+        try backend.availableOwned();
+        try backend.adapter.enterOfflineAccess();
+        errdefer backend.adapter.leaveOfflineAccess();
+        if (!try backend.renderer.enterBoundAdapterRender(&backend.adapter)) return error.InvalidState;
+        errdefer backend.renderer.leaveBoundAdapterRender(&backend.adapter) catch @panic("bound render release failed");
+        try backend.adapter.preflight(frames);
+        _ = try wavSizes(frames, self.storage().sample_rate, self.storage().layout);
+    }
+    fn leaveWav(self: *BoundOfflineSession) void {
+        const backend = &self.storage().backend;
+        backend.renderer.leaveBoundAdapterRender(&backend.adapter) catch @panic("bound render release failed");
+        backend.adapter.leaveOfflineAccess();
+        backend.leave();
+    }
+    fn writeWavOwned(self: *BoundOfflineSession, writer: *std.Io.Writer, frames: u32) !void {
+        const owned = self.storage();
+        var adapter = BoundWavAdapter{ .adapter = &owned.backend.adapter };
+        try writeRenderedWav(&adapter, writer, frames, owned.sample_rate, owned.quantum, owned.layout);
+    }
+    pub fn renderWav(self: *BoundOfflineSession, writer: *std.Io.Writer, frames: u32) !void {
+        try self.enterWav(frames);
+        defer self.leaveWav();
+        try self.writeWavOwned(writer, frames);
+    }
+    pub fn renderWavFile(self: *BoundOfflineSession, io: std.Io, path: []const u8, seconds: f32) !void {
+        const frames = try durationFrames(seconds, self.storage().sample_rate);
+        try self.enterWav(frames); // BEFORE create/truncate/header effects
+        defer self.leaveWav();
+        const file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = true });
+        defer file.close(io);
+        var buffer: [4096]u8 = undefined;
+        var writer = file.writer(io, &buffer);
+        try self.writeWavOwned(&writer.interface, frames);
+        try writer.interface.flush();
+    }
+    pub fn accountingSnapshot(self: *BoundOfflineSession) !RuntimeAccounting {
+        const backend = &self.storage().backend;
+        try backend.enter();
+        defer backend.leave();
+        try backend.adapter.enterOfflineAccess();
+        defer backend.adapter.leaveOfflineAccess();
+        return backend.adapter.accounting();
+    }
+    pub fn lossStatus(self: *BoundOfflineSession) !LossStatus {
+        const backend = &self.storage().backend;
+        try backend.enter();
+        defer backend.leave();
+        return .{ .lost = backend.lost, .pending = backend.loss_signal.pending.load(.acquire), .epoch = backend.adapter.device_epoch };
+    }
+    pub fn signalLost(self: *BoundOfflineSession) bool {
+        return self.storage().backend.signalLost();
+    }
+    pub fn notifyLost(self: *BoundOfflineSession) !void {
+        try self.storage().backend.notifyLost();
+    }
+    pub fn serviceDeviceLoss(self: *BoundOfflineSession, policy: music.DeviceRecoveryPolicy) !void {
+        try self.storage().backend.serviceDeviceLoss(policy);
+    }
+    pub fn reopen(self: *BoundOfflineSession, epoch: u64) !void {
+        try self.storage().backend.reopen(epoch);
+    }
+    pub fn drainShutdown(self: *BoundOfflineSession) !void {
+        try self.storage().backend.drainShutdown();
+    }
+    pub fn acquireBoundary(self: *BoundOfflineSession) !Boundary {
+        const token = try self.storage().backend.acquireBoundaryV1();
+        return .{ .session = self, .serial = token.serial };
+    }
+    fn backendToken(self: *BoundOfflineSession, token: Boundary) !RuntimeOfflineBackend.BoundaryV1 {
+        if (token.session != self) return error.InvalidBoundary;
+        return .{ .backend = &self.storage().backend, .serial = token.serial };
+    }
+    pub fn validateBoundary(self: *BoundOfflineSession, token: Boundary) !Observation {
+        const actual = try self.storage().backend.validateBoundaryV1(try self.backendToken(token));
+        return .{ .serial = actual.serial, .render_frame = actual.render_frame, .render_call_sequence = actual.render_call_sequence, .accounting = actual.accounting };
+    }
+    pub const ResidentRebindOperation = union(enum) {
+        commit: music.MusicRuntime.ResidentRebindTicketV1,
+        ready: music.MusicRuntime.ResidentCommittedBindingV1,
+        graph_activate: music.MusicRuntime.ResidentCommittedBindingV1,
+        graph_retire: music.MusicRuntime.ResidentCommittedBindingV1,
+    };
+    pub const ResidentRebindObservation = struct {
+        frame: u64,
+        device_epoch: u64,
+        render_call_sequence: u64,
+    };
+    // Thread identity is checked BEFORE any plain descriptor access. This is a
+    // fixed typed bridge, not an arbitrary callback or a borrowed observation.
+    pub fn validateResidentRebindOperationV1(self: *BoundOfflineSession, owner: *music.MusicRuntime, nonce: u64, operation: ResidentRebindOperation) anyerror!ResidentRebindObservation {
+        try owner.requireResidentRebindSessionV1(self);
+        const owned = self.storage();
+        const active = owned.resident_operation orelse return error.InvalidState;
+        if (active.owner != owner or active.nonce != nonce or !std.meta.eql(active.operation, operation)) return error.InvalidState;
+        const backend = &owned.backend;
+        if (backend.access.load(.acquire) != 1 or !backend.adapter.offline_access.load(.acquire)) return error.InvalidBoundary;
+        const held = backend.held_boundary orelse return error.InvalidBoundary;
+        if (backend.boundary_serial != active.boundary_serial) return error.InvalidBoundary;
+        try owned.renderer.validateDeviceQuiescence(held.renderer_token);
+        try backend.availableOwned();
+        const accounting = backend.adapter.accounting();
+        if (accounting.pending_frames != 0 or accounting.generated_frames != try std.math.add(u64, accounting.submitted_frames, accounting.flushed_frames)) return error.InvalidBoundary;
+        return .{ .frame = owned.renderer.renderFrame(), .device_epoch = backend.adapter.device_epoch, .render_call_sequence = owned.renderer.callObservation().sequence };
+    }
+    fn beginResidentRebindOperation(self: *BoundOfflineSession, boundary: Boundary, owner: *music.MusicRuntime, operation: ResidentRebindOperation) anyerror!u64 {
+        try owner.requireResidentRebindSessionV1(self);
+        const owned = self.storage();
+        const backend = &owned.backend;
+        try backend.claimBoundary(try self.backendToken(boundary));
+        errdefer backend.access.store(2, .release);
+        if (owned.resident_operation != null) return error.InvalidState;
+        if (owned.next_resident_operation == std.math.maxInt(u64)) return error.IdentityExhausted;
+        const nonce = owned.next_resident_operation;
+        owned.next_resident_operation += 1;
+        owned.resident_operation = .{ .nonce = nonce, .owner = owner, .boundary_serial = boundary.serial, .operation = operation };
+        return nonce;
+    }
+    fn endResidentRebindOperation(self: *BoundOfflineSession) void {
+        const owned = self.storage();
+        owned.resident_operation = null;
+        owned.backend.access.store(2, .release);
+    }
+    pub fn commitResidentRebindV1(self: *BoundOfflineSession, boundary: Boundary, owner: *music.MusicRuntime, ticket: music.MusicRuntime.ResidentRebindTicketV1) anyerror!music.MusicRuntime.ResidentCommittedBindingV1 {
+        const nonce = try self.beginResidentRebindOperation(boundary, owner, .{ .commit = ticket });
+        defer self.endResidentRebindOperation();
+        return owner.commitResidentRebindOwnedV1(self, nonce, ticket);
+    }
+    pub fn makeResidentRebindReadyV1(self: *BoundOfflineSession, boundary: Boundary, owner: *music.MusicRuntime, binding: music.MusicRuntime.ResidentCommittedBindingV1) anyerror!void {
+        const nonce = try self.beginResidentRebindOperation(boundary, owner, .{ .ready = binding });
+        defer self.endResidentRebindOperation();
+        return owner.makeResidentRebindReadyOwnedV1(self, nonce, binding);
+    }
+    pub fn beginResidentGraphActivationV1(self: *BoundOfflineSession, boundary: Boundary, owner: *music.MusicRuntime, binding: music.MusicRuntime.ResidentCommittedBindingV1) anyerror!music.MusicRuntime.ResidentGraphTransitionTicketV1 {
+        const nonce = try self.beginResidentRebindOperation(boundary, owner, .{ .graph_activate = binding });
+        defer self.endResidentRebindOperation();
+        return owner.beginResidentGraphTransitionOwnedV1(self, nonce, binding, .activate);
+    }
+    pub fn beginResidentGraphRetirementV1(self: *BoundOfflineSession, boundary: Boundary, owner: *music.MusicRuntime, binding: music.MusicRuntime.ResidentCommittedBindingV1) anyerror!music.MusicRuntime.ResidentGraphTransitionTicketV1 {
+        const nonce = try self.beginResidentRebindOperation(boundary, owner, .{ .graph_retire = binding });
+        defer self.endResidentRebindOperation();
+        return owner.beginResidentGraphTransitionOwnedV1(self, nonce, binding, .retire);
+    }
+    pub fn releaseBoundary(self: *BoundOfflineSession, token: Boundary) !void {
+        try self.storage().backend.releaseBoundaryV1(try self.backendToken(token));
+    }
+    pub fn validateCloseOwned(self: *BoundOfflineSession, renderer_ptr: *runtime.RuntimeRenderer) core.BuguError!void {
+        const owned = self.storage();
+        if (!owned.closing or renderer_ptr != &owned.renderer or owned.backend.access.load(.acquire) != 1 or !owned.backend.adapter.offline_access.load(.acquire)) return error.InvalidState;
+    }
+    pub fn close(self: *BoundOfflineSession) !void {
+        const owned = self.storage();
+        const backend = &owned.backend;
+        try backend.enter();
+        errdefer backend.leave();
+        try backend.adapter.enterOfflineAccess();
+        errdefer backend.adapter.leaveOfflineAccess();
+        const token = try owned.renderer.acquireDeviceQuiescence();
+        errdefer owned.renderer.releaseDeviceQuiescence(token) catch unreachable;
+        if (owned.control.music_runtime != null or owned.control.bound_music_history == .attached) return error.DrainPending;
+        const accounting = backend.adapter.accounting();
+        if (accounting.pending_frames != 0) return error.PendingPcm;
+        if (accounting.generated_frames != try std.math.add(u64, accounting.submitted_frames, accounting.flushed_frames)) return error.InvalidBoundary;
+        // Public destroy takes its own Control guard; do not hold it recursively.
+        if (owned.control.bound_music_history == .never_attached and !owned.close_control_cleaned) {
+            try owned.control.destroy();
+            owned.close_control_cleaned = true;
+        }
+        try owned.control.drainStatus();
+        for (&owned.control.snapshots) |*slot| if (slot.readers.load(.acquire) != 0) return error.DrainPending;
+        owned.closing = true;
+        errdefer owned.closing = false;
+        try owned.renderer.closeBoundOfflineRoute(self, token);
+        backend.adapter.leaveOfflineAccess();
+        backend.leave();
+        const allocator = owned.allocator;
+        allocator.destroy(owned);
+    }
+};
+
+const BoundOfflineStorage = struct {
+    allocator: std.mem.Allocator,
+    control: *runtime.ControlRuntime,
+    sample_rate: u32,
+    layout: channel_layout.ChannelLayout,
+    quantum: u32,
+    constructing: bool,
+    close_control_cleaned: bool,
+    closing: bool,
+    resident_operation: ?struct {
+        nonce: u64,
+        owner: *music.MusicRuntime,
+        boundary_serial: u64,
+        operation: BoundOfflineSession.ResidentRebindOperation,
+    },
+    next_resident_operation: u64,
+    renderer: runtime.RuntimeRenderer,
+    backend: RuntimeOfflineBackend,
+};
+
+const BoundWavAdapter = struct {
+    adapter: *RuntimeFixedQuantumAdapter,
+    fn renderChecked(self: *BoundWavAdapter, output: []f32, frames: u32) !void {
+        if (output.len != try checkedSamples(frames, self.adapter.channels)) return error.InvalidArgument;
+        try self.adapter.preflight(frames);
+        _ = self.adapter.renderer.telemetry.callback_count.fetchAdd(1, .monotonic);
+        self.adapter.renderInner(output, frames);
     }
 };
 
@@ -730,6 +1173,10 @@ pub const NegotiatedOutput = struct {
     /// Bounded chunks use caller-owned scratch; matrices/permutations were
     /// compiled before device start. No allocation, file I/O, locking or lookup.
     pub fn render(self: *const NegotiatedOutput, adapter: anytype, scratch: *[max_pending_samples]f32, output: []f32, frame_count: u32) core.BuguError!void {
+        if (@TypeOf(adapter) == *RuntimeFixedQuantumAdapter) try adapter.enterOfflineAccess();
+        defer if (@TypeOf(adapter) == *RuntimeFixedQuantumAdapter) adapter.leaveOfflineAccess();
+        const bound_render = if (@TypeOf(adapter) == *RuntimeFixedQuantumAdapter) try adapter.renderer.enterBoundAdapterRender(adapter) else false;
+        defer if (@TypeOf(adapter) == *RuntimeFixedQuantumAdapter) if (bound_render) adapter.renderer.leaveBoundAdapterRender(adapter) catch @panic("bound negotiated release failed");
         const witnessing = if (@TypeOf(adapter) == *RuntimeFixedQuantumAdapter) adapter.beginWitnessCallback(.negotiated_call, frame_count, self.matrix.output.count) else false;
         var witness_failure: render_witness.Failure = .callback_error;
         defer if (@TypeOf(adapter) == *RuntimeFixedQuantumAdapter) adapter.endWitnessCallback(witnessing, witness_failure);
@@ -754,7 +1201,14 @@ pub const NegotiatedOutput = struct {
                 const destination = output[output_offset..][0..self.matrix.output.count];
                 @memset(destination, 0);
                 self.matrix.addFrame(scratch[source_offset..][0..self.matrix.input.count], destination, 1);
-                self.permutation.apply(destination);
+                // Read the current configuration at the original application
+                // point; an identity permutation only copies these same bits.
+                if (!(self.matrix.output.count == 2 and self.permutation.count == 2 and
+                    self.permutation.source_for_destination[0] == 0 and
+                    self.permutation.source_for_destination[1] == 1))
+                {
+                    self.permutation.apply(destination);
+                }
             }
             done += frames;
         }
@@ -878,6 +1332,8 @@ fn checkRuntimeLossThread(renderer: *runtime.RuntimeRenderer) !void {
     if (renderer.runtime.music_runtime) |owner| if (owner.usesDeviceControlV1()) try owner.validateDeviceServiceThreadV1();
 }
 fn publishRuntimeLoss(self: anytype, policy: music.DeviceRecoveryPolicy) !void {
+    try self.adapter.enterOfflineAccess();
+    defer self.adapter.leaveOfflineAccess();
     try checkRuntimeLossThread(self.renderer);
     if (self.loss_queued) return;
     const token = try self.renderer.acquireDeviceQuiescence();
@@ -885,7 +1341,7 @@ fn publishRuntimeLoss(self: anytype, policy: music.DeviceRecoveryPolicy) !void {
     defer if (!transferred) self.renderer.releaseDeviceQuiescence(token) catch unreachable;
     if (self.loss == null) {
         const epoch = try std.math.add(u64, self.adapter.device_epoch, 1);
-        const flush = try self.adapter.changeEpoch(epoch);
+        const flush = try self.adapter.changeEpochOwned(epoch);
         self.loss = .{ .flush = flush, .render_frame = self.renderer.renderFrame(), .submitted_frames = self.adapter.submitted_frames, .sample_rate = self.renderer.mixer.sample_rate, .channels = self.renderer.mixer.output_layout.count, .channel_mask = self.renderer.mixer.output_layout.mask, .policy = policy };
     }
     if (self.renderer.runtime.music_runtime) |owner| if (owner.usesDeviceControlV1()) {
@@ -1044,6 +1500,7 @@ pub const RuntimeMiniaudioBackend = struct {
     }
 
     pub fn init(renderer: *runtime.RuntimeRenderer, quantum_frames: u32, channel_count: u16) core.BuguError!RuntimeMiniaudioBackend {
+        if (renderer.runtime.hasBoundOfflineRoute()) return error.InvalidState;
         return .{ .renderer = renderer, .adapter = try RuntimeFixedQuantumAdapter.init(renderer, quantum_frames, channel_count) };
     }
 
@@ -1099,6 +1556,7 @@ pub const RuntimeMiniaudioBackend = struct {
     }
 
     pub fn open(self: *RuntimeMiniaudioBackend, config: DeviceConfig) core.BuguError!void {
+        if (self.renderer.runtime.hasBoundOfflineRoute()) return error.InvalidState;
         if (@import("builtin").is_test) try self.prepareTestOutputSafety();
         // Replay must never open a physical/system driver, even when attachment
         // preceded device selection. Ordinary capture/device behavior is intact.

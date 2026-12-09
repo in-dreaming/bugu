@@ -1,0 +1,18 @@
+# private comment /home/alice
+
+  schema = "bugu.music.source/v1"
+  generation = 1
+  initial_state = "initial"
+  profile = "base"
+  [[author_metadata]]
+  id = "private"
+  optional = true
+  value = ""
+
+  [[states]]
+  id = "initial"
+  [[platforms]]
+  id = "base"
+  [[tempo_meters]]
+  id = "λ"
+  groups = { private = "λ", first = 0, count = "secret" }

@@ -3,8 +3,9 @@
     .task_id = "TASK-005",
     .modules = .{
         .{ .name = "sme-channels", .root_source_file = "src/mixer/channel_layout.zig" },
+        .{ .name = "sme-channel-fixture", .root_source_file = "tests/fixtures/sme/channel-layout-v1/fixture.zig", .imports = .{.{ .name = "sme-channels", .module = "sme-channels" }} },
     },
-    .audio_imports = .{
-        .{ .name = "sme-channels", .module = "sme-channels" },
-    },
+    .targets = .{.{ .name = "sme-channel-generate-fixture", .root_source_file = "tests/fixtures/sme/channel-layout-v1/generate.zig", .kind = .executable, .imports = .{.{ .name = "sme-channel-fixture", .module = "sme-channel-fixture" }} }},
+    .audio_imports = .{.{ .name = "sme-channels", .module = "sme-channels" }},
+    .checks = .{.{ .name = "sme-multichannel-check", .tests = .{ "tests/sme/music_group_test.zig", "tests/sme/multichannel_output_test.zig", "tests/sme/device_layout_test.zig" } }},
 }

@@ -1,0 +1,537 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "cloud-unit": {
+      "targets": [
+        "sme-contract",
+        "sme-scheduler-check",
+        "sme-bank-check",
+        "sme-codec-mode-check",
+        "sme-live-integrity-hash-check",
+        "sme-live-semantic-codec-check",
+        "sme-live-semantic-joint-schedule-check",
+        "sme-live-semantic-joint-gate-check",
+        "sme-live-semantic-joint-replay-check",
+        "sme-live-semantic-format-check",
+        "sme-live-semantic-legacy-rejection-check"
+      ],
+      "scope": "bounded pure/native-null unit subset; no physical devices, live recordings, sockets or GUI window"
+    }
+  },
+  "tasks": {
+    "TASK-001": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-001-sme-contract-module-seams.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-contract"
+      ]
+    },
+    "TASK-002": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-002-absolute-frame-scheduler.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-scheduler-check"
+      ]
+    },
+    "TASK-003": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-003-versioned-music-bank.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-bank-check"
+      ]
+    },
+    "TASK-004": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-004-trace-telemetry-replay.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-context-host-journal-check",
+        "sme-chunk-pcm-proof-check",
+        "sme-chunk-recording-check",
+        "sme-recording-chunks-check",
+        "sme-trace-check"
+      ]
+    },
+    "TASK-005": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-005-multichannel-voice-groups.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-multichannel-check"
+      ]
+    },
+    "TASK-006": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-006-virtual-voice-budgets.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-voice-budget-trace-check",
+        "sme-virtual-voice-check"
+      ]
+    },
+    "TASK-007": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-007-tempo-map-clock.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-tempo-clock-test"
+      ]
+    },
+    "TASK-008": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-008-logic-director-selectors.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-director-preview-seek-check",
+        "sme-logic-director-test"
+      ]
+    },
+    "TASK-009": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-009-cue-fill-transition-planner.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-loop-tail-layout-check",
+        "sme-planner-loop-tail-check",
+        "sme-planner-replay-test",
+        "sme-planner-wire-test",
+        "sme-planner-compiler-test",
+        "sme-planner-test",
+        "sme-planner-trace-test"
+      ]
+    },
+    "TASK-010": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-010-ogg-opus-adapter.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-media-layout-test",
+        "sme-explicit-wav-test",
+        "sme-media-pipeline-test",
+        "sme-quality-record-test",
+        "sme-codec-test",
+        "sme-quality-test",
+        "sme-stream-index-test",
+        "sme-import-test"
+      ]
+    },
+    "TASK-011": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-011-streaming-prefetch-seek.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-stream-test"
+      ]
+    },
+    "TASK-012": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-012-layer-reorchestration.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-graph-continuity-test",
+        "sme-layer-graph-clock-test",
+        "sme-layer-graph-targets-test",
+        "sme-layer-span-budget-test",
+        "sme-layer-prepared-numeric-test",
+        "sme-layer-prepared-controller-test",
+        "sme-layer-span-compile-test",
+        "sme-layer-prepared-runtime-test",
+        "sme-layer-curve-test",
+        "sme-layer-controller-test"
+      ]
+    },
+    "TASK-013": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-013-bus-dag-sidechain.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-compiled-bus-runtime-check",
+        "sme-production-merge-check",
+        "sme-integrated-trace-check",
+        "sme-bus-trace-check",
+        "sme-bus-runtime-dsp-check",
+        "sme-bus-mixer-integration-check",
+        "sme-bus-runtime-integration-check",
+        "sme-bus-runtime-state-check",
+        "sme-bus-bank-check",
+        "sme-sidechain-check",
+        "sme-bus-graph-check"
+      ]
+    },
+    "TASK-014": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-014-music-runtime-integration.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-public-context-chunk-replay-check",
+        "sme-runtime-preview-seek-check",
+        "sme-runtime-preview-seek-gate-check",
+        "sme-runtime-boundary-stop-check",
+        "sme-runtime-stream-context-check",
+        "sme-runtime-context-check",
+        "sme-runtime-stream-crossfade-loop-tail-check",
+        "sme-runtime-stream-crossfade-check",
+        "sme-runtime-equal-power-dsp-check",
+        "sme-runtime-crossfade-stop-check",
+        "sme-runtime-crossfade-projection-check",
+        "sme-runtime-crossfade-admission-check",
+        "sme-runtime-crossfade-contract-check",
+        "sme-runtime-single-fill-gain-check",
+        "sme-runtime-stream-crossfade-gain-check",
+        "sme-async-chunk-writer-lifecycle-check",
+        "sme-async-chunk-writer-paused-fill-check",
+        "sme-public-chunk-paused-fill-replay-check",
+        "sme-public-chunk-paused-fill-runtime-check",
+        "sme-public-chunk-paused-fill-rejection-check",
+        "sme-public-chunk-fill-state-replay-check",
+        "sme-public-chunk-fill-runtime-recording-check",
+        "sme-public-chunk-replay-check",
+        "sme-public-replay-source-check",
+        "sme-public-chunk-runtime-recording-check",
+        "sme-public-replay-cursor-check",
+        "sme-runtime-stream-fills-check",
+        "sme-runtime-trace-drain-check",
+        "sme-public-runtime-replay-check",
+        "sme-public-stream-runtime-replay-check",
+        "sme-public-direct-state-runtime-replay-check",
+        "sme-public-direct-state-replay-rejection-check",
+        "sme-public-direct-state-replay-boundaries-check",
+        "sme-public-direct-state-replay-poll-failure-check",
+        "sme-runtime-device-recovery-check",
+        "sme-runtime-stream-device-recovery-check",
+        "sme-runtime-recovery-scope-check",
+        "sme-runtime-resident-capture-check",
+        "sme-runtime-capture-gate-check",
+        "sme-director-resident-snapshot-check",
+        "sme-runtime-resident-fills-check",
+        "sme-director-fill-suspension-check",
+        "sme-runtime-emergency-handoff-check",
+        "sme-runtime-stream-fault-check",
+        "sme-runtime-layer-sfx-core-check",
+        "sme-runtime-layer-smoothing-check",
+        "sme-runtime-layer-transaction-check",
+        "sme-runtime-layer-gain-owner-check",
+        "sme-runtime-layer-custody-check",
+        "sme-runtime-stinger-registry-check",
+        "sme-runtime-layer-tick-check",
+        "sme-runtime-observer-check",
+        "sme-runtime-observer-functional-check",
+        "sme-runtime-observer-default-stack-check",
+        "sme-runtime-stinger-owner-check",
+        "sme-runtime-provider-drain-check",
+        "sme-runtime-policy-bootstrap-check",
+        "sme-runtime-policy-owner-check",
+        "sme-runtime-api-check",
+        "sme-runtime-lifecycle-check",
+        "sme-runtime-orchestration-check",
+        "sme-runtime-source-windows-check",
+        "sme-runtime-streaming-check",
+        "sme-runtime-stream-continuity-check",
+        "sme-runtime-stream-snapshot-check",
+        "sme-runtime-stream-fill-snapshot-check",
+        "sme-runtime-duck-composition-check"
+      ]
+    },
+    "TASK-015": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-015-stinger-duck-acoustic.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-stinger-retained-policy-check",
+        "sme-stinger-group-terminal-check",
+        "sme-duck-epoch-cleanup-check",
+        "sme-duck-lifetime-check",
+        "sme-duck-runtime-check",
+        "sme-policy-runtime-prepare-check",
+        "sme-acoustic-trajectory-check",
+        "sme-acoustic-runtime-check",
+        "sme-music-policy-wire-check",
+        "sme-music-policy-producer-check",
+        "sme-stinger-policy-check",
+        "sme-acoustic-mapping-check",
+        "sme-acoustic-policy-compiler-check"
+      ]
+    },
+    "TASK-016": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-016-hot-reload-rollback.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-runtime-stream-reload-check",
+        "sme-runtime-stream-reload-gate-check",
+        "sme-stream-reload-projection-check",
+        "sme-runtime-resident-migration-check",
+        "sme-director-resident-migration-check",
+        "sme-runtime-resident-reload-check",
+        "sme-runtime-resident-reload-gate-check",
+        "sme-sfx-render-exhaustion-check",
+        "sme-sfx-generation-custody-check",
+        "sme-group-render-release-check",
+        "sme-snapshot-generation-credit-check",
+        "sme-prepared-group-generation-credit-check",
+        "sme-shared-service-retirement-check",
+        "sme-policy-generation-merge-check",
+        "sme-provider-binding-v2-check",
+        "sme-shared-generation-service-check",
+        "sme-borrowed-sound-v1-check",
+        "sme-borrowed-sound-lease-check",
+        "sme-generation-registry-check",
+        "sme-runtime-migration-policy-check",
+        "sme-reload-staging-check",
+        "sme-migration-contract-check",
+        "sme-retention-contract-check"
+      ]
+    },
+    "TASK-017": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-017-headless-authoring-cli.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-author-live-worker-burst-test",
+        "sme-live-acceptance-retry-test",
+        "sme-live-background-supply-test",
+        "sme-live-initial-entry-supply-test",
+        "sme-live-initial-headroom-test",
+        "sme-author-live-default-chronology-test",
+        "sme-author-live-default-mode-test",
+        "sme-live-semantic-exclusion-schedule-check",
+        "sme-live-semantic-payload-overlap-check",
+        "sme-live-history-cli-check",
+        "sme-live-semantic-mailbox-schedule-check",
+        "sme-live-semantic-process-test",
+        "sme-live-semantic-codec-check",
+        "sme-live-semantic-streaming-check",
+        "sme-live-semantic-legacy-rejection-check",
+        "sme-live-tick-test",
+        "sme-author-live-cold-play-test",
+        "sme-author-live-owner-test",
+        "sme-author-live-snapshot-boundary-test",
+        "sme-author-live-worker-claim-test",
+        "sme-author-live-recovery-test",
+        "sme-author-live-mailbox-test",
+        "sme-author-live-admission-test",
+        "sme-author-session-seek-test",
+        "sme-author-session-context-test",
+        "sme-author-preview-context-test",
+        "sme-author-preview-context-cli-test",
+        "sme-author-context-arguments-test",
+        "sme-author-preview-crossfade-cli-test",
+        "sme-author-crossfade-arguments-test",
+        "sme-author-preview-frame-diagnostics-test",
+        "sme-author-preview-frame-diagnostics-cli-test",
+        "sme-author-binding-frames-arguments-test",
+        "sme-author-preview-binding-frames-test",
+        "sme-author-preview-binding-frames-cli-test",
+        "sme-author-preview-parameter-cli-test",
+        "sme-author-parameter-sampling-arguments-test",
+        "sme-author-preview-parameter-sampling-test",
+        "sme-author-preview-parameter-sampling-cli-test",
+        "sme-author-parameter-arguments-test",
+        "sme-author-preview-parameter-test",
+        "sme-public-causal-replay-check",
+        "sme-public-causal-replay-partitioned544-check",
+        "sme-public-causal-export-check",
+        "sme-chunk-recording-export-test",
+        "sme-author-preview-v1-test",
+        "sme-author-preview-v1-cli-test",
+        "sme-author-composition-test",
+        "sme-author-preview-cli-test",
+        "sme-author-preview-publication-test",
+        "sme-author-preview-test",
+        "sme-author-prearrangement-cli-test",
+        "sme-author-prearrangement-test",
+        "sme-author-import-cli-test",
+        "sme-author-import-transaction-test",
+        "sme-author-pipeline-cli-test",
+        "sme-author-pipeline-test",
+        "sme-author-project-test",
+        "sme-author-diagnostics-test",
+        "sme-authoring-cli-test"
+      ]
+    },
+    "TASK-018": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-018-gpu-authoring-app.md",
+      "status": "blocked",
+      "reason": "native GPU/IME and full authoring acceptance required",
+      "registered_targets": [
+        "sme-author-live-panel-test",
+        "sme-author-stream-publish-test",
+        "sme-author-resident-publish-test",
+        "sme-author-resident-state-controls-test",
+        "sme-author-typed-field-controls-test",
+        "sme-author-layer-field-controls-test",
+        "sme-author-profile-controls-test",
+        "sme-author-preview-config-test",
+        "sme-author-app-preview-test",
+        "sme-author-app-inspector-ui-test",
+        "sme-author-app-compiled-view-test",
+        "sme-author-app-inspector-test",
+        "sme-author-app-recovery-test",
+        "sme-author-frame-pressure-test",
+        "sme-author-frame-capacity-independent-test",
+        "sme-author-fault-recovery-test",
+        "sme-author-glyph-recovery-test",
+        "sme-author-app-independent-test",
+        "sme-author-frame-independent-test",
+        "sme-author-app-test",
+        "sme-author-workspace-test"
+      ]
+    },
+    "TASK-019": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-019-runtime-visual-debugger.md",
+      "status": "blocked",
+      "reason": "native debugger transports and complete UI acceptance required",
+      "registered_targets": [
+        "sme-debug-windows-integration-check",
+        "sme-debug-windows-contract-check",
+        "sme-debug-smoke",
+        "sme-debug-draw-validation-check",
+        "sme-debug-details-wire-check",
+        "sme-debug-recompute-check",
+        "sme-debug-app-check",
+        "sme-debug-wire-v2-negative-check",
+        "sme-runtime-observer-details-check",
+        "sme-debug-local-socket-check",
+        "sme-debug-local-provider-check",
+        "sme-debug-wire-panel-check",
+        "sme-debug-live-bridge-check",
+        "sme-debug-model-test"
+      ]
+    },
+    "TASK-020": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-020-complete-sme-demo.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-rolling-record-files-check"
+      ]
+    },
+    "TASK-021": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-021-full-validation-replay-ci.md",
+      "status": "blocked",
+      "reason": "full cross-platform golden and sustained CI evidence not established",
+      "registered_targets": []
+    },
+    "TASK-022": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-022-realtime-device-stress.md",
+      "status": "blocked",
+      "reason": "physical WASAPI and separate device/offline eight-hour gates not executed",
+      "registered_targets": []
+    },
+    "TASK-023": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-023-packaging-migration-docs.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": []
+    },
+    "TASK-024": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-024-v1-product-qualification.md",
+      "status": "blocked",
+      "reason": "all required original tasks must qualify before release verdict",
+      "registered_targets": []
+    },
+    "TASK-025": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-025-production-runtime-prerequisites.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": []
+    },
+    "TASK-026": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-026-early-public-runtime-slice.md",
+      "status": "not_run",
+      "reason": "bounded unit evidence does not establish whole-task acceptance",
+      "registered_targets": [
+        "sme-live-semantic-service-check",
+        "sme-live-semantic-scheduler-check",
+        "sme-live-semantic-format-check",
+        "sme-semantic-public-output-check",
+        "sme-live-final-free-boundary-check",
+        "sme-live-chronology-format-check",
+        "sme-semantic-consume-boundary-check",
+        "sme-semantic-invalidation-boundary-check",
+        "sme-semantic-span-attachment-check",
+        "sme-order-scheduler-prerequisite-check",
+        "sme-order-group-terminal-prerequisite-check",
+        "sme-order-event-queue-prerequisite-check",
+        "sme-order-runtime-prerequisite-check",
+        "sme-order-service-prerequisite-check",
+        "sme-order-session-prerequisite-check",
+        "sme-order-operation-binding-check",
+        "sme-order-bound-session-prerequisite-check",
+        "sme-order-bound-overlap-check",
+        "sme-order-bound-publication-check",
+        "sme-capture-order-ring-check",
+        "sme-causal-resource-baseline256-check",
+        "sme-causal-resource-partitioned544-check",
+        "sme-public-causal-validation-check",
+        "sme-public-causal-validation-partitioned544-check",
+        "sme-public-causal-recording-check",
+        "sme-public-causal-recording-partitioned544-check",
+        "sme-causal-recording-format-check",
+        "sme-causal-recording-format-partitioned544-check",
+        "sme-capture-file-spool-check",
+        "sme-capture-handoff-control-check",
+        "sme-capture-page-transport-check",
+        "sme-readiness-causal-witness-check",
+        "sme-render-causal-witness-check",
+        "sme-stream-acceptance-witness-check",
+        "sme-control-frontier-witness-check",
+        "sme-callback-witness-check",
+        "sme-callback-witness-device-check",
+        "sme-early-bus-compiler-check",
+        "sme-early-runtime-check"
+      ]
+    },
+    "TASK-027": {
+      "required": true,
+      "specification": "docs/tasks_sme/task-027-gpu-ui-input-foundation.md",
+      "status": "blocked",
+      "reason": "native platform input/DPI/IME gate requires supported GUI environment",
+      "registered_targets": [
+        "sme-live-semantic-job-schedule-check",
+        "sme-live-semantic-job-replay-check",
+        "sme-live-semantic-job-gate-check",
+        "sme-author-live-device-stability-test",
+        "sme-live-semantic-collector-profile-check",
+        "sme-live-integrity-hash-check",
+        "sme-ui-model"
+      ]
+    }
+  },
+  "limitations": [
+    "Subset command success is not product release qualification.",
+    "All original TASK-001..027 remain required; omitted gates remain not_run or blocked.",
+    "No automatic golden updates, input injection, queue enlargement or suppression of failed records.",
+    "No hardware, eight-hour stress, external CI dispatch or package publication is performed by this wrapper.",
+    "Platform-dependent skipped tests are not hardware acceptance evidence."
+  ]
+}

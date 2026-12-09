@@ -6,9 +6,51 @@ const core = @import("../core/engine.zig");
 const mixer = @import("../mixer/mixer.zig");
 pub const scheduler = @import("sme-scheduler");
 const music = @import("music");
+const bound_device = @import("../device/device.zig");
 pub const channel_layout = @import("sme-channels");
 pub const music_group = mixer.music_group;
+
+fn observeVisibilityAttempt(cfg: visibility_diag.Config, a: *const streaming.stream.render_observation.Attempt, summary: *[12]u64) void {
+    if (!visibility_diag.enabled) return;
+    if (summary[4] == 0) summary[2] = a.read;
+    summary[4] += 1;
+    summary[3] = a.read + @intFromBool(a.effects.read_advanced);
+    if (a.head) |head| {
+        summary[7] = @max(summary[7], head);
+        summary[5] |= 256;
+    }
+    if (a.result == .empty) summary[5] = (summary[5] & 256) | 1;
+    if (a.result == .failed) {
+        summary[5] = (summary[5] & 256) | 2;
+        summary[8] = a.error_code;
+    }
+    const matches = if (a.descriptor) |d| d.stream_slot == cfg.slot and d.stream_generation == cfg.generation else false;
+    if (matches) summary[9] += 1;
+    if (!matches and a.result != .failed) return;
+    var data: [12]u64 = @splat(0);
+    data[0] = a.gate;
+    if (a.descriptor) |d| {
+        data[1] = d.stream_slot;
+        data[2] = d.stream_generation;
+        data[3] = d.publication_ordinal;
+        data[4] = d.worker_job;
+        data[5] = d.batch_id;
+        data[6] = d.prefix_start;
+        data[7] = d.prefix_end;
+    }
+    data[8] = a.visible_produced orelse 0;
+    data[9] = a.produced orelse 0;
+    data[10] = a.read;
+    data[11] = @as(u64, @intFromEnum(a.result)) | (@as(u64, a.error_code) << 8) |
+        (@as(u64, @intFromBool(a.effects.visible_advanced)) << 48) |
+        (@as(u64, @intFromBool(a.effects.read_advanced)) << 49) |
+        (@as(u64, @intFromBool(a.descriptor != null)) << 50) |
+        (@as(u64, @intFromBool(a.visible_produced != null)) << 51) |
+        (@as(u64, @intFromBool(a.produced != null)) << 52);
+    visibility_diag.recordRender(cfg, .{ .kind = .admission, .frame = a.frame, .data = data });
+}
 pub const streaming = @import("sme-streaming");
+const visibility_diag = streaming.LiveVisibilityDiagnostic;
 pub const virtual_voice = @import("sme-virtual-voice");
 pub const bus_runtime = @import("sme-bus-runtime");
 pub const duck_lifetime = bus_runtime.duck_lifetime;
@@ -216,10 +258,20 @@ pub const GroupStopCommand = struct {
     allow_crossfade_source_stop: bool = false,
 };
 pub const LayerChangeHandle = struct { index: u16, generation: u64 };
+/// Exact pointer-free identity of one opted-in, truly prepared layer edit.
+pub const MusicLayerChangePreparation = struct {
+    handle: LayerChangeHandle,
+    group: GroupHandle,
+    ticket: virtual_voice.Ticket,
+    source_incarnation: u64,
+    content_hash: [32]u8,
+};
+pub const MusicLayerChangeReturnReason = enum { unsubmitted_discard, postframe_reconciled, group_released };
+pub const MusicLayerChangeReturn = struct { preparation: MusicLayerChangePreparation, reason: MusicLayerChangeReturnReason };
 pub const GroupLayerCommand = struct { group: GroupHandle, change: LayerChangeHandle, content_hash: [32]u8 = @splat(0) };
 pub const GroupLayerGainCommand = struct { group: GroupHandle, layer: u16, gain: f32, ramp_frames: u32, source_incarnation: u64 = 1 };
 pub const Realization = struct { group: GroupHandle, layer: u16, ticket: virtual_voice.Ticket, stream: streaming.Handle };
-const LayerChangeSlot = struct { occupied: bool = false, generation: u64 = 0, group: GroupHandle = .{ .index = 0, .generation = 0 }, change: music_group.LayerChange = undefined, from_state: virtual_voice.State = .virtual, scheduled: bool = false, references: u16 = 0, settled: bool = false, succeeded: bool = false, real_reserved: bool = false, virtual_reserved: bool = false, content_hash: [32]u8 = @splat(0) };
+const LayerChangeSlot = struct { tracked: bool = false, returned: ?MusicLayerChangeReturn = null, source_incarnation: u64 = 0, occupied: bool = false, generation: u64 = 0, group: GroupHandle = .{ .index = 0, .generation = 0 }, change: music_group.LayerChange = undefined, from_state: virtual_voice.State = .virtual, scheduled: bool = false, references: u16 = 0, settled: bool = false, succeeded: bool = false, real_reserved: bool = false, virtual_reserved: bool = false, content_hash: [32]u8 = @splat(0) };
 pub const MusicLayerObservation = struct { automation_generation: u64 = 0, automation_revision: u64 = 0, automation_elapsed: u64 = 0, automation_next_span: u32 = 0, automation_gain_upper_bound: f32 = 0, automation_suspended: bool = false, state: virtual_voice.State, gain: f32, stream_generation: u64, last_change_frame: u64, sample_reads: u64, route_bound: f64 = 1, detector_dependency: bool = false };
 /// Copied final lifetime facts returned after successful physical group release.
 pub const MusicGroupReleaseResult = struct {
@@ -695,6 +747,16 @@ fn SpscRing(comptime capacity: usize, comptime T: type) type {
     };
 }
 
+/// Host-observation enqueue failures after lifecycle completion, not Render
+/// retry/backpressure or audio execution loss. Cumulative for one continuously
+/// live Control lifetime; no reset epoch or producer sample count is implied.
+/// Excludes queued records discarded by destroy and host delivery accounting.
+pub const HostCompletionLossV1 = struct {
+    dropped_records: u64 = 0,
+    /// Value remains exact at max; only a further lost record sets this flag.
+    exhausted: bool = false,
+};
+
 pub const RuntimeTelemetry = struct {
     accepted_commands: u64,
     rejected_commands: u64,
@@ -885,6 +947,11 @@ pub const ControlRuntime = struct {
     /// only to the binding winner; Control never accesses DSP after binding.
     render_mixer: mixer.Mixer = undefined,
     renderer_sample_rate: std.atomic.Value(u32) = .init(0),
+    /// Startup-only authority shared by every renderer facade of this Control.
+    bound_route_state: std.atomic.Value(enum(u8) { unbound, bound, closed }) = .init(.unbound),
+    bound_route_renderer: ?*RuntimeRenderer = null,
+    bound_route_session: ?*bound_device.BoundOfflineSession = null,
+    bound_music_history: enum { never_attached, attached, detached } = .never_attached,
     voice_binding_active: std.atomic.Value(bool) = .init(false),
     voice_binding_test_hook: if (@import("builtin").is_test) ?VoiceBindingHook else void = if (@import("builtin").is_test) null else {},
     /// Exactly one public MusicRuntime is owned by this production context.
@@ -931,6 +998,9 @@ pub const ControlRuntime = struct {
     render_completions: SpscRing(max_instances, RenderCompletion) = .{},
     reported_completions: SpscRing(max_instances, Completion) = .{},
     counters: RuntimeCounters = .{},
+    // Written only under genuine Control ownership, including destruction.
+    // Read only through readHostCompletionLossV1's same guard.
+    host_completion_loss: HostCompletionLossV1 = .{},
     scheduled: Scheduler = .{},
     prepared_groups: [music_group.max_groups]PreparedGroupSlot = @splat(.{}),
     next_group_generation: u64 = 1,
@@ -1279,9 +1349,34 @@ pub const ControlRuntime = struct {
         if (self.bus_manager == null) self.bus_manager = try bus_runtime.Manager.create(allocator);
         return self.bus_manager.?.prepareGraph(desc, profile, adapters);
     }
+    /// Explicit diagnostic enable; never changes graph commands or DSP state.
+    pub fn enableBusDebugTargets(self: *ControlRuntime, handle: bus_runtime.Handle) RuntimeError!u64 {
+        if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control_active.store(false, .release);
+        return self.enableBusDebugTargetsOwned(handle);
+    }
+    fn enableBusDebugTargetsOwned(self: *ControlRuntime, handle: bus_runtime.Handle) RuntimeError!u64 {
+        return (self.bus_manager orelse return error.StaleGraph).enableDebugTargets(handle);
+    }
+    pub fn disableBusDebugTargets(self: *ControlRuntime, handle: bus_runtime.Handle, token: u64) RuntimeError!void {
+        if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control_active.store(false, .release);
+        try self.disableBusDebugTargetsOwned(handle, token);
+    }
+    fn disableBusDebugTargetsOwned(self: *ControlRuntime, handle: bus_runtime.Handle, token: u64) RuntimeError!void {
+        try (self.bus_manager orelse return error.StaleGraph).disableDebugTargets(handle, token);
+    }
+    pub fn observeBusDebugTargets(self: *ControlRuntime, handle: bus_runtime.Handle, token: u64, output: *bus_runtime.debug_targets.Snapshot) RuntimeError!void {
+        if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control_active.store(false, .release);
+        try (self.bus_manager orelse return error.StaleGraph).observeDebugTargets(handle, token, output);
+    }
     pub fn prepareBusRoutes(self: *ControlRuntime, graph: bus_runtime.Handle, source: channel_layout.ChannelLayout, routes: []const bus_runtime.RouteDesc) RuntimeError!bus_runtime.RouteHandle {
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_active.store(false, .release);
+        return self.prepareBusRoutesOwned(graph, source, routes);
+    }
+    fn prepareBusRoutesOwned(self: *ControlRuntime, graph: bus_runtime.Handle, source: channel_layout.ChannelLayout, routes: []const bus_runtime.RouteDesc) RuntimeError!bus_runtime.RouteHandle {
         if (!self.accepting.load(.acquire)) return error.RuntimeStopped;
         return (self.bus_manager orelse return error.StaleGraph).prepareRoutes(graph, source, routes);
     }
@@ -1367,10 +1462,48 @@ pub const ControlRuntime = struct {
     fn releaseBusGraphOwned(self: *ControlRuntime, handle: bus_runtime.Handle) RuntimeError!void {
         try (self.bus_manager orelse return error.StaleGraph).releaseGraph(handle);
     }
+    /// Private final owner-hold handoff. Only authenticated Tick stage calls
+    /// above can reach this; no handle-only public release bypass exists.
+    fn releaseResidentStageGraphOwned(self: *ControlRuntime, owner: *music.MusicRuntime, handle: bus_runtime.Handle) RuntimeError!void {
+        const manager = self.bus_manager orelse return error.StaleGraph;
+        const slot = try manager.get(handle);
+        if (slot.stage_owner != @as(*anyopaque, @ptrCast(owner))) return error.InvalidState;
+        if (slot.references != 1 or slot.layer_lane_count != 0 or slot.active.load(.acquire)) return error.GraphBusy;
+        for (&manager.routes) |*entry| if (entry.*) |route_slot| {
+            if (route_slot.graph.eql(handle)) return error.GraphBusy;
+        };
+        for (&manager.batches) |*entry| if (entry.*) |batch_slot| {
+            if (batch_slot.graph.eql(handle)) return error.GraphBusy;
+        };
+        slot.references = 0;
+        slot.stage_owner = null;
+        // releaseGraph's possible failures all precede reclamation. Preserve
+        // the true owner hold on any such error; never assert away a failure.
+        manager.releaseGraph(handle) catch |err| {
+            slot.references = 1;
+            slot.stage_owner = owner;
+            return err;
+        };
+    }
     pub fn releaseBusRoutes(self: *ControlRuntime, handle: bus_runtime.RouteHandle) RuntimeError!void {
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_active.store(false, .release);
+        try self.releaseBusRoutesOwned(handle);
+    }
+    fn releaseBusRoutesOwned(self: *ControlRuntime, handle: bus_runtime.RouteHandle) RuntimeError!void {
         try (self.bus_manager orelse return error.StaleRoute).releaseRoutes(handle);
+    }
+    pub fn releaseEmptyBusManager(self: *ControlRuntime) RuntimeError!void {
+        if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control_active.store(false, .release);
+        try self.releaseEmptyBusManagerOwned();
+    }
+    fn releaseEmptyBusManagerOwned(self: *ControlRuntime) RuntimeError!void {
+        const manager = self.bus_manager orelse return;
+        const usage = manager.usage();
+        if (usage.graphs != 0 or usage.routes != 0 or usage.batches != 0 or usage.claimed_lanes != 0) return error.GraphBusy;
+        try manager.deinit();
+        self.bus_manager = null;
     }
     pub fn releaseBusTargetBatch(self: *ControlRuntime, handle: bus_runtime.BatchHandle) RuntimeError!void {
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
@@ -1429,6 +1562,7 @@ pub const ControlRuntime = struct {
     pub fn initInPlace(self: *ControlRuntime) void {
         @memset(std.mem.asBytes(self), 0);
         self.tick_v1 = .{};
+        self.host_completion_loss = .{};
         self.next_sequence = .init(1);
         self.instances.next_identity = .init(1);
         self.next_control_sequence = 1;
@@ -1466,6 +1600,10 @@ pub const ControlRuntime = struct {
 
     /// The successfully bound renderer's immutable output rate; null until its
     /// initialization is complete. Reading identity does not grant DSP access.
+    pub fn hasBoundOfflineRoute(self: *const ControlRuntime) bool {
+        return self.bound_route_state.load(.acquire) != .unbound;
+    }
+
     pub fn rendererSampleRate(self: *const ControlRuntime) ?u32 {
         const rate = self.renderer_sample_rate.load(.acquire);
         return if (rate == 0) null else rate;
@@ -1624,7 +1762,7 @@ pub const ControlRuntime = struct {
         // An unscheduled ticket can be revoked locally; no Render owner sees it.
         for (&self.layer_changes) |*edit| if (edit.occupied and edit.group.eql(realization.group) and std.meta.eql(edit.change.ticket, realization.ticket) and edit.change.source != null and edit.change.source.?.ring == try service.ringFor(realization.stream) and edit.change.source.?.identity.stream_generation == realization.stream.generation) {
             if (edit.scheduled) return error.InvalidState;
-            self.discardLayerChangeOwned(edit);
+            self.discardLayerChangeOwned(edit, .unsubmitted_discard);
         };
         try service.cancel(realization.stream);
         return null;
@@ -1632,9 +1770,34 @@ pub const ControlRuntime = struct {
     pub fn prepareMusicLayerState(self: *ControlRuntime, group: GroupHandle, layer: u16, target: virtual_voice.State, frame: u64) RuntimeError!LayerChangeHandle {
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_active.store(false, .release);
+        return self.prepareMusicLayerStateOwned(group, layer, target, frame);
+    }
+    fn prepareMusicLayerStateOwned(self: *ControlRuntime, group: GroupHandle, layer: u16, target: virtual_voice.State, frame: u64) RuntimeError!LayerChangeHandle {
         const ticket = try self.predictTicket(group, layer, frame);
         const admission = self.voice_admission orelse return error.InvalidVoiceProfile;
         return self.prepareMusicLayerChangeOwned(group, .{ .layer = layer, .ticket = ticket, .target = target, .release_frames = if (target == .real) 0 else admission.voice.release_frames });
+    }
+    fn prepareMusicLayerStateTrackedOwned(self: *ControlRuntime, group: GroupHandle, layer: u16, target: virtual_voice.State, frame: u64) RuntimeError!MusicLayerChangePreparation {
+        // This opt-in owner slice cannot issue drop or streaming edits. Keep
+        // the ordinary low-level API's existing broader behavior unchanged.
+        if (target != .real and target != .virtual) return error.InvalidArgument;
+        const prepared = try self.preparedGroup(group);
+        if (prepared.prepared.emergency != null or prepared.source_switch.read() != null or self.streaming_service != null) return error.UnsupportedLayerSource;
+        for (prepared.prepared.layers[0..prepared.prepared.layer_count], 0..) |_, ordinal| {
+            if (try self.currentGroupSource(prepared, ordinal)) |_| return error.UnsupportedLayerSource;
+        }
+        // Any existing same-group edit must actually retire before taking a
+        // new reservation; a settled receipt alone is not resource return.
+        for (&self.layer_changes) |*pending| if (pending.occupied and pending.group.eql(group)) return error.DrainPending;
+        const handle = try self.prepareMusicLayerStateOwned(group, layer, target, frame);
+        // No fallible step follows acquisition. Caller now owns the receipt
+        // credit even when preparing/submitting its schedule later fails.
+        const slot = &self.layer_changes[handle.index];
+        slot.tracked = true;
+        return layerChangePreparation(handle, slot);
+    }
+    fn layerChangePreparation(handle: LayerChangeHandle, slot: *const LayerChangeSlot) MusicLayerChangePreparation {
+        return .{ .handle = handle, .group = slot.group, .ticket = slot.change.ticket, .source_incarnation = slot.source_incarnation, .content_hash = slot.content_hash };
     }
     pub fn prepareMusicLayerChange(self: *ControlRuntime, group: GroupHandle, change: music_group.LayerChange) RuntimeError!LayerChangeHandle {
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
@@ -1679,7 +1842,7 @@ pub const ControlRuntime = struct {
             if (change.target == .virtual and self.reservedVirtualCount() >= admission.voice.max_virtual_voices) return self.voiceBudgetFailure(.virtual_capacity, self.reservedVirtualCount() + 1, admission.voice.max_virtual_voices, group.generation, change.ticket.layer);
         }
         const index = for (&self.layer_changes, 0..) |*pending, i| {
-            if (!pending.occupied) break i;
+            if (!pending.occupied and pending.returned == null) break i;
         } else return error.CommandQueueFull;
         if (self.next_layer_change == std.math.maxInt(u64)) return error.InvalidState;
         if (change.source) |source| try source.retain();
@@ -1696,7 +1859,7 @@ pub const ControlRuntime = struct {
             hash.update(&source.identity.profile_hash);
             hash.update(&source.identity.encoded_hash);
         }
-        self.layer_changes[index] = .{ .occupied = true, .generation = generation, .group = group, .change = change, .from_state = state.state, .real_reserved = change.target == .real, .virtual_reserved = change.target == .virtual, .content_hash = hash.finalResult() };
+        self.layer_changes[index] = .{ .occupied = true, .source_incarnation = observed.source_incarnation, .generation = generation, .group = group, .change = change, .from_state = state.state, .real_reserved = change.target == .real, .virtual_reserved = change.target == .virtual, .content_hash = hash.finalResult() };
         return .{ .index = @intCast(index), .generation = generation };
     }
     fn layerChange(self: *ControlRuntime, handle: LayerChangeHandle) RuntimeError!*LayerChangeSlot {
@@ -1708,16 +1871,43 @@ pub const ControlRuntime = struct {
     pub fn discardMusicLayerChange(self: *ControlRuntime, handle: LayerChangeHandle) RuntimeError!void {
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_active.store(false, .release);
+        return self.discardMusicLayerChangeOwned(handle);
+    }
+    fn discardMusicLayerChangeOwned(self: *ControlRuntime, handle: LayerChangeHandle) RuntimeError!void {
         const change = try self.layerChange(handle);
         if (change.scheduled or change.references != 0) return error.DrainPending;
-        self.discardLayerChangeOwned(change);
+        self.discardLayerChangeOwned(change, .unsubmitted_discard);
     }
-    fn discardLayerChangeOwned(_: *ControlRuntime, change: *LayerChangeSlot) void {
+    fn discardLayerChangeOwned(self: *ControlRuntime, change: *LayerChangeSlot, reason: MusicLayerChangeReturnReason) void {
+        std.debug.assert(change.occupied and change.references == 0);
+        const returned: ?MusicLayerChangeReturn = if (change.tracked) .{
+            .preparation = layerChangePreparation(.{ .index = @intCast((@intFromPtr(change) - @intFromPtr(&self.layer_changes[0])) / @sizeOf(LayerChangeSlot)), .generation = change.generation }, change),
+            .reason = reason,
+        } else null;
         if (change.change.source) |source| {
             source.ring.stopped.store(true, .release);
             source.release();
         }
+        // This reset returns real/virtual reservations. Only after the actual
+        // source release and reservation reset may its exact receipt publish.
         change.* = .{};
+        change.returned = returned;
+    }
+    fn pollMusicLayerChangeReturnOwned(self: *ControlRuntime, preparation: MusicLayerChangePreparation) RuntimeError!?MusicLayerChangeReturn {
+        if (preparation.handle.index >= self.layer_changes.len) return error.InvalidArgument;
+        const slot = &self.layer_changes[preparation.handle.index];
+        if (slot.returned) |returned| {
+            if (slot.occupied or !std.meta.eql(returned.preparation, preparation)) return error.StaleInstance;
+            return returned;
+        }
+        if (!slot.occupied or !slot.tracked or slot.generation != preparation.handle.generation or !std.meta.eql(layerChangePreparation(preparation.handle, slot), preparation)) return error.StaleInstance;
+        return null;
+    }
+    fn ackMusicLayerChangeReturnOwned(self: *ControlRuntime, preparation: MusicLayerChangePreparation) RuntimeError!void {
+        _ = try self.pollMusicLayerChangeReturnOwned(preparation) orelse return error.DrainPending;
+        // No producer can concurrently touch this slot under Control custody.
+        // A repeated or stale ack fails before clearing a reused generation.
+        self.layer_changes[preparation.handle.index].returned = null;
     }
     fn reconcileLayerChanges(self: *ControlRuntime) void {
         for (&self.layer_changes) |*change| {
@@ -1728,7 +1918,7 @@ pub const ControlRuntime = struct {
                 if (observation.frame <= switched.frame) continue;
                 change.real_reserved = false;
                 change.virtual_reserved = false;
-                if (change.references == 0) self.discardLayerChangeOwned(change);
+                if (change.references == 0) self.discardLayerChangeOwned(change, .postframe_reconciled);
                 continue;
             }
             const layer = observation.layers[change.change.layer];
@@ -1744,7 +1934,7 @@ pub const ControlRuntime = struct {
             if (!change.succeeded or layer.state != .releasing) change.virtual_reserved = false;
             const transition_pending = change.succeeded and layer.state == .releasing;
             const in_use = change.succeeded and observation.state != .finished and change.change.source != null and layer.stream_generation == change.change.source.?.identity.stream_generation and layer.state != .virtual and layer.state != .stolen;
-            if (change.references == 0 and !in_use and !transition_pending) self.discardLayerChangeOwned(change);
+            if (change.references == 0 and !in_use and !transition_pending) self.discardLayerChangeOwned(change, .postframe_reconciled);
         }
     }
     fn layerFutureGain(self: *ControlRuntime, group: GroupHandle, ordinal: usize, frame: u64, current: f32) f32 {
@@ -1769,6 +1959,9 @@ pub const ControlRuntime = struct {
     pub fn planMusicVoiceBudget(self: *ControlRuntime) RuntimeError!virtual_voice.Plan {
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_active.store(false, .release);
+        return self.planMusicVoiceBudgetOwned();
+    }
+    fn planMusicVoiceBudgetOwned(self: *ControlRuntime) RuntimeError!virtual_voice.Plan {
         const admission = self.voice_admission orelse return error.InvalidVoiceProfile;
         var candidates: [virtual_voice.max_logical]virtual_voice.Candidate = undefined;
         var count: usize = 0;
@@ -1816,6 +2009,94 @@ pub const ControlRuntime = struct {
         }
         return plan;
     }
+    /// Plans exactly one resident group. It neither ranks nor assumes release
+    /// of foreign reservations, including pending edits on other groups.
+    fn planMusicVoiceBudgetForGroupOwned(self: *ControlRuntime, group: GroupHandle) RuntimeError!virtual_voice.Plan {
+        const admission = self.voice_admission orelse return error.InvalidVoiceProfile;
+        const slot = try self.preparedGroup(group);
+        const first_layer = if (slot.prepared.layer_count != 0) slot.prepared.layers[0].authored.layer_id else 0;
+        if (!slot.start_scheduled or slot.prepared.emergency != null or slot.prepared.emergency_real_count != 0 or slot.source_switch.read() != null or slot.source_ownership.current_continuity != null or self.streaming_service != null) {
+            try self.recordMusicVoiceDeferralOwned(group, first_layer, .unrealizable);
+            return error.InvalidState;
+        }
+        for (&self.layer_changes) |*pending| if (pending.occupied and pending.group.eql(group)) {
+            try self.recordMusicVoiceDeferralOwned(group, pending.change.ticket.layer, .held);
+            return error.DrainPending;
+        };
+        const observed = try self.musicVoiceObservation(group);
+        const frame = self.scheduled.render_frame.load(.acquire);
+        if (observed.state != .playing or observed.paused or observed.frame != frame or observed.generation != slot.prepared.generation or observed.source_incarnation != 1 or observed.graph_generation != 0 or observed.layer_count != slot.prepared.layer_count or slot.prepared.voice_count != slot.prepared.layer_count or slot.source_switch.read() != null) {
+            try self.recordMusicVoiceDeferralOwned(group, first_layer, .stale_ticket);
+            return error.InvalidState;
+        }
+        var own_real: usize = 0;
+        var own_virtual: usize = 0;
+        for (observed.layers[0..observed.layer_count], slot.plays[0..slot.prepared.layer_count], 0..) |layer, play, ordinal| {
+            const stable_id = slot.prepared.layers[ordinal].authored.layer_id;
+            if (layer.state != .real and layer.state != .virtual) {
+                try self.recordMusicVoiceDeferralOwned(group, stable_id, .held);
+                return error.DrainPending;
+            }
+            if (try self.currentGroupSource(slot, ordinal)) |_| {
+                try self.recordMusicVoiceDeferralOwned(group, stable_id, .unrealizable);
+                return error.UnsupportedLayerSource;
+            }
+            if (play.instance.index >= self.desired.len) return error.InvalidState;
+            const desired = self.desired[play.instance.index];
+            if (!desired.active or desired.stopping or !desired.instance.eql(play.instance) or desired.reservation != play.reservation or desired.virtual_reserved != (layer.state == .virtual)) {
+                try self.recordMusicVoiceDeferralOwned(group, stable_id, .held);
+                return error.DrainPending;
+            }
+            // Subtract only actual matching live reservations, never just the
+            // observed state or a second reservation of an unsettled edit.
+            if (desired.virtual_reserved) own_virtual += 1 else own_real += 1;
+        }
+        const foreign_real = std.math.sub(usize, self.reservedRealCount(), own_real) catch return error.InvalidState;
+        const foreign_virtual = std.math.sub(usize, self.reservedVirtualCount(), own_virtual) catch return error.InvalidState;
+        const occupied_real = std.math.cast(u16, foreign_real) orelse return error.CapacityOverflow;
+        const occupied_virtual = std.math.cast(u16, foreign_virtual) orelse return error.CapacityOverflow;
+        if (foreign_real > admission.voice.max_real_voices) return self.voiceBudgetFailure(.real_capacity, foreign_real, admission.voice.max_real_voices, group.generation, first_layer);
+        if (foreign_virtual > admission.voice.max_virtual_voices) return self.voiceBudgetFailure(.virtual_capacity, foreign_virtual, admission.voice.max_virtual_voices, group.generation, first_layer);
+        var candidates: [music_group.max_layers]virtual_voice.Candidate = undefined;
+        for (observed.layers[0..observed.layer_count], slot.prepared.layers[0..observed.layer_count], 0..) |layer, authored, ordinal| {
+            const future_gain = self.layerFutureGain(group, ordinal, observed.frame, layer.gain);
+            const metric = try slot.audibility[ordinal].sample(admission.voice, frame, future_gain, observed.gain, observed.bus_gain, authored.audibility_envelope);
+            candidates[ordinal] = .{ .authored = authored.authored, .instance_id = group.generation, .state = layer.state, .audibility_q24 = metric, .last_change_frame = layer.last_change_frame, .required = authored.required or layer.detector_dependency };
+        }
+        var plan = try virtual_voice.planWithOccupancy(admission.voice, frame, candidates[0..observed.layer_count], occupied_real, occupied_virtual);
+        // Scoped planning facts only: this is the selected/retained global
+        // real quota plus one desired candidate, NOT a failed preparation or
+        // a claim that these projected realizations are already reserved.
+        // The policy's real count is monotonic and a real_capacity decision
+        // occurs only at saturation, so its final count is that same quota.
+        for (plan.decisions[0..plan.count]) |*decision| if (decision.reason == .real_capacity) {
+            const planned_real = std.math.add(u32, @as(u32, occupied_real), @as(u32, plan.real)) catch return error.CapacityOverflow;
+            decision.required = std.math.add(u32, planned_real, 1) catch return error.CapacityOverflow;
+            decision.available = admission.voice.max_real_voices;
+        };
+        if (plan.failure) |failure| {
+            switch (self.voiceBudgetFailure(failure.reason, failure.required, failure.available, 0, 0)) {
+                error.VoiceBudgetExceeded => {},
+                else => unreachable,
+            }
+        } else for (plan.decisions[0..plan.count]) |decision| {
+            const candidate = for (candidates[0..observed.layer_count]) |c| {
+                if (c.authored.layer_id == decision.layer_id and c.instance_id == decision.instance_id) break c;
+            } else unreachable;
+            var event = self.voiceEvent(group.generation, decision.layer_id);
+            event.from_state = @enumFromInt(@intFromEnum(decision.from));
+            event.to_state = @enumFromInt(@intFromEnum(decision.to));
+            event.reason = @enumFromInt(@intFromEnum(decision.reason));
+            event.protection = @enumFromInt(@intFromEnum(candidate.authored.protection));
+            event.authored_priority = candidate.authored.priority;
+            event.drop_rank = candidate.authored.drop_rank;
+            event.audibility_q24 = candidate.audibility_q24;
+            event.required = decision.required;
+            event.available = decision.available;
+            self.recordVoiceEvent(event);
+        }
+        return plan;
+    }
     fn voiceEvent(self: *ControlRuntime, group: u64, layer: u64) VoiceBudgetEvent {
         const admission = self.voice_admission.?;
         self.voice_event_observation_sequence = self.music_observation_sequence.load(.acquire);
@@ -1833,6 +2114,28 @@ pub const ControlRuntime = struct {
             return;
         };
         if (!self.voice_events.push(event)) self.voice_event_overflow +|= 1;
+    }
+    /// New scoped-owner refusal only. No coherent layer observation means an
+    /// explicit stale/unavailable error, never a fabricated virtual state.
+    fn recordMusicVoiceDeferralOwned(self: *ControlRuntime, group: GroupHandle, layer: u64, reason: virtual_voice.Reason) RuntimeError!void {
+        _ = self.voice_admission orelse return error.InvalidVoiceProfile;
+        const slot = try self.preparedGroup(group);
+        const sequence = self.music_observation_sequence.load(.acquire);
+        const observed = try self.musicVoiceObservation(group);
+        const ordinal = for (slot.prepared.layers[0..slot.prepared.layer_count], 0..) |authored, i| {
+            if (authored.authored.layer_id == layer) break i;
+        } else return error.InvalidArgument;
+        if (ordinal >= observed.layer_count or observed.generation != slot.prepared.generation or sequence != self.music_observation_sequence.load(.acquire)) return error.InvalidState;
+        const authored = slot.prepared.layers[ordinal];
+        var event = self.voiceEvent(group.generation, layer);
+        event.from_state = @enumFromInt(@intFromEnum(observed.layers[ordinal].state));
+        event.to_state = event.from_state;
+        event.reason = @enumFromInt(@intFromEnum(reason));
+        event.protection = @enumFromInt(@intFromEnum(authored.authored.protection));
+        event.authored_priority = authored.authored.priority;
+        event.drop_rank = authored.authored.drop_rank;
+        event.audibility_q24 = slot.audibility[ordinal].value_q24;
+        self.recordVoiceEvent(event);
     }
     fn recordVoiceDeferral(self: *ControlRuntime, group: GroupHandle, layer: u64, reason: virtual_voice.Reason) void {
         if (self.voice_admission == null or layer == 0) return;
@@ -2875,7 +3178,7 @@ pub const ControlRuntime = struct {
             play.owner.release();
         }
         self.releaseInitialStreamLeases(slot);
-        for (&self.layer_changes) |*change| if (change.occupied and change.group.eql(handle)) self.discardLayerChangeOwned(change);
+        for (&self.layer_changes) |*change| if (change.occupied and change.group.eql(handle)) self.discardLayerChangeOwned(change, .group_released);
         for (slot.emergency_owners[0..slot.emergency_owner_count]) |owner| owner.release();
         if (slot.generation_credit) |credit| {
             slot.generation_credit_releasing = true;
@@ -4208,6 +4511,7 @@ pub const ControlRuntime = struct {
     /// stable owner/Bridge storage. The Control guard excludes active producer
     /// calls. Render may continue; its witness has separate quiescence rules.
     pub fn attachControlFrontierWitness(self: *ControlRuntime, bridge: *control_frontier_witness.Bridge, interval_id: u64) !control_frontier_witness.Session {
+        if (self.hasBoundOfflineRoute()) return error.UnsupportedCapability;
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_active.store(false, .release);
         if (self.control_frontier_binding != null or self.tick_v1.active.load(.acquire) != 0) return error.InvalidState;
@@ -4248,6 +4552,7 @@ pub const ControlRuntime = struct {
     /// stable owner/Bridge storage. The Control guard excludes active producer
     /// calls. Render may continue; its witness has separate quiescence rules.
     pub fn attachStreamAcceptanceWitness(self: *ControlRuntime, bridge: *stream_acceptance_witness.Bridge, interval_id: u64) !stream_acceptance_witness.Session {
+        if (self.hasBoundOfflineRoute()) return error.UnsupportedCapability;
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_active.store(false, .release);
         if (self.stream_acceptance_binding != null or self.tick_v1.active.load(.acquire) != 0) return error.InvalidState;
@@ -4287,6 +4592,7 @@ pub const ControlRuntime = struct {
     /// Internal finite join: genuine renderer quiescence, idle Control, exact
     /// current peers and Music/Service owners. No host-supplied identity hashes.
     pub fn attachReadinessWitness(self: *ControlRuntime, bridge: *readiness_witness.Bridge, renderer: *RuntimeRenderer, token: RuntimeRenderer.DeviceQuiescence, interval_id: u64) !readiness_witness.Session {
+        if (self.hasBoundOfflineRoute()) return error.UnsupportedCapability;
         if (@import("builtin").is_test) if (self.test_owned_control_facts != null) return error.InvalidState;
         try renderer.validateDeviceQuiescence(token);
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
@@ -4755,6 +5061,42 @@ pub const ControlRuntime = struct {
             try self.requireWorkPhase();
             return self.runtime.musicVoiceObservation(group);
         }
+        pub fn prepareMusicLayerState(self: TickV1, group: GroupHandle, layer: u16, target: virtual_voice.State, frame: u64) RuntimeError!LayerChangeHandle {
+            try self.requirePhase(.prepare);
+            return self.runtime.prepareMusicLayerStateOwned(group, layer, target, frame);
+        }
+        pub fn prepareMusicLayerChange(self: TickV1, group: GroupHandle, change: music_group.LayerChange) RuntimeError!LayerChangeHandle {
+            try self.requirePhase(.prepare);
+            return self.runtime.prepareMusicLayerChangeOwned(group, change);
+        }
+        pub fn prepareMusicLayerStateTracked(self: TickV1, group: GroupHandle, layer: u16, target: virtual_voice.State, frame: u64) RuntimeError!MusicLayerChangePreparation {
+            try self.requirePhase(.prepare);
+            return self.runtime.prepareMusicLayerStateTrackedOwned(group, layer, target, frame);
+        }
+        pub fn discardMusicLayerChange(self: TickV1, handle: LayerChangeHandle) RuntimeError!void {
+            try self.requireWorkPhase();
+            return self.runtime.discardMusicLayerChangeOwned(handle);
+        }
+        pub fn pollMusicLayerChangeReturn(self: TickV1, preparation: MusicLayerChangePreparation) RuntimeError!?MusicLayerChangeReturn {
+            try self.requireWorkPhase();
+            return self.runtime.pollMusicLayerChangeReturnOwned(preparation);
+        }
+        pub fn ackMusicLayerChangeReturn(self: TickV1, preparation: MusicLayerChangePreparation) RuntimeError!void {
+            try self.requireWorkPhase();
+            return self.runtime.ackMusicLayerChangeReturnOwned(preparation);
+        }
+        pub fn planMusicVoiceBudget(self: TickV1) RuntimeError!virtual_voice.Plan {
+            try self.requireWorkPhase();
+            return self.runtime.planMusicVoiceBudgetOwned();
+        }
+        pub fn planMusicVoiceBudgetForGroup(self: TickV1, group: GroupHandle) RuntimeError!virtual_voice.Plan {
+            try self.requireWorkPhase();
+            return self.runtime.planMusicVoiceBudgetForGroupOwned(group);
+        }
+        pub fn recordMusicVoiceDeferral(self: TickV1, group: GroupHandle, layer: u64, reason: virtual_voice.Reason) RuntimeError!void {
+            try self.requireWorkPhase();
+            return self.runtime.recordMusicVoiceDeferralOwned(group, layer, reason);
+        }
         pub fn earliestPlanFrame(self: TickV1) RuntimeError!u64 {
             try self.requireWorkPhase();
             return self.runtime.earliestPlanFrame();
@@ -4846,9 +5188,46 @@ pub const ControlRuntime = struct {
             try self.requirePhase(.prepare);
             return self.runtime.prepareBusGraphOwned(allocator, desc, profile, adapters);
         }
+        pub fn prepareBusRoutes(self: TickV1, graph: bus_runtime.Handle, source: channel_layout.ChannelLayout, routes: []const bus_runtime.RouteDesc) RuntimeError!bus_runtime.RouteHandle {
+            try self.requirePhase(.prepare);
+            return self.runtime.prepareBusRoutesOwned(graph, source, routes);
+        }
+        pub fn releaseBusRoutes(self: TickV1, handle: bus_runtime.RouteHandle) RuntimeError!void {
+            try self.requireWorkPhase();
+            try self.runtime.releaseBusRoutesOwned(handle);
+        }
+        pub fn releaseEmptyBusManager(self: TickV1) RuntimeError!void {
+            try self.requireWorkPhase();
+            try self.runtime.releaseEmptyBusManagerOwned();
+        }
+        pub fn enableBusDebugTargets(self: TickV1, handle: bus_runtime.Handle) RuntimeError!u64 {
+            try self.requirePhase(.prepare);
+            return self.runtime.enableBusDebugTargetsOwned(handle);
+        }
+        pub fn disableBusDebugTargets(self: TickV1, handle: bus_runtime.Handle, token: u64) RuntimeError!void {
+            try self.requireWorkPhase();
+            try self.runtime.disableBusDebugTargetsOwned(handle, token);
+        }
         pub fn releaseBusGraph(self: TickV1, handle: bus_runtime.Handle) RuntimeError!void {
             try self.requireWorkPhase();
             return self.runtime.releaseBusGraphOwned(handle);
+        }
+        pub fn prepareResidentStageGraph(self: TickV1, owner: *music.MusicRuntime, binding: music.MusicRuntime.ResidentCommittedBindingV1, allocator: std.mem.Allocator, desc: bus_runtime.bg.BusGraphDesc, profile: bus_runtime.bg.Profile, adapters: bus_runtime.AdapterDesc) !bus_runtime.Handle {
+            try self.requirePhase(.prepare);
+            try owner.requireResidentGraphTickV1(self, binding, null, .prepare);
+            const handle = try self.runtime.prepareBusGraphOwned(allocator, desc, profile, adapters);
+            // Fresh slot, still under the actual Control guard; no operation
+            // can acquire a route or graph handle between prepare and this hold.
+            const slot = self.runtime.bus_manager.?.graphs[handle.index].?;
+            slot.stage_owner = owner;
+            slot.references = 1;
+            slot.routes_sealed = true;
+            return handle;
+        }
+        pub fn releaseResidentStageGraph(self: TickV1, owner: *music.MusicRuntime, binding: music.MusicRuntime.ResidentCommittedBindingV1, handle: bus_runtime.Handle) !void {
+            try self.requireWorkPhase();
+            try owner.requireResidentGraphTickV1(self, binding, handle, .release);
+            try self.runtime.releaseResidentStageGraphOwned(owner, handle);
         }
         /// Control acquires only the graph's explicit published active flag.
         /// It never inspects mutable Render graph/voice internals.
@@ -4931,6 +5310,39 @@ pub const ControlRuntime = struct {
                 start == std.math.maxInt(u64) or end != start + 1) return error.InvalidArgument;
             return self.runtime.prepareScheduleOwnedWithLiveWitness(start, end, &.{command}, null, late);
         }
+        /// Dedicated scene edge: the real same-call preallocation late witness,
+        /// only for an atomic linear 6000-frame stop/start pair.
+        pub fn prepareLiveSceneCrossfadeV1(self: TickV1, start: u64, end: u64, commands: *const [2]ScheduledCommand, late: *?scheduler.LivePrepareLateV1) RuntimeError!scheduler.Handle {
+            late.* = null;
+            try self.requirePhase(.prepare);
+            const stop = commands[0];
+            const begin = commands[1];
+            if (stop.payload != .group_stop or begin.payload != .group_start or
+                stop.payload.group_stop.release_frames != 6000 or stop.payload.group_stop.release_curve != .linear or
+                stop.payload.group_stop.allow_crossfade_source_stop or begin.payload.group_start.start_curve != .linear or
+                stop.payload.group_stop.group.eql(begin.payload.group_start.group) or
+                stop.identity.command_id != 1 or begin.identity.command_id != 2 or
+                !std.meta.eql(stop.identity.token, begin.identity.token) or stop.identity.group_id != begin.identity.group_id or
+                stop.identity.phase_order != 0 or begin.identity.phase_order != 0 or
+                stop.identity.execute_frame != start or begin.identity.execute_frame != start or
+                start == std.math.maxInt(u64) or end != start + 1) return error.InvalidArgument;
+            return self.runtime.prepareScheduleOwnedWithLiveWitness(start, end, commands, null, late);
+        }
+        /// Dedicated scene emergency Stop may atomically retire the actual
+        /// incoming and outgoing groups. Music proves their executed lineage.
+        pub fn prepareLiveSceneStopV1(self: TickV1, start: u64, end: u64, commands: []const ScheduledCommand, late: *?scheduler.LivePrepareLateV1) RuntimeError!scheduler.Handle {
+            late.* = null;
+            try self.requirePhase(.prepare);
+            if (commands.len == 0 or commands.len > 2 or start == std.math.maxInt(u64) or end != start + 1) return error.InvalidArgument;
+            for (commands, 0..) |command, i| {
+                if (command.payload != .group_stop or command.payload.group_stop.release_frames != scheduler.default_profile.emergency_ramp_frames or
+                    command.payload.group_stop.release_curve != .linear or command.payload.group_stop.allow_crossfade_source_stop != (i == 1) or
+                    command.identity.command_id != i + 1 or command.identity.phase_order != 0 or command.identity.execute_frame != start or
+                    command.identity.group_id != commands[0].identity.group_id or !std.meta.eql(command.identity.token, commands[0].identity.token)) return error.InvalidArgument;
+            }
+            if (commands.len == 2 and commands[0].payload.group_stop.group.eql(commands[1].payload.group_stop.group)) return error.InvalidArgument;
+            return self.runtime.prepareScheduleOwnedWithLiveWitness(start, end, commands, null, late);
+        }
         pub fn submitSchedule(self: TickV1, handle: scheduler.Handle) RuntimeError!void {
             try self.requirePhase(.prepare);
             return self.runtime.submitScheduleOwned(handle);
@@ -4999,6 +5411,26 @@ pub const ControlRuntime = struct {
         try owner.validateChronologyCleanupV1();
         return self.withMusicTickOwnedV1(owner, limit, false, true, sink);
     }
+    /// Explicit initial-scene mode; no legacy Live admission is widened.
+    pub fn withMusicTickSceneInitialV1(self: *ControlRuntime, owner: *music.MusicRuntime, limit: usize, cleanup: bool) !music.MusicRuntime.LiveControlTickOutcomeV1 {
+        if (cleanup) {
+            try owner.validateSceneInitialCleanupV1();
+            if (owner.live_chronology_frontier == null) return self.withMusicTickOwnedV1(owner, limit, false, false, null);
+            return self.withMusicTickOwnedV1(owner, limit, false, true, null);
+        }
+        try owner.validateSceneInitialTickV1();
+        return self.withMusicTickOwnedV1(owner, limit, true, true, null);
+    }
+    /// Explicit single-edge scene mode; no legacy Live admission is widened.
+    pub fn withMusicTickSceneEdgeV1(self: *ControlRuntime, owner: *music.MusicRuntime, limit: usize, cleanup: bool) !music.MusicRuntime.LiveControlTickOutcomeV1 {
+        if (cleanup) {
+            try owner.validateSceneEdgeCleanupV1();
+            if (owner.live_chronology_frontier == null) return self.withMusicTickOwnedV1(owner, limit, false, false, null);
+            return self.withMusicTickOwnedV1(owner, limit, false, true, null);
+        }
+        try owner.validateSceneEdgeTickV1();
+        return self.withMusicTickOwnedV1(owner, limit, true, true, null);
+    }
     /// Separate internal joined fixture entry. Ordinary Live validators remain
     /// strict. The exact permit reaches this layer only through actual owner entry.
     pub const JoinedTickTests = if (@import("builtin").is_test) struct {
@@ -5030,6 +5462,10 @@ pub const ControlRuntime = struct {
         try owner.validateControlTickV1(self);
         if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_active.store(false, .release);
+        // Inclusive integrated scope (ordinary/live/chronology). Registered
+        // before later publication defers so actual final publish is included.
+        const timing = owner.profiling_control.begin(if (live_chronology) .chronology_tick else if (live) .live_tick else .integrated_tick, 0);
+        defer owner.profiling_control.end(timing);
         const serial = self.tick_v1.next;
         const next = try std.math.add(u64, serial, 1);
         const tick = try std.math.add(u64, self.stream_control_tick, 1);
@@ -5496,7 +5932,14 @@ pub const ControlRuntime = struct {
         if (self.music_runtime) |owner| owner.captureSfxCompletionV1(self, completion);
         // Compatibility: host observations may overflow, but render lifecycle
         // acknowledgements above are retried until Control receives them.
-        if (!self.reported_completions.push(completion)) _ = self.counters.completion_overflow.fetchAdd(1, .monotonic);
+        if (!self.reported_completions.push(completion)) {
+            // Preserve the historical mixed counter, including its existing
+            // arithmetic semantics. The new typed count is host loss only.
+            _ = self.counters.completion_overflow.fetchAdd(1, .monotonic);
+            if (self.host_completion_loss.dropped_records == std.math.maxInt(u64)) {
+                self.host_completion_loss.exhausted = true;
+            } else self.host_completion_loss.dropped_records += 1;
+        }
     }
 
     fn publishSnapshot(self: *ControlRuntime) RuntimeError!void {
@@ -5559,6 +6002,16 @@ pub const ControlRuntime = struct {
 
     pub fn pollCompletion(self: *ControlRuntime) ?Completion {
         return self.reported_completions.pop();
+    }
+
+    /// A serialized observation, not a multi-source telemetry transaction.
+    /// May be read after successful destroy while this Control allocation is
+    /// still alive: destroy itself can consume and lose host observations.
+    /// Caller owns lifetime; concurrent free/reinit is never supported.
+    pub fn readHostCompletionLossV1(self: *ControlRuntime) RuntimeError!HostCompletionLossV1 {
+        if (self.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control_active.store(false, .release);
+        return self.host_completion_loss;
     }
 
     pub fn telemetry(self: *const ControlRuntime) RuntimeTelemetry {
@@ -5658,6 +6111,10 @@ pub const ControlRuntime = struct {
             service.detachRuntimeQuiescent() catch return error.DrainPending;
             self.streaming_service = null;
         }
+        // Physical group release above may have produced an opted-in receipt.
+        // Its fixed slot credit belongs to the owner until exact ack; never
+        // turn successful physical cleanup into permission to discard it.
+        for (&self.layer_changes) |*change| if ((change.occupied and change.tracked) or change.returned != null) return error.DrainPending;
     }
 };
 
@@ -5714,6 +6171,8 @@ pub const RuntimeRenderer = struct {
     };
     /// Immutable while attached; the host owns actual role/consumer quiescence
     /// and pinned lifetime. Defaults and old profiles never attach this observer.
+    /// Embedded lifetime, separate single-producer ring; disabled by default.
+    profiling: music.StressProfilingV1.Owner = .{},
     prerequisite_order: ?*capture_order.RoleCollector = null,
     /// Immutable explicit Live semantic binding. Host owns genuine role exclusion.
     live_semantic_hooks: ?live_semantic.Binding = null,
@@ -5791,6 +6250,14 @@ pub const RuntimeRenderer = struct {
     /// All fallible checks precede output or DSP mutation. The existing binding
     /// guard still serializes this constructor with voice-profile admission.
     pub fn initWithLayoutInPlace(self: *RuntimeRenderer, runtime: *ControlRuntime, sample_rate: u32, layout: channel_layout.ChannelLayout) RuntimeError!void {
+        return self.initWithRouteOwned(runtime, sample_rate, layout, null);
+    }
+    /// Only a genuine privately-constructing opaque session can authorize this.
+    pub fn initBoundOfflineInPlace(self: *RuntimeRenderer, control: *ControlRuntime, sample_rate: u32, layout: channel_layout.ChannelLayout, session: *bound_device.BoundOfflineSession) RuntimeError!void {
+        try session.validateConstruction(self, control, sample_rate, layout);
+        return self.initWithRouteOwned(control, sample_rate, layout, session);
+    }
+    fn initWithRouteOwned(self: *RuntimeRenderer, runtime: *ControlRuntime, sample_rate: u32, layout: channel_layout.ChannelLayout, session: ?*bound_device.BoundOfflineSession) RuntimeError!void {
         // A second renderer would silently erase active DSP and its leases.
         // Bind once per Control lifetime; no callback ever initializes storage.
         try layout.validate();
@@ -5807,9 +6274,26 @@ pub const RuntimeRenderer = struct {
         @memcpy(std.mem.asBytes(self), std.mem.asBytes(&defaults));
         self.runtime = runtime;
         self.mixer = &runtime.render_mixer;
+        if (session) |owner| {
+            owner.initializeAdapterOwned(self) catch unreachable;
+            runtime.bound_route_renderer = self;
+            runtime.bound_route_session = owner;
+            runtime.bound_music_history = .never_attached;
+            runtime.bound_route_state.store(.bound, .release);
+        }
         runtime.renderer_sample_rate.store(sample_rate, .release);
     }
 
+    /// Session close owns Host lifetime plus the actual renderer token. No raw
+    /// observation or public address pair can authorize retirement.
+    pub fn closeBoundOfflineRoute(self: *RuntimeRenderer, session: *bound_device.BoundOfflineSession, token: DeviceQuiescence) RuntimeError!void {
+        try self.validateDeviceQuiescence(token);
+        try session.validateCloseOwned(self);
+        if (self.runtime.bound_route_session != session or self.runtime.bound_route_renderer != self or self.runtime.music_runtime != null) return error.InvalidState;
+        if (self.device_quiescence_active.cmpxchgStrong(token.incarnation, 0, .acq_rel, .acquire) != null) return error.InvalidState;
+        self.runtime.bound_route_state.store(.closed, .release);
+        self.device_access.store(0, .release);
+    }
     pub fn musicGroup(self: *RuntimeRenderer, handle: GroupHandle) ?*music_group.MusicVoiceGroup {
         if (handle.index >= self.group_bindings.len) return null;
         const binding = self.group_bindings[handle.index] orelse return null;
@@ -5830,6 +6314,7 @@ pub const RuntimeRenderer = struct {
     /// Registered callbacks are rejected until explicit detach. No callback
     /// session/quantum binding is claimed by this API.
     pub fn attachRenderCausalWitness(self: *RuntimeRenderer, bridge: *render_causal_witness.Bridge, token: DeviceQuiescence, interval_id: u64) !render_causal_witness.Session {
+        if (self.runtime.hasBoundOfflineRoute()) return error.UnsupportedCapability;
         try self.validateDeviceQuiescence(token);
         if (self.ownedRenderFacts() != null) return error.InvalidState;
         if (self.runtime.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
@@ -5909,6 +6394,7 @@ pub const RuntimeRenderer = struct {
     /// A lost flag alone does not establish quiescence. The claim additionally
     /// rejects overlap with an already running Render invocation.
     pub fn acquireDeviceQuiescence(self: *RuntimeRenderer) RuntimeError!DeviceQuiescence {
+        try self.validateCanonicalRoute();
         if (self.device_callbacks_active.load(.acquire)) return error.DrainPending;
         if (self.device_access.cmpxchgStrong(0, 2, .acq_rel, .acquire) != null) return error.DrainPending;
         errdefer self.device_access.store(0, .release);
@@ -5921,6 +6407,7 @@ pub const RuntimeRenderer = struct {
     /// Backend start owns this registration before asking the driver to call.
     /// Merely observing a gap between live callbacks cannot mint a host token.
     pub fn registerDeviceCallbacks(self: *RuntimeRenderer) core.BuguError!void {
+        if (self.runtime.hasBoundOfflineRoute()) return error.InvalidState;
         if (self.device_access.cmpxchgStrong(0, 3, .acq_rel, .acquire) != null) return error.InvalidState;
         defer self.device_access.store(0, .release);
         if (@import("builtin").is_test) if (self.test_device_registration_hook) |hook| hook.call(hook.context);
@@ -5932,6 +6419,7 @@ pub const RuntimeRenderer = struct {
         self.device_callbacks_active.store(false, .release);
     }
     pub fn validateDeviceQuiescence(self: *const RuntimeRenderer, token: DeviceQuiescence) RuntimeError!void {
+        try self.validateCanonicalRoute();
         if (token.renderer != self or token.context != self.runtime or token.incarnation == 0 or token.incarnation != self.device_quiescence_active.load(.acquire) or self.device_access.load(.acquire) != 2) return error.InvalidState;
     }
     pub fn releaseDeviceQuiescence(self: *RuntimeRenderer, token: DeviceQuiescence) RuntimeError!void {
@@ -5992,8 +6480,50 @@ pub const RuntimeRenderer = struct {
         return physical;
     }
 
-    pub fn render(self: *RuntimeRenderer, output: []f32, frame_count: u32, channels: u16) void {
+    pub fn validateCanonicalRoute(self: *const RuntimeRenderer) core.BuguError!void {
+        switch (self.runtime.bound_route_state.load(.acquire)) {
+            .unbound => {},
+            .closed => return error.InvalidState,
+            .bound => if (self.runtime.bound_route_renderer != self) return error.InvalidState,
+        }
+    }
+    pub fn validateAdapterRoute(self: *const RuntimeRenderer, adapter: *const bound_device.RuntimeFixedQuantumAdapter) core.BuguError!void {
+        try self.validateCanonicalRoute();
+        if (self.runtime.bound_route_state.load(.acquire) == .bound) {
+            const session = self.runtime.bound_route_session orelse return error.InvalidState;
+            if (!session.ownsAdapter(adapter)) return error.InvalidState;
+        }
+    }
+    /// Caller already owns the REAL adapter gate; this owns the complete callback.
+    pub fn enterBoundAdapterRender(self: *RuntimeRenderer, adapter: *const bound_device.RuntimeFixedQuantumAdapter) core.BuguError!bool {
+        try self.validateAdapterRoute(adapter);
+        if (!self.runtime.hasBoundOfflineRoute()) return false;
+        if (self.device_access.cmpxchgStrong(0, 1, .acquire, .monotonic) != null) return error.InvalidState;
+        return true;
+    }
+    pub fn leaveBoundAdapterRender(self: *RuntimeRenderer, adapter: *const bound_device.RuntimeFixedQuantumAdapter) core.BuguError!void {
+        try self.validateAdapterRoute(adapter);
+        if (!self.runtime.hasBoundOfflineRoute() or self.device_access.load(.acquire) != 1) return error.InvalidState;
+        self.device_access.store(0, .release);
+    }
+    pub fn renderBoundAdapterOwned(self: *RuntimeRenderer, adapter: *const bound_device.RuntimeFixedQuantumAdapter, output: []f32, frames: u32, channels: u16) core.BuguError!void {
+        try self.validateAdapterRoute(adapter);
+        if (!self.runtime.hasBoundOfflineRoute() or self.device_access.load(.acquire) != 1) return error.InvalidState;
+        self.renderOwned(output, frames, channels, .render);
+    }
+    pub fn renderBoundShutdownOwned(self: *RuntimeRenderer, adapter: *const bound_device.RuntimeFixedQuantumAdapter, token: DeviceQuiescence, output: []f32, frames: u32, channels: u16) RuntimeError!void {
+        try self.validateAdapterRoute(adapter);
+        try self.validateDeviceQuiescence(token);
+        if (!self.runtime.hasBoundOfflineRoute() or !self.runtime.scheduled.shutdown_requested.load(.acquire)) return error.InvalidState;
+        self.renderOwned(output, frames, channels, .shutdown_render);
+    }
+    pub fn renderChecked(self: *RuntimeRenderer, output: []f32, frame_count: u32, channels: u16) core.BuguError!void {
+        if (self.runtime.hasBoundOfflineRoute()) return error.InvalidState;
         self.renderEntered(output, frame_count, channels, false);
+    }
+
+    pub fn render(self: *RuntimeRenderer, output: []f32, frame_count: u32, channels: u16) void {
+        self.renderChecked(output, frame_count, channels) catch @panic("direct render forbidden for bound offline session");
     }
     /// Exact adapter entry marker. The initial direct-only causal observer
     /// rejects this lane; old callback observers retain their own semantics.
@@ -6001,6 +6531,7 @@ pub const RuntimeRenderer = struct {
         self.renderEntered(output, frame_count, channels, true);
     }
     fn renderEntered(self: *RuntimeRenderer, output: []f32, frame_count: u32, channels: u16, adapter: bool) void {
+        if (self.runtime.hasBoundOfflineRoute()) @panic("direct render forbidden for bound offline session");
         const admission = self.device_access.cmpxchgStrong(0, 1, .acquire, .monotonic);
         if (@import("builtin").is_test) if (self.test_render_admission_hook) |hook|
             hook.call(hook.context, .{ .frame_count = frame_count, .channels = channels, .adapter = adapter, .cas_observed = admission });
@@ -6010,18 +6541,21 @@ pub const RuntimeRenderer = struct {
         }
         defer self.device_access.store(0, .release);
         if (adapter) self.causalIncomplete(.unsupported_adapter);
-        self.renderOwned(output, frame_count, channels);
+        self.renderOwned(output, frame_count, channels, .render);
     }
     /// Non-realtime teardown takes over the SAME Render implementation after
     /// genuine callback quiescence. Generated samples must be accounted as
     /// discarded by the device adapter; they are never submitted to a driver.
     pub fn renderShutdownQuiescent(self: *RuntimeRenderer, token: DeviceQuiescence, output: []f32, frame_count: u32, channels: u16) RuntimeError!void {
+        if (self.runtime.hasBoundOfflineRoute()) return error.InvalidState;
         try self.validateDeviceQuiescence(token);
         if (!self.runtime.scheduled.shutdown_requested.load(.acquire)) return error.InvalidState;
         self.causalIncomplete(.unsupported_shutdown);
-        self.renderOwned(output, frame_count, channels);
+        self.renderOwned(output, frame_count, channels, .shutdown_render);
     }
-    fn renderOwned(self: *RuntimeRenderer, output: []f32, frame_count: u32, channels: u16) void {
+    fn renderOwned(self: *RuntimeRenderer, output: []f32, frame_count: u32, channels: u16, profiling_operation: music.StressProfilingV1.Operation) void {
+        const timing = self.profiling.begin(profiling_operation, frame_count);
+        defer self.profiling.end(timing);
         const sequence = self.call_sequence.load(.monotonic);
         const observable = sequence & 1 == 0 and sequence <= std.math.maxInt(u64) - 2 and !self.call_sequence_exhausted.load(.monotonic);
         if (observable) self.call_sequence.store(sequence + 1, .release) else self.call_sequence_exhausted.store(true, .release);
@@ -6071,6 +6605,10 @@ pub const RuntimeRenderer = struct {
         };
         var offset: usize = 0;
         while (frame < end) {
+            const visibility_cfg = if (visibility_diag.enabled) visibility_diag.snapshotConfig() else null;
+            // Capture one extra 1024-frame lead-in only for a real prior baseline.
+            const visibility_capture = if (visibility_cfg) |cfg| frame >= cfg.window_start -| 1024 and frame <= cfg.window_end else false;
+            var visibility_summary: [12]u64 = @splat(0);
             self.collectFinished();
             schedule.beginGate(frame);
             if (native != null) self.ownedRenderStage(.in_gate);
@@ -6082,20 +6620,29 @@ pub const RuntimeRenderer = struct {
                 if (!replay_mode) {
                     const frontier_observation = if (causal) |bridge| bridge.reserveFrontier() else null;
                     var native_frontier: owned_render_facts.stream_observation.Frontier = undefined;
-                    const reached_frontier = frontier_observation orelse (if (native != null) &native_frontier else null);
+                    const reached_frontier = frontier_observation orelse (if (native != null or visibility_capture) &native_frontier else null);
                     const frontier = service.publicationFrontierObserved(reached_frontier);
+                    if (visibility_capture) {
+                        visibility_summary[0] = schedule.gate_number;
+                        visibility_summary[1] = frontier;
+                        visibility_summary[5] = 3; // Capacity bound unless actual empty/error ends the loop.
+                        visibility_summary[10] = visibility_cfg.?.slot;
+                        visibility_summary[11] = visibility_cfg.?.generation;
+                    }
                     if (native) |hook| hook.event(.{ .frontier = .{ .at = .{ .gate = schedule.gate_number, .frame = frame, .order = schedule.gate_order }, .value = reached_frontier.?.* } });
                     if (frontier_observation != null) causal.?.finishFrontier();
                     for (0..service.profile.visibility_capacity) |_| {
                         const attempt = if (causal) |bridge| bridge.reserveStreamAttempt(schedule.gate_order) else null;
                         var native_attempt: owned_render_facts.stream_observation.Attempt = undefined;
-                        const reached_attempt = attempt orelse (if (native != null) &native_attempt else null);
+                        const reached_attempt = attempt orelse (if (native != null or visibility_capture) &native_attempt else null);
                         const result = service.admitPublicationObserved(frontier, schedule.gate_number, frame, schedule.gate_order, reached_attempt) catch |err| {
+                            if (visibility_capture) observeVisibilityAttempt(visibility_cfg.?, reached_attempt.?, &visibility_summary);
                             if (native) |hook| hook.event(.{ .stream_attempt = .{ .at = .{ .gate = schedule.gate_number, .frame = frame, .order = schedule.gate_order }, .value = reached_attempt.?.*, .err = err } });
                             if (attempt != null) causal.?.finishStreamAttempt(true);
                             self.stream_visibility_error = true;
                             break;
                         };
+                        if (visibility_capture) observeVisibilityAttempt(visibility_cfg.?, reached_attempt.?, &visibility_summary);
                         if (native) |hook| hook.event(.{ .stream_attempt = .{ .at = .{ .gate = schedule.gate_number, .frame = frame, .order = schedule.gate_order }, .value = reached_attempt.?.*, .err = null } });
                         if (attempt != null) causal.?.finishStreamAttempt(false);
                         _ = result orelse break;
@@ -6184,6 +6731,10 @@ pub const RuntimeRenderer = struct {
             // is bounded by this span and cannot retract its mixed SFX PCM.
             self.causalReplay(.{ .site = .render_commit_horizon, .edge = .before, .value = next });
             schedule.commit_horizon.store(next, .release);
+            if (visibility_capture and visibility_summary[4] != 0) {
+                visibility_summary[6] = next;
+                visibility_diag.recordRender(visibility_cfg.?, .{ .kind = .gate, .frame = frame, .data = visibility_summary });
+            }
             self.causalReplay(.{ .site = .render_commit_horizon, .edge = .after, .value = next });
             schedule.hook(.before_span);
             const count: u32 = @intCast(next - frame);
@@ -6445,6 +6996,8 @@ pub const RuntimeRenderer = struct {
         self.mixer.unbindGraph() catch unreachable;
         slot.graph.detachTrackedDucks(frame);
         self.bus_graph = null;
+        // Copied terminal evidence is published before the release of custody.
+        slot.retired_frame.store(frame, .release);
         // Last access before Control may observe inactive and reclaim the graph.
         slot.active.store(false, .release);
     }
@@ -6470,6 +7023,7 @@ pub const RuntimeRenderer = struct {
                 },
                 .graph_retire => |v| {
                     if (commands.len != 1 or active == null or !active.?.eql(v.graph) or self.activeVoiceCount() != 0) return .invalid_state;
+                    self.mixer.validateGraphRetirement() catch return .invalid_state;
                     active = null;
                 },
                 .graph_source_program => |v| {
@@ -8091,6 +8645,8 @@ test "TASK-025 render completion saturation retries without restart or lost pin"
         for (output) |sample| try std.testing.expectEqual(@as(f32, 0), sample);
     }
     try std.testing.expectEqual(@as(usize, max_instances), runtime.render_completions.count());
+    try std.testing.expect(runtime.telemetry().completion_overflow > 0);
+    try std.testing.expectEqualDeep(HostCompletionLossV1{}, try runtime.readHostCompletionLossV1());
     _ = try runtime.controlTick(max_control_drain);
     renderer.render(&output, 256, 2);
     try std.testing.expectEqual(@as(u32, 0), runtime.telemetry().render_pins);
@@ -8100,6 +8656,7 @@ test "TASK-025 render completion saturation retries without restart or lost pin"
     owner.retire();
     try runtime.destroy();
     try std.testing.expect(owner.canDestroy());
+    try std.testing.expectEqualDeep(HostCompletionLossV1{}, try runtime.readHostCompletionLossV1());
 }
 
 test "TASK-025 host completion saturation preserves lifecycle and reports loss" {
@@ -8113,10 +8670,42 @@ test "TASK-025 host completion saturation preserves lifecycle and reports loss" 
     try std.testing.expectEqual(@as(usize, max_instances), runtime.reported_completions.count());
     try std.testing.expectEqual(@as(u32, 0), runtime.telemetry().live_instances);
     try std.testing.expectEqual(@as(u64, 4), runtime.telemetry().completion_overflow);
+    const lost: HostCompletionLossV1 = .{ .dropped_records = 4 };
+    try std.testing.expectEqualDeep(lost, try runtime.readHostCompletionLossV1());
+    var count: usize = 0;
+    while (runtime.pollCompletion()) |_| count += 1;
+    try std.testing.expectEqual(@as(usize, max_instances), count);
+    try std.testing.expectEqualDeep(lost, try runtime.readHostCompletionLossV1());
+    try runtime.destroy();
+    try std.testing.expectEqualDeep(lost, try runtime.readHostCompletionLossV1());
+}
+
+test "TASK-022 host loss saturation preserves legacy counts and exact max" {
+    const runtime = try ControlRuntime.create(std.testing.allocator);
+    defer std.testing.allocator.destroy(runtime);
+    // Real public submissions fill the host queue. Only the new count is then
+    // seeded near max: a labelled arithmetic fault, not 2^64 actual events.
+    for (0..max_instances) |_| {
+        const instance = try runtime.reserveInstance();
+        try runtime.submitStop(.{ .instance = instance, .fade_frames = 1 });
+        _ = try runtime.controlTick(max_control_drain);
+    }
+    runtime.host_completion_loss.dropped_records = std.math.maxInt(u64) - 1;
+    for (0..3) |i| {
+        const instance = try runtime.reserveInstance();
+        try runtime.submitStop(.{ .instance = instance, .fade_frames = 1 });
+        _ = try runtime.controlTick(max_control_drain);
+        const actual = try runtime.readHostCompletionLossV1();
+        try std.testing.expectEqual(std.math.maxInt(u64), actual.dropped_records);
+        try std.testing.expectEqual(i != 0, actual.exhausted);
+        try std.testing.expectEqual(@as(u64, @intCast(i + 1)), runtime.telemetry().completion_overflow);
+    }
+    try std.testing.expectEqual(@as(u32, 0), runtime.telemetry().live_instances);
     var count: usize = 0;
     while (runtime.pollCompletion()) |_| count += 1;
     try std.testing.expectEqual(@as(usize, max_instances), count);
     try runtime.destroy();
+    try std.testing.expectEqualDeep(HostCompletionLossV1{ .dropped_records = std.math.maxInt(u64), .exhausted = true }, try runtime.readHostCompletionLossV1());
 }
 
 test "TASK-025 snapshot writer contention and owner pin saturation are bounded" {
@@ -9231,3 +9820,306 @@ fn layerGraphSource(group: GroupHandle, layer: u16) bus_runtime.LayerSource {
 fn layerGraphSourceAt(group: GroupHandle, layer: u16, source_incarnation: u64) bus_runtime.LayerSource {
     return .{ .group_index = group.index, .group_generation = group.generation, .layer = layer, .source_incarnation = source_incarnation };
 }
+
+/// Source-only primitive tests use actual low-level preparation, scheduler,
+/// Render and physical group return. They do not claim Music-owner integration.
+pub const OptionalLayerChangeTests = if (@import("builtin").is_test) struct {
+    const t = std.testing;
+    const Rig = struct {
+        control: *ControlRuntime,
+        renderer: *RuntimeRenderer,
+        owner: SampleOwner,
+        group: GroupHandle,
+        group_released: bool = false,
+        next_plan: u64 = 1,
+        fn create() !*Rig {
+            return createWithLimits(64, 256);
+        }
+        fn createWithLimits(real: u16, virtual: u16) !*Rig {
+            const self = try t.allocator.create(Rig);
+            errdefer t.allocator.destroy(self);
+            self.control = try ControlRuntime.create(t.allocator);
+            errdefer t.allocator.destroy(self.control);
+            var profile = virtual_voice.releaseProfile();
+            profile.max_real_voices = real;
+            profile.max_virtual_voices = virtual;
+            profile.max_stingers = @min(profile.max_stingers, real);
+            profile.audibility_window_frames = 16;
+            profile.minimum_hold_frames = 32;
+            profile.release_frames = 8;
+            profile.realize_lead_frames = 128;
+            try self.control.admitVoiceCapacity(virtual_voice.releasePlatform(), profile);
+            self.owner = try SampleOwner.init(&.{ 0.1, 0.2, 0.3, 0.4 });
+            self.group_released = false;
+            self.next_plan = 1;
+            self.group = try self.control.prepareMusicGroup(.{ .segment = 1, .generation = 1, .layout = channel_layout.mono, .loop = .{ .start = 0, .end = 4 }, .layers = &.{.{ .owner = &self.owner, .layout = channel_layout.mono, .generation = 1, .required = false, .authored = .{ .layer_id = 101 } }} }, channel_layout.mono, 48000);
+            self.owner.retire();
+            self.renderer = try t.allocator.create(RuntimeRenderer);
+            errdefer t.allocator.destroy(self.renderer);
+            try self.renderer.initWithLayoutInPlace(self.control, 48000, channel_layout.mono);
+            const start = try self.schedule(0, .{ .group_start = .{ .group = self.group } });
+            self.renderTo(256);
+            try self.acknowledge(start);
+            return self;
+        }
+        fn command(self: *Rig, frame: u64, payload: ScheduledPayload) ScheduledCommand {
+            const id = self.next_plan;
+            self.next_plan += 1;
+            return .{ .identity = .{ .command_id = id, .token = .{ .context = @enumFromInt(1), .transport_epoch = @enumFromInt(1), .plan_id = @enumFromInt(id), .plan_epoch = @enumFromInt(1), .phase_id = @enumFromInt(1), .asset_generation = @enumFromInt(1) }, .phase_order = 0, .execute_frame = frame, .group_id = id }, .payload = payload };
+        }
+        fn tick(self: *Rig) !void {
+            _ = try self.control.controlTick(max_control_drain);
+        }
+        fn schedule(self: *Rig, frame: u64, payload: ScheduledPayload) !scheduler.Handle {
+            const block = try self.control.prepareSchedule(frame, frame + 64, &.{self.command(frame, payload)});
+            try self.control.submitSchedule(block);
+            try self.tick();
+            return block;
+        }
+        fn acknowledge(self: *Rig, block: scheduler.Handle) !void {
+            const result = (try self.control.scheduleResult(block)).?;
+            try t.expectEqual(scheduler.trace.Result.success, result.receipts[0].result);
+            try self.control.releaseSchedule(block);
+            try self.tick();
+        }
+        fn renderTo(self: *Rig, frame: u64) void {
+            var output: [256]f32 = undefined;
+            while (self.renderer.renderFrame() < frame) {
+                const count: u32 = @intCast(@min(256, frame - self.renderer.renderFrame()));
+                self.renderer.render(output[0..count], count, 1);
+            }
+        }
+        fn stopAndRelease(self: *Rig) !void {
+            const frame = try self.control.earliestPlanFrame();
+            const stop = try self.schedule(frame, .{ .group_stop = .{ .group = self.group, .release_frames = 0 } });
+            self.renderTo(frame + 1);
+            try self.acknowledge(stop);
+            try self.control.releaseMusicGroup(self.group);
+            self.group_released = true;
+        }
+        fn destroy(self: *Rig) !void {
+            if (!self.group_released) try self.stopAndRelease();
+            for (&self.control.layer_changes) |*slot| try t.expect(!slot.occupied and slot.returned == null);
+            try t.expectEqual(@as(usize, 0), self.control.reservedRealCount());
+            try t.expectEqual(@as(usize, 0), self.control.reservedVirtualCount());
+            try self.control.destroy();
+            try t.expect(self.owner.canDestroy());
+            t.allocator.destroy(self.renderer);
+            t.allocator.destroy(self.control);
+            t.allocator.destroy(self);
+        }
+    };
+    fn expectForgedRejected(control: *ControlRuntime, exact: MusicLayerChangePreparation) !void {
+        inline for (.{ "handle", "group", "ticket", "source_incarnation", "content_hash" }) |field| {
+            var forged = exact;
+            if (comptime std.mem.eql(u8, field, "handle")) forged.handle.generation += 1 else if (comptime std.mem.eql(u8, field, "group")) forged.group.generation += 1 else if (comptime std.mem.eql(u8, field, "ticket")) forged.ticket.mutation_epoch += 1 else if (comptime std.mem.eql(u8, field, "source_incarnation")) forged.source_incarnation += 1 else forged.content_hash[0] ^= 1;
+            try t.expectError(error.StaleInstance, control.pollMusicLayerChangeReturnOwned(forged));
+            try t.expectError(error.StaleInstance, control.ackMusicLayerChangeReturnOwned(forged));
+        }
+    }
+    pub fn unsubmitted() !void {
+        const rig = try Rig.create();
+        const frame = try rig.control.earliestPlanFrame();
+        const first = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, frame);
+        try t.expect((try rig.control.pollMusicLayerChangeReturnOwned(first)) == null);
+        try t.expectError(error.DrainPending, rig.control.ackMusicLayerChangeReturnOwned(first));
+        try expectForgedRejected(rig.control, first);
+        // A real acquired change followed by a real rejected schedule. The
+        // caller must return and acknowledge its slot credit, not forget it.
+        const bad = rig.command(frame + 1, .{ .group_layer = .{ .group = rig.group, .change = first.handle, .content_hash = first.content_hash } });
+        try t.expectError(error.InvalidState, rig.control.prepareSchedule(frame + 1, frame + 65, &.{bad}));
+        try rig.control.discardMusicLayerChange(first.handle);
+        const returned = (try rig.control.pollMusicLayerChangeReturnOwned(first)).?;
+        try t.expectEqual(MusicLayerChangeReturnReason.unsubmitted_discard, returned.reason);
+        try t.expectEqualDeep(first, returned.preparation);
+        try t.expectEqual(@as(usize, 0), rig.control.reservedVirtualCount());
+        try expectForgedRejected(rig.control, first);
+        const second = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, frame);
+        try t.expect(second.handle.index != first.handle.index);
+        try rig.control.ackMusicLayerChangeReturnOwned(first);
+        try t.expectError(error.StaleInstance, rig.control.ackMusicLayerChangeReturnOwned(first));
+        try rig.control.discardMusicLayerChange(second.handle);
+        try rig.control.ackMusicLayerChangeReturnOwned(second);
+        // Once acknowledged, the original index is reusable but its generation
+        // and full preparation identity can never be cleared by the old ack.
+        const third = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, frame);
+        try t.expectEqual(first.handle.index, third.handle.index);
+        try t.expect(third.handle.generation != first.handle.generation);
+        try t.expectError(error.StaleInstance, rig.control.ackMusicLayerChangeReturnOwned(first));
+        try t.expect((try rig.control.pollMusicLayerChangeReturnOwned(third)) == null);
+        try rig.control.discardMusicLayerChange(third.handle);
+        try rig.control.ackMusicLayerChangeReturnOwned(third);
+        try rig.destroy();
+    }
+    pub fn postframe() !void {
+        const rig = try Rig.create();
+        const frame = try rig.control.earliestPlanFrame();
+        const prepared = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, frame);
+        const block = try rig.schedule(frame, .{ .group_layer = .{ .group = rig.group, .change = prepared.handle, .content_hash = prepared.content_hash } });
+        rig.renderTo(frame + 1);
+        try rig.acknowledge(block);
+        try t.expectEqual(virtual_voice.State.releasing, (try rig.control.musicVoiceObservation(rig.group)).layers[0].state);
+        try t.expect((try rig.control.pollMusicLayerChangeReturnOwned(prepared)) == null);
+        try t.expectError(error.DrainPending, rig.control.ackMusicLayerChangeReturnOwned(prepared));
+        try t.expectError(error.DrainPending, rig.control.planMusicVoiceBudgetForGroupOwned(rig.group));
+        rig.renderTo(frame + 8);
+        try rig.tick();
+        try t.expectEqual(virtual_voice.State.virtual, (try rig.control.musicVoiceObservation(rig.group)).layers[0].state);
+        const returned = (try rig.control.pollMusicLayerChangeReturnOwned(prepared)).?;
+        try t.expectEqual(MusicLayerChangeReturnReason.postframe_reconciled, returned.reason);
+        try t.expectEqualDeep(prepared, returned.preparation);
+        try t.expectEqual(@as(usize, 0), rig.control.reservedRealCount());
+        try t.expectEqual(@as(usize, 1), rig.control.reservedVirtualCount());
+        try rig.control.ackMusicLayerChangeReturnOwned(prepared);
+        try t.expectError(error.StaleInstance, rig.control.ackMusicLayerChangeReturnOwned(prepared));
+        try rig.destroy();
+    }
+    pub fn groupReleased() !void {
+        const rig = try Rig.create();
+        const prepared = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, (try rig.control.earliestPlanFrame()) + 512);
+        try rig.stopAndRelease();
+        const returned = (try rig.control.pollMusicLayerChangeReturnOwned(prepared)).?;
+        try t.expectEqual(MusicLayerChangeReturnReason.group_released, returned.reason);
+        try t.expectEqualDeep(prepared, returned.preparation);
+        try expectForgedRejected(rig.control, prepared);
+        try rig.control.ackMusicLayerChangeReturnOwned(prepared);
+        try t.expectError(error.StaleInstance, rig.control.pollMusicLayerChangeReturnOwned(prepared));
+        try rig.destroy();
+    }
+    pub fn slotExhaustion() !void {
+        const rig = try Rig.create();
+        const frame = try rig.control.earliestPlanFrame();
+        var retained: [128]MusicLayerChangePreparation = undefined;
+        for (&retained, 0..) |*preparation, index| {
+            preparation.* = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, frame);
+            try t.expectEqual(@as(u16, @intCast(index)), preparation.handle.index);
+            try rig.control.discardMusicLayerChange(preparation.handle);
+        }
+        try t.expectEqual(@as(usize, 0), rig.control.reservedVirtualCount());
+        try t.expectError(error.CommandQueueFull, rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, frame));
+        for (retained) |preparation| try rig.control.ackMusicLayerChangeReturnOwned(preparation);
+        const fresh = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, frame);
+        try t.expectEqual(@as(u16, 0), fresh.handle.index);
+        try rig.control.discardMusicLayerChange(fresh.handle);
+        try rig.control.ackMusicLayerChangeReturnOwned(fresh);
+        // Ordinary untracked edits still return a wholly reusable zero slot.
+        const untracked = try rig.control.prepareMusicLayerState(rig.group, 0, .virtual, frame);
+        try rig.control.discardMusicLayerChange(untracked);
+        try t.expect(rig.control.layer_changes[untracked.index].returned == null);
+        try rig.destroy();
+    }
+    pub fn foreignReservations() !void {
+        const rig = try Rig.createWithLimits(2, 1);
+        var foreign_owner = try SampleOwner.init(&.{ 0.25, -0.25, 0.5, -0.5 });
+        const foreign_real = try rig.control.prepareMusicGroup(.{ .segment = 2, .generation = 1, .layout = channel_layout.mono, .loop = .{ .start = 0, .end = 4 }, .layers = &.{.{ .owner = &foreign_owner, .layout = channel_layout.mono, .generation = 1, .required = false, .authored = .{ .layer_id = 201 } }} }, channel_layout.mono, 48000);
+        const foreign_virtual = try rig.control.prepareMusicGroup(.{ .segment = 3, .generation = 1, .layout = channel_layout.mono, .loop = .{ .start = 0, .end = 4 }, .layers = &.{.{ .owner = &foreign_owner, .layout = channel_layout.mono, .generation = 1, .required = false, .initial_state = .virtual, .authored = .{ .layer_id = 301 } }} }, channel_layout.mono, 48000);
+        foreign_owner.retire();
+        const frame = try rig.control.earliestPlanFrame();
+        const gain = try rig.schedule(frame, .{ .group_layer_gain = .{ .group = rig.group, .layer = 0, .gain = 0, .ramp_frames = 0 } });
+        rig.renderTo(frame + 1);
+        try rig.acknowledge(gain);
+        const plan = try rig.control.planMusicVoiceBudgetForGroupOwned(rig.group);
+        try t.expectEqual(@as(usize, 1), plan.count);
+        try t.expectEqual(rig.group.generation, plan.decisions[0].instance_id);
+        try t.expectEqual(virtual_voice.State.stolen, plan.decisions[0].to);
+        try t.expectEqual(@as(u32, 2), plan.decisions[0].required);
+        try t.expectEqual(@as(u32, 1), plan.decisions[0].available);
+        try t.expectEqual(@as(u16, 0), plan.real);
+        try t.expectEqual(@as(u16, 0), plan.virtual);
+        try t.expectEqual(@as(usize, 2), rig.control.reservedRealCount());
+        try t.expectEqual(@as(usize, 1), rig.control.reservedVirtualCount());
+        // Explicit corruption probe: an observation never authorizes subtracting
+        // an unrelated desired reservation or mismatched instance identity.
+        const own_slot = try rig.control.preparedGroup(rig.group);
+        const play = own_slot.plays[0];
+        const desired = &rig.control.desired[play.instance.index];
+        const original_reservation = desired.reservation;
+        desired.reservation +%= 1;
+        const reservation_result = rig.control.planMusicVoiceBudgetForGroupOwned(rig.group);
+        desired.reservation = original_reservation;
+        try t.expectError(error.DrainPending, reservation_result);
+        const original_instance = desired.instance;
+        desired.instance.generation +%= 1;
+        const instance_result = rig.control.planMusicVoiceBudgetForGroupOwned(rig.group);
+        desired.instance = original_instance;
+        try t.expectError(error.DrainPending, instance_result);
+        try rig.control.releaseMusicGroup(foreign_real);
+        try rig.control.releaseMusicGroup(foreign_virtual);
+        try rig.destroy();
+        try t.expect(foreign_owner.canDestroy());
+    }
+    pub fn destroyUnacked() !void {
+        const rig = try Rig.create();
+        const prepared = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, (try rig.control.earliestPlanFrame()) + 512);
+        const stop_frame = try rig.control.earliestPlanFrame();
+        const stop = try rig.schedule(stop_frame, .{ .group_stop = .{ .group = rig.group, .release_frames = 0 } });
+        rig.renderTo(stop_frame + 1);
+        try rig.acknowledge(stop);
+        // Let destroy itself perform the real group release. Its first return
+        // must keep the exact receipt credit; no fake group/slot flag is set.
+        try t.expectError(error.DrainPending, rig.control.destroy());
+        const returned = (try rig.control.pollMusicLayerChangeReturnOwned(prepared)).?;
+        try t.expectEqual(MusicLayerChangeReturnReason.group_released, returned.reason);
+        try t.expectEqualDeep(prepared, returned.preparation);
+        try t.expect(rig.owner.canDestroy());
+        rig.group_released = true;
+        try rig.control.ackMusicLayerChangeReturnOwned(prepared);
+        try rig.destroy();
+    }
+    pub fn deferralState() !void {
+        const rig = try Rig.create();
+        while (rig.control.pollVoiceBudgetEvent() != null) {}
+        try rig.control.recordMusicVoiceDeferralOwned(rig.group, 101, .unrealizable);
+        const event = rig.control.pollVoiceBudgetEvent().?;
+        try t.expectEqual(@as(u64, 101), event.layer);
+        try t.expectEqual(music.trace.schema.VoiceState.real, event.from_state);
+        try t.expectEqual(event.from_state, event.to_state);
+        try t.expectEqual(music.trace.schema.VoiceReason.unrealizable, event.reason);
+        var stale = rig.group;
+        stale.generation += 1;
+        try t.expectError(error.StaleInstance, rig.control.recordMusicVoiceDeferralOwned(stale, 101, .held));
+        try t.expect(rig.control.pollVoiceBudgetEvent() == null);
+        try rig.destroy();
+    }
+    pub fn scopedRealPlanningCount() !void {
+        const rig = try Rig.createWithLimits(2, 2);
+        const frame = try rig.control.earliestPlanFrame();
+        const prepared = try rig.control.prepareMusicLayerStateTrackedOwned(rig.group, 0, .virtual, frame);
+        const block = try rig.schedule(frame, .{ .group_layer = .{ .group = rig.group, .change = prepared.handle, .content_hash = prepared.content_hash } });
+        rig.renderTo(frame + 64);
+        try rig.acknowledge(block);
+        _ = (try rig.control.pollMusicLayerChangeReturnOwned(prepared)) orelse return error.ExpectedLayerReturn;
+        try rig.control.ackMusicLayerChangeReturnOwned(prepared);
+        try t.expectEqual(@as(usize, 0), rig.control.reservedRealCount());
+        var foreign_owner = try SampleOwner.init(&.{ 0.25, -0.25, 0.5, -0.5 });
+        const foreign_a = try rig.control.prepareMusicGroup(.{ .segment = 2, .generation = 1, .layout = channel_layout.mono, .loop = .{ .start = 0, .end = 4 }, .layers = &.{.{ .owner = &foreign_owner, .layout = channel_layout.mono, .generation = 1, .required = false, .authored = .{ .layer_id = 201 } }} }, channel_layout.mono, 48000);
+        const foreign_b = try rig.control.prepareMusicGroup(.{ .segment = 3, .generation = 1, .layout = channel_layout.mono, .loop = .{ .start = 0, .end = 4 }, .layers = &.{.{ .owner = &foreign_owner, .layout = channel_layout.mono, .generation = 1, .required = false, .authored = .{ .layer_id = 301 } }} }, channel_layout.mono, 48000);
+        foreign_owner.retire();
+        while (rig.control.pollVoiceBudgetEvent() != null) {}
+        const plan = try rig.control.planMusicVoiceBudgetForGroupOwned(rig.group);
+        try t.expectEqual(@as(usize, 1), plan.count);
+        try t.expectEqual(@as(u16, 0), plan.real);
+        try t.expectEqual(@as(u16, 1), plan.virtual);
+        try t.expectEqual(virtual_voice.Reason.real_capacity, plan.decisions[0].reason);
+        try t.expectEqual(@as(u32, 3), plan.decisions[0].required);
+        try t.expectEqual(@as(u32, 2), plan.decisions[0].available);
+        const event = rig.control.pollVoiceBudgetEvent().?;
+        try t.expectEqual(music.trace.schema.VoiceReason.real_capacity, event.reason);
+        try t.expectEqual(@as(u64, 3), event.required);
+        try t.expectEqual(@as(u64, 2), event.available);
+        try t.expectEqual(@as(u64, 0), event.sequence); // a plan, not execution.
+        try t.expectEqual(@as(usize, 2), rig.control.reservedRealCount());
+        try t.expectEqual(@as(usize, 1), rig.control.reservedVirtualCount());
+        try rig.control.releaseMusicGroup(foreign_a);
+        try rig.control.releaseMusicGroup(foreign_b);
+        try t.expect(foreign_owner.canDestroy());
+        try rig.destroy();
+    }
+    pub fn noTickAuthority() !void {
+        const rig = try Rig.create();
+        const bad: ControlRuntime.TickV1 = .{ .runtime = rig.control, .serial = 1 };
+        try t.expectError(error.InvalidState, bad.planMusicVoiceBudgetForGroup(rig.group));
+        try t.expectError(error.InvalidState, bad.prepareMusicLayerStateTracked(rig.group, 0, .virtual, try rig.control.earliestPlanFrame()));
+        try rig.destroy();
+    }
+} else struct {};

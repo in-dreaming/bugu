@@ -1903,7 +1903,8 @@ pub fn testControlEndPreference(header_in: format.Header, scenario: enum { predi
             try t.expectEqual(@as(u64, 0), storage.control_lane.tail.load(.acquire));
             try t.expect(storage.control_lane.push(ended));
             const selected = session.nextAssemblySelection(1).?;
-            try t.expectEqualDeep(first, selected.control_record.?);
+            try t.expectEqualDeep(first, selected.control_record.?.value);
+            try t.expect(selected.control_record.?.endpoint == null);
             try t.expectEqual(@as(u8, 6), storage.next_lane);
             try t.expect(storage.validator.bindings[0] == null);
             try t.expectEqual(@as(u64, 0), storage.validator.semantic_sequences[0]);
@@ -1971,7 +1972,8 @@ pub fn testControlEndPreference(header_in: format.Header, scenario: enum { predi
             for ([_]format.Record{ first, second, wrong, ended }) |expected| {
                 const next_lane = storage.next_lane;
                 const selected = session.nextAssemblySelection(1).?;
-                try t.expectEqualDeep(expected, selected.control_record.?);
+                try t.expectEqualDeep(expected, selected.control_record.?.value);
+                try t.expect(selected.control_record.?.endpoint == null);
                 try t.expectEqual(@as(u8, 0), selected.lane);
                 try t.expectEqual(next_lane, storage.next_lane);
                 const normal = session.nextAssemblySelection(1).?;
@@ -2000,7 +2002,8 @@ pub fn testControlEndPreference(header_in: format.Header, scenario: enum { predi
                 const wanted_lane: u8 = @intCast(turn % 8);
                 const preferred = session.nextAssemblySelection(1).?;
                 try t.expectEqual(@as(u8, 0), preferred.lane);
-                try t.expectEqual(consumed * 4 + 5, preferred.control_record.?.service_claim.value.token);
+                try t.expectEqual(consumed * 4 + 5, preferred.control_record.?.value.service_claim.value.token);
+                try t.expect(preferred.control_record.?.endpoint == null);
                 consumed += 1;
                 try t.expectEqual(wanted_lane, storage.next_lane);
                 // Exhausting a one-record call cannot erase the fairness debt.

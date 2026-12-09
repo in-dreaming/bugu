@@ -1,0 +1,1055 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Actual bounded resident offline observations, not full TASK-020",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "scope",
+    "error_name",
+    "cleanup_error",
+    "load_failure",
+    "sample_rate",
+    "channels",
+    "quantum_frames",
+    "control_block_frames",
+    "rendered_frames",
+    "cleanup_rendered_frames",
+    "host_allocator_consumed_at_report_bytes",
+    "caller_pcm_capacity_bytes",
+    "runtime_peak_observed_retained_bytes",
+    "bank_bytes",
+    "planned_execution_pairs",
+    "schedule_frame_mismatches",
+    "host_allocator_reservation_bytes",
+    "runtime_memory_after_load",
+    "bank_sha256",
+    "bank_content_sha256",
+    "script_sha256",
+    "pcm_float32le_sha256",
+    "metrics",
+    "final_state",
+    "runtime_recording_header_complete",
+    "complete_replay_recording",
+    "fresh_owner_replay_verified",
+    "full_task020_complete",
+    "device_verified",
+    "shutdown",
+    "expected",
+    "observed_actions",
+    "observed_receipts",
+    "observed_schedule",
+    "artifacts",
+    "limits",
+    "gaps",
+    "resident_execution_passed",
+    "result",
+    "schedule_coverage_complete",
+    "all_requested_gates_verified",
+    "schedule_coverage",
+    "observed_planned_commands",
+    "observed_executed_commands",
+    "executed_command_frame_mismatches",
+    "schedule_duplicate_identities"
+  ],
+  "properties": {
+    "schema": {
+      "const": "bugu.sme.resident-report/v1"
+    },
+    "scope": {
+      "const": "authored_resident_offline_intermediate"
+    },
+    "error_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cleanup_error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "load_failure": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sample_rate": {
+      "const": 48000
+    },
+    "channels": {
+      "const": 2
+    },
+    "quantum_frames": {
+      "const": 256
+    },
+    "control_block_frames": {
+      "const": 4096
+    },
+    "rendered_frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cleanup_rendered_frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "host_allocator_consumed_at_report_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "caller_pcm_capacity_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "runtime_peak_observed_retained_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bank_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "planned_execution_pairs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "schedule_frame_mismatches": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "host_allocator_reservation_bytes": {
+      "const": 268435456
+    },
+    "runtime_memory_after_load": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "boolean"
+            ]
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "bank_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "bank_content_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "script_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "pcm_float32le_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sample_count",
+        "finite",
+        "peak",
+        "rms",
+        "clipped_samples",
+        "nonzero_samples",
+        "non_silent"
+      ],
+      "properties": {
+        "sample_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "finite": {
+          "type": "boolean"
+        },
+        "peak": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "clipped_samples": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nonzero_samples": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "non_silent": {
+          "type": "boolean"
+        }
+      }
+    },
+    "final_state": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "render_frame",
+            "committed_state",
+            "committed_segment",
+            "rendering_segment",
+            "transport_epoch",
+            "dropped_observations",
+            "stream_fault_count",
+            "state",
+            "pending",
+            "observation_complete"
+          ],
+          "properties": {
+            "render_frame": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "committed_state": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "committed_segment": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rendering_segment": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "transport_epoch": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dropped_observations": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stream_fault_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "state": {
+              "type": "string"
+            },
+            "pending": {
+              "type": "boolean"
+            },
+            "observation_complete": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "runtime_recording_header_complete": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "complete_replay_recording": {
+      "const": false
+    },
+    "fresh_owner_replay_verified": {
+      "const": false
+    },
+    "full_task020_complete": {
+      "const": false
+    },
+    "device_verified": {
+      "const": false
+    },
+    "shutdown": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sample_leases",
+            "live_instances"
+          ],
+          "properties": {
+            "sample_leases": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "live_instances": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "expected": {
+      "$ref": "schema-v1.json"
+    },
+    "observed_actions": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action_id",
+          "submitted_render_frame",
+          "ticket",
+          "capture_ticket",
+          "observed_terminal",
+          "failure",
+          "capture_frame",
+          "snapshot_bytes",
+          "snapshot_sha256",
+          "restore_phase",
+          "accepted_count",
+          "terminal_count",
+          "deadline_state",
+          "expected_conditions_passed",
+          "post_terminal_frame",
+          "post_terminal_metrics"
+        ],
+        "properties": {
+          "action_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "submitted_render_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "context",
+                  "request_id",
+                  "bank_context",
+                  "bank_index",
+                  "bank_incarnation",
+                  "asset_generation"
+                ],
+                "properties": {
+                  "context": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "request_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "bank_context": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "bank_index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "bank_incarnation": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "asset_generation": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_ticket": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "context",
+                  "incarnation"
+                ],
+                "properties": {
+                  "context": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "incarnation": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_terminal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_frame": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restore_phase": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "context",
+                  "asset_generation",
+                  "transport_epoch",
+                  "plan_id",
+                  "plan_epoch",
+                  "phase_id",
+                  "effective_frame",
+                  "outcome"
+                ],
+                "properties": {
+                  "context": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "asset_generation": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "transport_epoch": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "plan_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "plan_epoch": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "phase_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "effective_frame": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "outcome": {
+                    "enum": [
+                      "executed",
+                      "cancelled"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accepted_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "terminal_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deadline_state": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "render_frame",
+                  "committed_state",
+                  "committed_segment",
+                  "rendering_segment",
+                  "transport_epoch",
+                  "dropped_observations",
+                  "stream_fault_count",
+                  "state",
+                  "pending",
+                  "observation_complete"
+                ],
+                "properties": {
+                  "render_frame": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "committed_state": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "committed_segment": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "rendering_segment": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "transport_epoch": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "dropped_observations": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "stream_fault_count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "pending": {
+                    "type": "boolean"
+                  },
+                  "observation_complete": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_conditions_passed": {
+            "type": "boolean"
+          },
+          "post_terminal_frame": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "post_terminal_metrics": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sample_count",
+                  "finite",
+                  "peak",
+                  "rms",
+                  "clipped_samples",
+                  "nonzero_samples",
+                  "non_silent"
+                ],
+                "properties": {
+                  "sample_count": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "finite": {
+                    "type": "boolean"
+                  },
+                  "peak": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "rms": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "clipped_samples": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "nonzero_samples": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "non_silent": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "observed_receipts": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ticket",
+          "event",
+          "accepted_control_tick",
+          "accepted_render_frame",
+          "terminal",
+          "failure",
+          "phase",
+          "collected_render_frame"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "context",
+              "request_id",
+              "bank_context",
+              "bank_index",
+              "bank_incarnation",
+              "asset_generation"
+            ],
+            "properties": {
+              "context": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "request_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bank_context": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bank_index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bank_incarnation": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "asset_generation": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "event": {
+            "enum": [
+              "accepted",
+              "terminal"
+            ]
+          },
+          "accepted_control_tick": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accepted_render_frame": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terminal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "executed",
+                  "unchanged",
+                  "rejected",
+                  "cancelled_before_entry"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "context",
+                  "asset_generation",
+                  "transport_epoch",
+                  "plan_id",
+                  "plan_epoch",
+                  "phase_id",
+                  "effective_frame",
+                  "outcome"
+                ],
+                "properties": {
+                  "context": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "asset_generation": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "transport_epoch": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "plan_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "plan_epoch": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "phase_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "effective_frame": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "outcome": {
+                    "enum": [
+                      "executed",
+                      "cancelled"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "collected_render_frame": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "observed_schedule": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "context",
+          "command_id",
+          "request_id",
+          "plan_id",
+          "phase_id",
+          "transport_epoch",
+          "asset_generation",
+          "planned_frame",
+          "executed_frame",
+          "observed_render_frame",
+          "effective_frame",
+          "target_segment",
+          "kind",
+          "result",
+          "reason"
+        ],
+        "properties": {
+          "context": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "command_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "plan_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "phase_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "transport_epoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "asset_generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "planned_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "executed_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observed_render_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "effective_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "target_segment": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "planned",
+              "executed",
+              "rejected"
+            ]
+          },
+          "result": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "bytes",
+          "sha256"
+        ],
+        "properties": {
+          "name": {
+            "enum": [
+              "input-script.json",
+              "resident-state.bin",
+              "output.wav",
+              "report.json"
+            ]
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bank_bytes",
+        "script_bytes",
+        "rendered_frames",
+        "actions",
+        "receipts",
+        "schedule_facts",
+        "report_bytes",
+        "output_bundle_bytes"
+      ],
+      "properties": {
+        "bank_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "script_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rendered_frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "receipts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "schedule_facts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "report_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_bundle_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "resident_execution_passed": {
+      "type": "boolean"
+    },
+    "result": {
+      "enum": [
+        "failed",
+        "partial",
+        "passed"
+      ]
+    },
+    "schedule_coverage_complete": {
+      "type": "boolean"
+    },
+    "all_requested_gates_verified": {
+      "type": "boolean"
+    },
+    "schedule_coverage": {
+      "enum": [
+        "no_events",
+        "executed_events_only",
+        "paired_events_incomplete",
+        "paired_events_complete"
+      ]
+    },
+    "observed_planned_commands": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "observed_executed_commands": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "executed_command_frame_mismatches": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "schedule_duplicate_identities": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$comment": "Expected conditions are separate from observed actions and actual accepted/terminal receipts. Absence/null is not a success claim. SHA-256 fields are hashes of exact bytes. PCM metrics and PCM float32le hash describe pre-quantization backend output. output.wav is production PCM16 conversion. Report artifact hashes exclude this report; artifacts.json binds report bytes. runtime_memory_after_load is the public versioned owner ledger and is not total process RSS. Observation completeness does not imply complete ReplayInputV2 support."
+}

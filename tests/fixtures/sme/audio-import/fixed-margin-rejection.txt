@@ -1,0 +1,17 @@
+1/3 probe.test.centered impulse has zero delay and fractional phases match independent closed form...OK
+2/3 probe.test.independent passband coverage at all admitted extreme and fractional ratios...independent rate=8000 worst_abs=0.003942056191 at=303 frequency=3400
+independent rate=11025 worst_abs=0.001582961885 at=4495 frequency=4685.625
+independent rate=22050 worst_abs=0.000000955671 at=1366 frequency=9371.25
+independent rate=32000 worst_abs=0.000000802619 at=3731 frequency=13600
+independent rate=44100 worst_abs=0.000000955848 at=2468 frequency=18742.5
+independent rate=47999 worst_abs=0.000000352416 at=4078 frequency=20399.575
+independent rate=48001 worst_abs=0.000000323673 at=4218 frequency=20400
+independent rate=88200 worst_abs=0.000000417233 at=350 frequency=20400
+independent rate=96000 worst_abs=0.000000119209 at=310 frequency=20400
+independent rate=192000 worst_abs=0.000000119209 at=310 frequency=20400
+expected 0, found 2
+FAIL (TestExpectedEqual)
+3/3 probe.test.independent Opus input hint extremes and OOM caller ownership...OK
+2 passed; 0 skipped; 1 failed.
+error: the following test command failed with exit code 1:
+./zig-out/sme-validation/TASK-010/import-independent/probe --seed=0xb72c5db4

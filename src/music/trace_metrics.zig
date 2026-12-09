@@ -5,6 +5,9 @@ const std = @import("std");
 const builtin = @import("builtin");
 const trace = @import("trace.zig");
 pub const Metric = enum(u8) { callback_duration, callback_deadline_miss, render_duration, control_duration, planner_duration, rendered_frames, submitted_frames, pending_frames, flushed_frames, delivered_observation, stream_starvation, backend_reported_underrun, physical_glitch, command_overflow, receipt_overflow, completion_overflow, trace_overflow, cancellation, stale_epoch, acquire_retry, lease_pin_retry, lease_retired, lease_reclaimed };
+// Descriptor schema 2: stream_starvation counts first-fault group events,
+// not missing frames. Older reports labelled frames cannot be reinterpreted.
+pub const descriptor_schema_version: u32 = 2;
 pub const Unit = enum { nanoseconds, frames, events };
 pub const Scope = enum { callback, render, control, planner, backend, external_observer };
 pub const Support = enum(u8) { unsupported, invalid, valid };
@@ -27,7 +30,7 @@ pub fn descriptor(metric: Metric) Descriptor {
         else => .render,
     }, .unit = switch (metric) {
         .callback_duration, .render_duration, .control_duration, .planner_duration => .nanoseconds,
-        .rendered_frames, .submitted_frames, .pending_frames, .flushed_frames, .delivered_observation, .stream_starvation => .frames,
+        .rendered_frames, .submitted_frames, .pending_frames, .flushed_frames, .delivered_observation => .frames,
         else => .events,
     } };
 }

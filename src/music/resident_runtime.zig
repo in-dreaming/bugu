@@ -1,6 +1,7 @@
 //! TASK026 bounded production owner. This is the public MusicRuntime entry which
 //! TASK014 extends; there is no second mixer, scheduler or render clock here.
 const std = @import("std");
+const live_diag = @import("graph_live_diagnostic.zig");
 const api = @import("api.zig");
 const audio = @import("bugu_audio");
 const rt = audio.runtime;
@@ -10,6 +11,7 @@ const crossfade_projection = @import("sme-runtime-crossfade-projection");
 const director = @import("sme-director");
 const selectors = @import("sme-selector");
 const clock = @import("sme-clock");
+const authored_timing = @import("authored_scene_timing.zig");
 const trace = @import("sme-trace");
 const public_replay = @import("public_replay.zig");
 const chunk_recording = trace.chunk_recording;
@@ -19,6 +21,7 @@ const v1 = @import("runtime_contract.zig");
 const ingress = @import("runtime_ingress.zig");
 const save = @import("save_state.zig");
 const observer = @import("runtime_observer.zig");
+const observer_details = @import("runtime_observer_details.zig");
 const assets = @import("runtime_assets.zig");
 const Generation = assets.Generation;
 const TestFinalization = if (@import("builtin").is_test) @import("live_finalization_test_binding.zig") else struct {};
@@ -34,6 +37,8 @@ const retention = admission_model.contracts.retention;
 const epoch_policy = admission_model.policy;
 const live_reload_contract = @import("resident_reload_contract.zig");
 const device_recovery = @import("device_recovery.zig");
+const scene_initial = @import("scene_initial_live.zig");
+const scene_edge = @import("scene_edge_live.zig");
 // Heap-only bounded Control validation scratch; never Render stack storage.
 const GenerationInventory = struct {
     states: [migration.max_entries_per_category]api.MusicStateId = undefined,
@@ -196,8 +201,24 @@ const ColdStartCandidate = struct {
     entry: assets.EntryWindow,
     group: rt.GroupHandle,
     bindings: [4]planner.StreamBinding,
+    binding_count: u8 = 4,
 };
-const Preparing = struct { intent: director.TransitionIntent, plan_id: u64, cold_candidate: ?ColdStartCandidate = null };
+const SceneEdgeCandidate = struct {
+    target: struct {
+        generation: *assets.Generation,
+        runtime_generation: u64,
+        transport_epoch: u64,
+        request_id: u64,
+        segment_index: usize,
+        entry: assets.EntryWindow,
+        group: rt.GroupHandle,
+        bindings: [4]planner.StreamBinding,
+        binding_count: u8 = 4,
+    },
+    source_group: rt.GroupHandle,
+    rule_id: u64,
+};
+const Preparing = struct { intent: director.TransitionIntent, plan_id: u64, cold_candidate: ?ColdStartCandidate = null, edge_candidate: ?SceneEdgeCandidate = null };
 const Interruption = struct {
     ticket: v1.RequestTicketV1,
     cancelled_before_entry: ?api.PhaseReceipt = null,
@@ -232,6 +253,7 @@ const LoadTransaction = struct {
     candidate: ?*Generation = null,
     provider: ?assets.AnySourceProvider = null,
     shared_preparation: bool = false,
+    requested_policy_support: v1.PolicySupportV1 = .disabled,
     initial_identity: ?generation_registry.InitialReservation = null,
     failure: ?v1.FailureV1 = null,
     cancelled: std.atomic.Value(bool) = .init(false),
@@ -404,6 +426,8 @@ const DeviceRecovery = struct {
 /// Exact lineage of the owner's first real DIRECT entry. Later ordinary group
 /// changes cannot regain eligibility by reusing source or transport numbers.
 const DeviceStreamOrigin = struct { generation: u64, group: rt.GroupHandle };
+// Independent lineage, acquired only from a genuine executed entry receipt.
+const SceneEdgeOrigin = struct { generation: u64, group: rt.GroupHandle, segment: u64, receipt: api.PhaseReceipt };
 
 /// Separate from the musical basis: an interrupted attempt retains every exact
 /// owner until real schedule, group, Worker and visibility acknowledgements.
@@ -463,6 +487,16 @@ pub const MusicRuntime = struct {
     pub const LiveColdStartDeferV1 = LiveStopDeferV1;
     pub const LiveControlTickOutcomeV1 = struct { drained: usize, deferred: ?LiveTickDeferV1 = null, stop_deferred: ?LiveStopDeferV1 = null, cold_start_deferred: ?LiveColdStartDeferV1 = null };
     pub const LiveTickPreparationV1 = struct { deferred: ?LiveTickDeferV1 = null, stop_deferred: ?LiveStopDeferV1 = null, cold_start_deferred: ?LiveColdStartDeferV1 = null };
+    pub const SceneEdgeLateV1 = struct {
+        kind: enum { crossfade, stop },
+        control_tick: u64,
+        accepted_control_frame: u64,
+        ticket: v1.RequestTicketV1,
+        groups: [2]?rt.GroupHandle,
+        plan_id: u64,
+        prepare: rt.scheduler.LivePrepareLateV1,
+    };
+    pub const SceneEdgeTickOutcomeV1 = struct { base: LiveControlTickOutcomeV1, deferred: ?SceneEdgeLateV1 = null };
     const LiveTickAttempt = LiveTickPreparationV1;
     /// Internal actual prepared-slot custody; no public reload transaction.
     pub const GroupGenerationCredit = struct {
@@ -481,6 +515,9 @@ pub const MusicRuntime = struct {
         slot_index: u8,
         snapshot_generation: u64,
     };
+    profiling_control: api.StressProfilingV1.Owner = .{},
+    profiling_planner: api.StressProfilingV1.Owner = .{},
+    profiling_drain_next: u8 = 0,
     group_generation_credits: [rt.music_group.max_groups]?GroupGenerationCredit = @splat(null),
     allocator: std.mem.Allocator,
     control: *rt.ControlRuntime,
@@ -500,6 +537,22 @@ pub const MusicRuntime = struct {
     worker_streaming: std.atomic.Value(?*rt.streaming.Service) = .init(null),
     control_torn_down: bool = false,
     event_adapter: ?*audio.events.RuntimeAdapterV1 = null,
+    // Sole allocation owner; policy_storage is only the active Control alias.
+    policy_storage_owner: ?*policy.Storage = null,
+    policy_envelope: ?v1.PolicyEnvelopeV1 = null,
+    resident_optional_admission: ?rt.virtual_voice.Admission = null,
+    resident_stages: ?*ResidentStages = null,
+    resident_graph_stages: ?*ResidentGraphStages = null,
+    owned_stream_stages: ?*OwnedStreamStages = null,
+    optional_change: ?OptionalChange = null,
+    optional_last_frame: ?u64 = null,
+    optional_loss_stopped: bool = false,
+    optional_last_execution: ?rt.scheduler.trace.ScheduleRecord = null,
+    optional_last_return: ?rt.MusicLayerChangeReturn = null,
+    optional_changes_started: u64 = 0,
+    optional_changes_returned: u64 = 0,
+    active_policy_support: std.atomic.Value(v1.PolicySupportV1) = .init(.disabled),
+    policy_selection_ticket: ?u64 = null,
     policy_storage: ?*policy.Storage = null,
     policy_render_permitted: std.atomic.Value(bool) = .init(false),
     config: Config,
@@ -569,6 +622,8 @@ pub const MusicRuntime = struct {
     replay_unsupported: bool = false,
     receipts: ReceiptQueue = .{},
     group_events: rt.MusicGroupTrace = .{},
+    scene_overlay: ?SceneOverlay = null,
+    scene_sidechain: ?SceneSidechain = null,
     incomplete: bool = false,
     shutdown_requested: std.atomic.Value(bool) = .init(false),
     control_guard: std.atomic.Value(bool) = .init(false),
@@ -608,6 +663,15 @@ pub const MusicRuntime = struct {
     borrowed_sounds: *borrowed_sound.Anchor,
     reload_map: ?migration.MigrationMapV1 = null,
     reload_epoch_policy: ?epoch_policy.RuntimeMigrationPolicyV1 = null,
+    resident_rebind_test_hook: if (@import("builtin").is_test) ?ResidentRebindTestHook else void = if (@import("builtin").is_test) null else {},
+    resident_rebind_session: ?*audio.BoundOfflineSession = null,
+    resident_rebind_gate: std.atomic.Value(u32) = .init(0),
+    resident_binding_serial: u64 = 0,
+    resident_explicit_ready: bool = true,
+    resident_last_binding: ?ResidentBindingIdentityV1 = null,
+    resident_rebind_previous_recovery: ?ResidentRecoveryHistoryV1 = null,
+    resident_rebind: ResidentRebindSlot = .{},
+    next_resident_rebind: u64 = 1,
     next_load: u64 = 1,
     handle_incarnation: u32 = 0,
     load_ticket: ?v1.LoadTicketV1 = null,
@@ -628,6 +692,41 @@ pub const MusicRuntime = struct {
     /// session starts from a clean ready owner; interleaved legacy ticks cannot
     /// import an unreviewed preparation or action into this narrow driver.
     live_tick_control_stamp: ?u64 = null,
+    // Construction-immutable mode; no MPSC producer observes an admission write.
+    scene_initial_enabled: bool = false,
+    // Sole Control fields, never inspected by Worker or Audio.
+    scene_initial_generation: ?u64 = null,
+    scene_initial_driving: bool = false,
+    scene_initial_start_submitted: bool = false,
+    // Constructor-immutable selected authored edge; zero preserves every old profile.
+    scene_edge_id: u64 = 0,
+    scene_edge_variable_tracks: bool = false, // Immutable explicit 1..4 endpoint profile.
+    // Sole Control state. Never inspected by Worker or Audio.
+    scene_edge_generation: ?u64 = null,
+    scene_edge_driving: bool = false,
+    scene_edge_initial_submitted: bool = false,
+    scene_edge_ticket: ?v1.RequestTicketV1 = null,
+    scene_edge_source_state: api.MusicStateId = .invalid,
+    scene_edge_target_state: api.MusicStateId = .invalid,
+    scene_edge_origin: ?SceneEdgeOrigin = null,
+    scene_edge_late: ?SceneEdgeLateV1 = null,
+    test_scene_edge_projection: if (@import("builtin").is_test) struct {
+        frame_misses: u64 = 0,
+        tail_not_ready: u64 = 0,
+        target_not_visible: u64 = 0,
+        schedule_ready: u64 = 0,
+        accepted_frame: u64 = 0,
+        observed_frame: u64 = 0,
+        planned_frame: u64 = 0,
+        target_layer: u64 = 0,
+        target_consumed: u64 = 0,
+        target_visible: u64 = 0,
+        attempt_count: u32 = 0,
+        first_planned: u64 = 0,
+        retained_candidate_waits: u64 = 0,
+        attempts_frozen: bool = false,
+        attempts: [16]struct { accepted: u64 = 0, observed: u64 = 0, planned: u64 = 0, reason: u8 = 0, tail: u8 = 0, consumed: u64 = 0, visible: u64 = 0 } = @splat(.{}),
+    } else void = if (@import("builtin").is_test) .{} else {},
     /// Proven frontier for this owner lifetime, not another Render read.
     /// Set only by admitted chronology observations; thereafter never reset by
     /// Stop, bank/source retirement, an empty tick, or a legacy cleanup tick.
@@ -642,6 +741,8 @@ pub const MusicRuntime = struct {
     device_stream_origin: ?DeviceStreamOrigin = null,
     observer_storage: ?*observer.Storage = null,
     observer_handle: ?observer.Handle = null,
+    observer_current_requested: bool = false,
+    observer_current_binding: ?struct { graph: rt.bus_runtime.Handle, token: u64 } = null,
     observation_sequence: u64 = 0,
     dropped_observations: u64 = 0,
     test_load_hook: if (@import("builtin").is_test) ?LoadHook else void = if (@import("builtin").is_test) null else {},
@@ -751,7 +852,7 @@ pub const MusicRuntime = struct {
             if (self.control.streaming_service != service or !service.runtime_attached or service.public_causal_exclusion != null or
                 service.test_consumed_hook != null or service.test_readiness_hook != null or service.test_availability_hook != null or
                 service.test_supply_hook != null or service.test_supply_return_hook != null or service.test_worker_clock_observer != null or service.test_frontier_hook != null or service.test_worker_hook != null or
-                service.test_worker_stage_hook != null or service.test_publication_hook != null) return error.InvalidMode;
+                service.test_worker_stage_hook != null or service.test_publication_hook != null or service.test_visibility_attempt != null) return error.InvalidMode;
             if (self.test_collect_hook != null or self.test_tick_hook != null or self.test_load_hook != null or
                 self.test_source_observation_unavailable or self.ingress.test_hook != null or self.observer_storage != null or self.observer_handle != null or
                 self.control.voice_binding_test_hook != null or self.control.normal.test_hook != null or self.control.reserved.test_hook != null or
@@ -820,9 +921,10 @@ pub const MusicRuntime = struct {
             try session.issue(self, &self.test_live_bootstrap, self.control, self.renderer, self.config.context, roles, bytes, provider);
         }
         fn validateStartup(self: *MusicRuntime, bytes: []const u8, quiescence: ?rt.RuntimeRenderer.DeviceQuiescence) !void {
+            if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
             if (self.renderer.test_render_admission_hook != null or self.renderer.test_owned_render_facts != null or self.control.test_owned_control_facts != null) return error.InvalidState;
             if (!self.usesIntegratedTickV1() or self.config_v1.kind != .authoring or self.config_v1.streaming_reservation != .initial_bank_only or
-                self.config_v1.policy_support != .disabled or self.config_v1.crossfade.bindings.len != 0 or self.config_v1.layer_gain.bindings.len != 0 or
+                self.config_v1.policy_support != .disabled or self.config_v1.crossfade.bindings.len != 0 or self.activeLayerConfig().bindings.len != 0 or
                 self.config_v1.preview_seek != null or self.config_v1.boundary_stop != null or self.config_v1.snapshot_profile != .resident_v1 or
                 self.config_v1.sfx_generation_custody != .untracked or self.config_v1.streamed_fill_mode != .full_span or
                 self.state != .uninitialized or self.shutdown_requested.load(.acquire) or self.worker_thread != null or self.worker_guard.load(.acquire) or
@@ -853,6 +955,7 @@ pub const MusicRuntime = struct {
     pub const LoadHook = struct { context: *anyopaque, call: *const fn (*anyopaque, LoadStage) void };
 
     pub fn create(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, compiled: []const u8, config: Config) !*MusicRuntime {
+        if (control.hasBoundOfflineRoute()) return error.UnsupportedCapability;
         if (control.music_runtime != null or control.scheduled.context_id != 0 or renderer.runtime != control or renderer.music_trace != null or config.context == 0 or config.quantum_frames == 0 or renderer.renderFrame() != 0 or !control.accepting.load(.acquire)) return error.InvalidState;
         if (renderer.mixer.sample_rate != s.sample_rate or renderer.mixer.output_layout.kind != .stereo) return error.UnsupportedCapability;
         try audio.device.RuntimeFixedQuantumAdapter.validateConfig(renderer, config.quantum_frames, 2);
@@ -867,7 +970,7 @@ pub const MusicRuntime = struct {
         const handle = try self.generations.adoptInitial(generation, .{ .build_id = buildId(generation.loaded.content_hash), .content_hash = generation.loaded.content_hash }, @enumFromInt(generation.runtime_generation));
         generation.registered(&self.generations, handle);
         self.generation = generation;
-        self.state = .ready;
+        self.state = self.residentReadyState();
         self.attach();
         return self;
     }
@@ -889,7 +992,10 @@ pub const MusicRuntime = struct {
         self.next_device_window_id = 1;
         self.device_stream_entry_seen = false;
         self.device_stream_origin = null;
+        self.scene_edge_origin = null;
         self.config_v1 = .{};
+        self.profiling_control.initDisabledInPlace();
+        self.profiling_planner.initDisabledInPlace();
         self.public_recording = .{};
         self.direct_state_recording = .init(.disabled);
         self.direct_state_busy = .init(false);
@@ -902,6 +1008,26 @@ pub const MusicRuntime = struct {
         self.request_guard = .init(false);
         self.control_thread = std.Thread.getCurrentId();
         self.load = .{};
+        if (@import("builtin").is_test) self.resident_rebind_test_hook = null;
+        self.resident_rebind_session = null;
+        self.resident_optional_admission = null;
+        self.resident_stages = null;
+        self.resident_graph_stages = null;
+        self.owned_stream_stages = null;
+        self.optional_change = null;
+        self.optional_last_frame = null;
+        self.optional_loss_stopped = false;
+        self.optional_last_execution = null;
+        self.optional_last_return = null;
+        self.optional_changes_started = 0;
+        self.optional_changes_returned = 0;
+        self.resident_rebind_gate = .init(0);
+        self.resident_binding_serial = 0;
+        self.resident_explicit_ready = true;
+        self.resident_last_binding = null;
+        self.resident_rebind_previous_recovery = null;
+        self.resident_rebind = .{};
+        self.next_resident_rebind = 1;
         self.worker_generation = .init(null);
         self.outgoing_generation = .init(null);
         self.worker_streaming = .init(null);
@@ -911,6 +1037,11 @@ pub const MusicRuntime = struct {
         self.device_accepted_epoch = .init(1);
         self.generations = .{};
         self.borrowed_sounds = anchor;
+        self.policy_storage_owner = null;
+        self.policy_storage = null;
+        self.policy_envelope = null;
+        self.active_policy_support = .init(.disabled);
+        self.policy_selection_ticket = null;
         self.policy_render_permitted = .init(false);
         self.ingress.init();
         self.published_snapshot = .init(0);
@@ -918,6 +1049,10 @@ pub const MusicRuntime = struct {
     }
 
     fn attach(self: *MusicRuntime) void {
+        if (self.control.hasBoundOfflineRoute()) {
+            std.debug.assert(self.control.bound_route_state.load(.acquire) == .bound and self.control.bound_route_renderer == self.renderer and self.control.bound_music_history == .never_attached);
+            self.control.bound_music_history = .attached;
+        }
         if (self.generation) |generation| self.control.scheduled.asset_generation = generation.runtime_generation;
         self.control.music_runtime = self;
         self.renderer.music_trace = &self.group_events;
@@ -933,17 +1068,1787 @@ pub const MusicRuntime = struct {
     /// existing Render driver to execute bootstrap while pollLoad is Pending;
     /// ordinary request/SFX admission stays closed until the real install receipt. This increment does not change a running render
     /// owner's generation, reopen a device, or silently provide hot reload.
+    pub const ResidentRebindTestStage = enum { producer_before_entry, producer_entered, worker_claimed, commit_before_publish, ready_before_publish };
+    pub const ResidentRebindTestHook = struct { context: *anyopaque, call: *const fn (*anyopaque, ResidentRebindTestStage) void };
+    fn residentRebindHook(self: *MusicRuntime, stage: ResidentRebindTestStage) void {
+        if (@import("builtin").is_test) if (self.resident_rebind_test_hook) |hook| hook.call(hook.context, stage);
+    }
+    const ResidentRecoveryHistoryV1 = struct {
+        generation: u64,
+        segment_index: u32,
+        accepted_device_epoch_at_archive: u64,
+        loss_render_frame: u64,
+        stage: @FieldType(device_recovery.Status, "stage"),
+    };
+    fn archiveResidentRecoveryMetadata(self: *MusicRuntime) void {
+        if (self.device_recovery_state) |recovery| self.resident_rebind_previous_recovery = .{
+            .generation = recovery.generation,
+            .segment_index = recovery.segment,
+            .accepted_device_epoch_at_archive = self.device_accepted_epoch.load(.acquire),
+            .loss_render_frame = recovery.loss.render_frame,
+            .stage = self.device_status.stage,
+        };
+        // Called only after real physical/lease drain, never to cause that drain.
+        // No Clock.map/Generation pointer survives as historical diagnostics.
+        self.device_recovery_state = null;
+    }
+    pub const ResidentRebindTicketV1 = struct { context: u64, sequence: u64 };
+    pub const ResidentCommittedBindingV1 = struct { bank: v1.BankRefV1, binding_serial: u64 };
+    pub const ResidentBindingIdentityV1 = struct {
+        bank: v1.BankRefV1,
+        binding_serial: u64,
+        registry: generation_registry.WithdrawnBinding,
+        transport_epoch: u64,
+    };
+    pub const ResidentRebindResultV1 = union(enum) {
+        preparing,
+        prepared,
+        failed: anyerror,
+        cancelled,
+        committed_stopped: ResidentCommittedBindingV1,
+    };
+    const stage_contract = @import("runtime_resident_stage_contract.zig");
+    pub const ResidentStageEnvelopeV1 = stage_contract.EnvelopeV1;
+    pub const ResidentStageRequestV1 = stage_contract.RequestV1;
+    pub const ResidentStageKindV1 = stage_contract.KindV1;
+    const ResidentStages = struct {
+        envelope: ResidentStageEnvelopeV1,
+        admission: rt.virtual_voice.Admission,
+        buffers: [2][]layer_owner.BindingV1,
+        counts: [2]usize = .{ 0, 0 },
+        active: u1 = 0,
+        kind: ResidentStageKindV1 = .plain,
+        last_optional_loss_binding: ?ResidentCommittedBindingV1 = null,
+
+        fn create(allocator: std.mem.Allocator, envelope: ResidentStageEnvelopeV1, admission: rt.virtual_voice.Admission) !*ResidentStages {
+            if (envelope.version != 1) return error.UnsupportedVersion;
+            if (envelope.max_gain_bindings == 0 or envelope.max_gain_bindings > admission.platform.max_table_records) return error.ResourceLimitExceeded;
+            const first = try allocator.alloc(layer_owner.BindingV1, envelope.max_gain_bindings);
+            errdefer allocator.free(first);
+            const second = try allocator.alloc(layer_owner.BindingV1, envelope.max_gain_bindings);
+            errdefer allocator.free(second);
+            const self = try allocator.create(ResidentStages);
+            self.* = .{ .envelope = envelope, .admission = admission, .buffers = .{ first, second } };
+            return self;
+        }
+        fn config(self: *const ResidentStages, slot: u1) layer_owner.ConfigV1 {
+            return .{ .bindings = self.buffers[slot][0..self.counts[slot]] };
+        }
+        fn bytes(self: *const ResidentStages) usize {
+            return @sizeOf(ResidentStages) + 2 * self.buffers[0].len * @sizeOf(layer_owner.BindingV1);
+        }
+        fn destroy(self: *ResidentStages, allocator: std.mem.Allocator) void {
+            allocator.free(self.buffers[0]);
+            allocator.free(self.buffers[1]);
+            allocator.destroy(self);
+        }
+    };
+    pub const ResidentGraphEnvelopeV1 = struct {
+        version: u16 = 1,
+        profile: rt.bus_runtime.bg.Profile,
+        max_stingers: u16,
+    };
+    pub const ResidentGraphOperationV1 = enum { activate, retire };
+    pub const ResidentGraphProgressV1 = enum { closing, preparing, queued, pending_release };
+    pub const ResidentGraphTransitionTicketV1 = struct {
+        binding: ResidentCommittedBindingV1,
+        operation: ResidentGraphOperationV1,
+        sequence: u64,
+    };
+    pub const ResidentGraphTransitionResultV1 = union(enum) {
+        pending: ResidentGraphProgressV1,
+        activation_ready: api.PhaseReceipt,
+        retired: api.PhaseReceipt,
+        released_without_install,
+        failed: struct { reason: v1.FailureV1, phase: ?api.PhaseReceipt = null },
+    };
+    const ResidentGraphTransition = struct {
+        ticket: ResidentGraphTransitionTicketV1,
+        result: ResidentGraphTransitionResultV1 = .{ .pending = .closing },
+        plan: ?policy.Plan = null,
+        actual_phase: ?api.PhaseReceipt = null,
+        cancel_requested: bool = false,
+        device_epoch: u64 = 0,
+        retire_executed: bool = false,
+        failure: ?v1.FailureV1 = null,
+    };
+    const ResidentGraphStages = struct {
+        envelope: ResidentGraphEnvelopeV1,
+        admission: rt.virtual_voice.Admission,
+        kind: ResidentStageKindV1 = .plain,
+        next_transition: u64 = 1,
+        transition: ?ResidentGraphTransition = null,
+        activation: ?api.PhaseReceipt = null,
+        loss_stopped: bool = false,
+        last_loss_binding: ?ResidentCommittedBindingV1 = null,
+    };
+    pub const ResidentGraphStageStatusV1 = struct {
+        kind: ResidentStageKindV1,
+        binding: ?ResidentCommittedBindingV1,
+        graph: ?rt.bus_runtime.Handle,
+        transition: ?ResidentGraphTransitionTicketV1,
+        progress: ?ResidentGraphProgressV1,
+        activation: ?api.PhaseReceipt,
+        explicit_ready: bool,
+        loss_stopped: bool,
+        last_loss_binding: ?ResidentCommittedBindingV1,
+    };
+    /// Fixed resident plain/graph stage envelope. Legacy constructors and
+    /// ConfigV1 stay unchanged; optional+graph and service profiles reject.
+    pub fn createV1WithResidentGraphStages(allocator: std.mem.Allocator, control: *rt.ControlRuntime, session: *audio.BoundOfflineSession, config: v1.ConfigV1, envelope: ResidentGraphEnvelopeV1) !*MusicRuntime {
+        const renderer = session.renderer();
+        if (envelope.version != 1) return error.UnsupportedVersion;
+        try envelope.profile.validate();
+        if (envelope.max_stingers == 0 or envelope.max_stingers > policy.capacity) return error.ResourceLimitExceeded;
+        if (renderer.runtime != control or !control.hasBoundOfflineRoute() or config.kind != .offline or config.control_driver != .integrated or config.snapshot_profile != .resident_v1 or config.policy_support != .disabled or config.streaming_reservation != .initial_bank_only or config.streamed_fill_mode != .full_span or config.layer_gain.bindings.len != 0 or config.crossfade.bindings.len != 0 or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
+        const admission = control.voice_admission orelse return error.ProfileMismatch;
+        if (control.voice_context_id != config.context) return error.InvalidState;
+        if (!std.meta.eql(try rt.virtual_voice.admitWithPlatform(admission.platform, admission.voice), admission)) return error.ProfileMismatch;
+        return createV1Profile(allocator, control, renderer, config, rt.streaming.release_profile, null, session, null, null, envelope, null);
+    }
+    fn validateResidentGraphCandidate(self: *const MusicRuntime, value: *const Generation) !void {
+        const stages = self.resident_graph_stages orelse return error.UnsupportedCapability;
+        try value.validateResidentStagePlatform(stages.admission);
+        if (value.sources.len != 0 or value.service != null or value.service_custody != null or value.layer_owner != null or value.resident_optional_layers) return error.UnsupportedCapability;
+        for (value.loaded.tables.sounds) |sound| if (sound.storage != .resident) return error.UnsupportedCapability;
+        const graph = value.loaded.bus_graph orelse return error.UnsupportedCapability;
+        const policies = value.policies orelse return error.UnsupportedCapability;
+        if (policies.stingers.len > stages.envelope.max_stingers) return error.ResourceLimitExceeded;
+        inline for (std.meta.fields(rt.bus_runtime.bg.Profile)) |field| {
+            if (@field(graph.profile, field.name) > @field(stages.envelope.profile, field.name)) return error.ResourceLimitExceeded;
+        }
+    }
+    pub fn residentGraphStageStatusV1(self: *MusicRuntime) !ResidentGraphStageStatusV1 {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        const stages = self.resident_graph_stages orelse return error.UnsupportedCapability;
+        const transition = stages.transition;
+        return .{
+            .kind = stages.kind,
+            .binding = if (self.generation != null) .{ .bank = self.bankRef(), .binding_serial = self.resident_binding_serial } else null,
+            .graph = if (self.policy_storage) |storage| if (storage.graph) |graph| graph.handle else null else null,
+            .transition = if (transition) |value| value.ticket else null,
+            .progress = if (transition) |value| if (value.result == .pending) value.result.pending else null else null,
+            .activation = stages.activation,
+            .explicit_ready = self.generation != null and self.resident_explicit_ready,
+            .loss_stopped = stages.loss_stopped,
+            .last_loss_binding = stages.last_loss_binding,
+        };
+    }
+
+    fn currentResidentBinding(self: *const MusicRuntime) ResidentCommittedBindingV1 {
+        return .{ .bank = self.bankRef(), .binding_serial = self.resident_binding_serial };
+    }
+    fn graphBindingMatches(self: *const MusicRuntime, binding: ResidentCommittedBindingV1) bool {
+        return self.generation != null and std.meta.eql(self.currentResidentBinding(), binding);
+    }
+    pub fn requireResidentGraphTickV1(self: *const MusicRuntime, scope: rt.ControlRuntime.TickV1, binding: ResidentCommittedBindingV1, handle: ?rt.bus_runtime.Handle, operation: enum { prepare, release }) !void {
+        // Registered thread/real Tick validation precede ALL plain ledger reads.
+        try self.checkControlV1();
+        try scope.validate();
+        if (scope.runtime != self.control or self.control.music_runtime != self or !self.control_guard.load(.acquire) or self.tick_scope == null or !std.meta.eql(self.tick_scope.?, scope)) return error.InvalidState;
+        if (self.tick_entry != .collecting and self.tick_entry != .preparing) return error.InvalidState;
+        const stages = self.resident_graph_stages orelse return error.UnsupportedCapability;
+        if (!self.graphBindingMatches(binding) or stages.kind != .graph_resident_stinger) return error.InvalidState;
+        const storage = self.policy_storage orelse return error.InvalidState;
+        switch (operation) {
+            .prepare => {
+                const transaction = stages.transition orelse return error.InvalidState;
+                if (self.tick_entry != .preparing or handle != null or transaction.ticket.operation != .activate or !std.meta.eql(transaction.ticket.binding, binding) or transaction.result != .pending or transaction.plan != null or storage.graph != null) return error.InvalidState;
+            },
+            .release => {
+                const graph = storage.graph orelse return error.InvalidState;
+                if (handle == null or !handle.?.eql(graph.handle) or graph.generation != binding.bank.asset_generation or storage.physicalCount() != 0) return error.InvalidState;
+                if (stages.transition) |transaction| {
+                    if (!std.meta.eql(transaction.ticket.binding, binding) or transaction.plan != null or transaction.result != .pending or transaction.result.pending != .pending_release) return error.InvalidState;
+                } else if (!self.shutdown_requested.load(.acquire)) return error.InvalidState;
+            },
+        }
+    }
+    pub fn beginResidentGraphTransitionOwnedV1(self: *MusicRuntime, session: *audio.BoundOfflineSession, nonce: u64, binding: ResidentCommittedBindingV1, operation: ResidentGraphOperationV1) anyerror!ResidentGraphTransitionTicketV1 {
+        const observation = try session.validateResidentRebindOperationV1(self, nonce, if (operation == .activate) .{ .graph_activate = binding } else .{ .graph_retire = binding });
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control.control_active.store(false, .release);
+        if (self.worker_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentWorker;
+        defer self.worker_guard.store(false, .release);
+        const stages = self.resident_graph_stages orelse return error.UnsupportedCapability;
+        if (!self.graphBindingMatches(binding) or stages.kind != .graph_resident_stinger) return error.InvalidState;
+        if (stages.transition != null) return error.ResidentTransactionBusy;
+        if (stages.next_transition == std.math.maxInt(u64)) return error.IdentityExhausted;
+        if (self.shutdown_requested.load(.acquire) or !self.control.accepting.load(.acquire)) return error.RuntimeStopped;
+        if (self.deviceRecoveryActive() or self.device_event != null or self.device_accepted_epoch.load(.acquire) != observation.device_epoch or self.unloading) return error.DrainPending;
+        const storage = self.policy_storage orelse return error.InvalidState;
+        if (operation == .activate) {
+            if (stages.loss_stopped or self.resident_explicit_ready or stages.activation != null or storage.graph != null or storage.graph_installed or self.resident_rebind_gate.load(.acquire) != resident_gate_closed) return error.InvalidState;
+        } else {
+            // Minimal graph edge is a genuine stopped stage. Do not silently
+            // stop caller voices or inherit an in-flight musical request.
+            if (self.pending != null or self.active_group != null or self.preparing != null or self.in_flight != null or self.layer_in_flight != null or self.interruption != null or storage.physicalCount() != 0) return error.DrainPending;
+            for (self.retired_groups) |group| if (group != null) return error.DrainPending;
+        }
+        const ticket: ResidentGraphTransitionTicketV1 = .{ .binding = binding, .operation = operation, .sequence = stages.next_transition };
+        stages.next_transition += 1;
+        // Acceptance/result credit is committed before closing admission.
+        // Existing entered producers retain their actual packed credit.
+        stages.transition = .{ .ticket = ticket, .device_epoch = observation.device_epoch };
+        _ = self.resident_rebind_gate.fetchOr(resident_gate_closed, .acq_rel);
+        self.admission_handle.store(0, .release);
+        self.resident_explicit_ready = false;
+        self.state = .loading_bank;
+        self.publishSnapshot();
+        return ticket;
+    }
+    pub fn pollResidentGraphTransitionV1(self: *MusicRuntime, ticket: ResidentGraphTransitionTicketV1) !ResidentGraphTransitionResultV1 {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        const stages = self.resident_graph_stages orelse return error.UnsupportedCapability;
+        const transaction = stages.transition orelse return error.InvalidHandle;
+        if (!std.meta.eql(transaction.ticket, ticket)) return error.InvalidHandle;
+        return transaction.result;
+    }
+    pub fn ackResidentGraphTransitionV1(self: *MusicRuntime, ticket: ResidentGraphTransitionTicketV1) !void {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        const stages = self.resident_graph_stages orelse return error.UnsupportedCapability;
+        const transaction = stages.transition orelse return error.InvalidHandle;
+        if (!std.meta.eql(transaction.ticket, ticket)) return error.InvalidHandle;
+        if (transaction.result == .pending or transaction.plan != null) return error.DrainPending;
+        stages.transition = null; // graph/binding evidence deliberately survives
+        self.publishSnapshot();
+    }
+    fn graphTransitionFailed(self: *MusicRuntime, reason: v1.FailureV1) void {
+        const stages = self.resident_graph_stages.?;
+        const transaction = &stages.transition.?;
+        transaction.failure = reason;
+        transaction.result = .{ .failed = .{ .reason = reason, .phase = transaction.actual_phase } };
+        self.last_error = reason;
+        self.publishSnapshot();
+    }
+    fn releaseResidentGraphOwned(self: *MusicRuntime, scope: rt.ControlRuntime.TickV1) !bool {
+        const storage = self.policy_storage orelse return true;
+        const graph = storage.graph orelse return true;
+        scope.releaseResidentStageGraph(self, self.currentResidentBinding(), graph.handle) catch |err| switch (err) {
+            error.GraphBusy => return false,
+            else => return err,
+        };
+        // Current observer holds only a copied graph/token, not a resource pin.
+        // Real graph release has succeeded under the same Control guard.
+        if (self.observer_current_binding) |binding| {
+            if (binding.graph.eql(graph.handle)) self.observer_current_binding = null;
+        }
+        storage.graph = null;
+        storage.graph_installed = false;
+        self.resident_graph_stages.?.activation = null;
+        return true;
+    }
+    fn collectResidentGraph(self: *MusicRuntime, scope: rt.ControlRuntime.TickV1) !void {
+        const stages = self.resident_graph_stages orelse return;
+        if (stages.kind != .graph_resident_stinger or self.generation == null) return;
+        const storage = self.policy_storage orelse return;
+        if (stages.transition) |*transaction| {
+            if (transaction.result != .pending) return;
+            if (transaction.plan) |*plan| {
+                if (!try self.collectPolicyPlan(plan)) return;
+                transaction.actual_phase = plan.phase;
+                const executed = plan.phase != null and plan.phase.?.outcome == .executed;
+                const failure = plan.failure orelse .cancelled;
+                if (!try self.releasePolicyPlan(&transaction.plan)) return;
+                if (transaction.ticket.operation == .activate) {
+                    storage.graph_installed = executed;
+                    if (executed) {
+                        stages.activation = transaction.actual_phase;
+                        if (!stages.loss_stopped and !self.shutdown_requested.load(.acquire)) {
+                            transaction.result = .{ .activation_ready = transaction.actual_phase.? };
+                            self.publishSnapshot();
+                            return;
+                        }
+                        // A real install happened before loss/shutdown. Retain
+                        // its graph for actual retirement, never claim rollback.
+                        self.graphTransitionFailed(.cancelled);
+                        return;
+                    }
+                    transaction.failure = failure;
+                    transaction.result = .{ .pending = .pending_release };
+                } else if (executed) {
+                    transaction.retire_executed = true;
+                    storage.graph_installed = false;
+                    transaction.result = .{ .pending = .pending_release };
+                } else {
+                    self.graphTransitionFailed(failure);
+                    return;
+                }
+            }
+            if (transaction.result == .pending and transaction.result.pending == .pending_release) {
+                if (!try self.releaseResidentGraphOwned(scope)) return;
+                if (transaction.failure) |failure| self.graphTransitionFailed(failure) else {
+                    transaction.result = if (transaction.retire_executed) .{ .retired = transaction.actual_phase.? } else .released_without_install;
+                    self.publishSnapshot();
+                }
+            }
+        } else if (self.shutdown_requested.load(.acquire) and storage.physicalCount() == 0) {
+            // Ordinary renderer shutdown is an actual retire route, not a fake
+            // graph command receipt. Do not manufacture a transaction terminal.
+            if (storage.graph) |graph| {
+                if (!try scope.graphActive(graph.handle)) _ = try self.releaseResidentGraphOwned(scope);
+            }
+        }
+    }
+    fn prepareResidentGraph(self: *MusicRuntime, scope: rt.ControlRuntime.TickV1) !void {
+        const stages = self.resident_graph_stages orelse return;
+        if (stages.kind != .graph_resident_stinger or self.generation == null) return;
+        const transaction = if (stages.transition) |*value| value else return;
+        if (transaction.result != .pending or transaction.result.pending == .pending_release) return;
+        const storage = self.policy_storage orelse return error.InvalidState;
+        if ((transaction.ticket.operation == .activate and stages.loss_stopped) or transaction.device_epoch != self.device_accepted_epoch.load(.acquire) or self.shutdown_requested.load(.acquire)) transaction.cancel_requested = true;
+        if (self.resident_rebind_gate.load(.acquire) != resident_gate_closed or self.active_producers.load(.acquire) != 0) return;
+        self.rejectQueuedV1();
+        if (self.ingress.occupied.load(.acquire) != 0) return;
+        if (transaction.plan) |*plan| {
+            if (transaction.cancel_requested) {
+                if ((try self.scheduleResult(plan.block)) == null and plan.cancellation == null) {
+                    plan.cancellation = try self.cancelSchedule(.{ .target = plan.block, .requested_frame = self.control_frame });
+                    plan.submitted = true;
+                }
+                return;
+            }
+            try self.submitPolicyPlan(plan);
+            if (plan.submitted) self.policy_render_permitted.store(true, .release);
+            return;
+        }
+        if (transaction.cancel_requested) {
+            transaction.failure = .cancelled;
+            transaction.result = .{ .pending = .pending_release };
+            // An active graph cannot be released by this branch. Its retained
+            // binding survives the failed operation and is retired after ack.
+            if (storage.graph) |graph| if (try scope.graphActive(graph.handle)) {
+                self.graphTransitionFailed(.cancelled);
+            };
+            return;
+        }
+        transaction.result = .{ .pending = .preparing };
+        if (transaction.ticket.operation == .activate and storage.graph == null) {
+            const generation = self.generation.?;
+            const graph = generation.loaded.bus_graph orelse return error.InvalidState;
+            const desc = graph.adapter;
+            const handle = scope.prepareResidentStageGraph(self, transaction.ticket.binding, self.allocator, graph.desc, graph.profile, .{ .music_bus = desc.music_bus, .sfx_bus = desc.sfx_bus, .legacy_music_bus = desc.legacy_music_bus, .legacy_master_bus = desc.legacy_master_bus, .reverb_bus = desc.reverb_bus }) catch |err| {
+                self.graphTransitionFailed(failureV1(err));
+                return;
+            };
+            storage.graph = .{ .handle = handle, .generation = generation.runtime_generation, .authored_generation = generation.loaded.metadata.generation, .build_id = buildId(generation.loaded.content_hash), .bank_content_hash = generation.loaded.content_hash };
+            if (self.observer_current_requested) {
+                if (scope.enableBusDebugTargets(handle)) |token| self.observer_current_binding = .{ .graph = handle, .token = token } else |_| {}
+            }
+        }
+        const graph = storage.graph orelse {
+            transaction.result = .{ .pending = .pending_release };
+            return;
+        };
+        if (transaction.ticket.operation == .retire and !try scope.graphActive(graph.handle)) {
+            transaction.result = .{ .pending = .pending_release };
+            return;
+        }
+        const command = self.policyCommand() catch |err| {
+            self.graphTransitionFailed(failureV1(err));
+            return;
+        };
+        const payload: rt.ScheduledPayload = if (transaction.ticket.operation == .activate) .{ .graph_install = .{ .graph = graph.handle } } else .{ .graph_retire = .{ .graph = graph.handle } };
+        transaction.plan = self.preparePolicyPlan(.{ .identity = command, .payload = payload }) catch |err| {
+            self.graphTransitionFailed(failureV1(err));
+            return;
+        };
+        transaction.result = .{ .pending = .queued };
+        try self.submitPolicyPlan(&transaction.plan.?);
+        if (transaction.plan.?.submitted) self.policy_render_permitted.store(true, .release);
+    }
+
+    const ResidentRebindSlot = struct {
+        stage: ResidentStageKindV1 = .plain,
+        ticket: ?ResidentRebindTicketV1 = null,
+        previous: ?ResidentBindingIdentityV1 = null,
+        candidate: ?*Generation = null,
+        reservation: ?generation_registry.StoppedReservation = null,
+        result: ResidentRebindResultV1 = .preparing,
+        bank_size: usize = 0,
+        bank_hash: [32]u8 = @splat(0),
+    };
+    const resident_gate_closed: u32 = @as(u32, 1) << 31;
+
+    /// Explicit fixed profile; unchanged ConfigV1 and ordinary constructors.
+    pub fn createV1WithResidentRebind(allocator: std.mem.Allocator, control: *rt.ControlRuntime, session: *audio.BoundOfflineSession, config: v1.ConfigV1) !*MusicRuntime {
+        const renderer = session.renderer();
+        if (renderer.runtime != control or !control.hasBoundOfflineRoute() or config.kind != .offline or config.control_driver != .integrated or config.snapshot_profile != .resident_v1 or config.policy_support != .disabled or config.streaming_reservation != .initial_bank_only or config.streamed_fill_mode != .full_span or config.layer_gain.bindings.len != 0 or config.crossfade.bindings.len != 0 or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
+        return createV1Profile(allocator, control, renderer, config, rt.streaming.release_profile, null, session, null, null, null, null);
+    }
+    /// Explicit fixed two-profile stage owner; initial load is always plain.
+    /// Capacity is reserved before attachment; no change to legacy ConfigV1.
+    pub fn createV1WithResidentStages(allocator: std.mem.Allocator, control: *rt.ControlRuntime, session: *audio.BoundOfflineSession, config: v1.ConfigV1, envelope: ResidentStageEnvelopeV1) !*MusicRuntime {
+        const renderer = session.renderer();
+        if (renderer.runtime != control or !control.hasBoundOfflineRoute() or config.kind != .offline or config.control_driver != .integrated or config.snapshot_profile != .resident_v1 or config.policy_support != .disabled or config.streaming_reservation != .initial_bank_only or config.streamed_fill_mode != .full_span or config.layer_gain.bindings.len != 0 or config.crossfade.bindings.len != 0 or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
+        const admission = control.voice_admission orelse return error.ProfileMismatch;
+        if (control.voice_context_id != config.context) return error.InvalidState;
+        const checked = try rt.virtual_voice.admitWithPlatform(admission.platform, admission.voice);
+        if (!std.meta.eql(checked, admission)) return error.ProfileMismatch;
+        return createV1Profile(allocator, control, renderer, config, rt.streaming.release_profile, null, session, null, envelope, null, null);
+    }
+    /// Read only under Music Control ownership or an entered packed producer.
+    fn activeLayerConfig(self: *const MusicRuntime) layer_owner.ConfigV1 {
+        if (self.resident_stages) |stages| return stages.config(stages.active);
+        return self.config_v1.layer_gain;
+    }
+    pub const ResidentStageStatusV1 = struct {
+        kind: ResidentStageKindV1,
+        envelope: ResidentStageEnvelopeV1,
+        binding: ?ResidentCommittedBindingV1,
+        explicit_ready: bool,
+        loss_stopped: bool,
+        last_optional_loss_binding: ?ResidentCommittedBindingV1,
+    };
+    pub fn residentStageStatusV1(self: *MusicRuntime) !ResidentStageStatusV1 {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        const stages = self.resident_stages orelse return error.UnsupportedCapability;
+        return .{ .kind = stages.kind, .envelope = stages.envelope, .binding = if (self.generation != null) .{ .bank = self.bankRef(), .binding_serial = self.resident_binding_serial } else null, .explicit_ready = self.generation != null and self.resident_explicit_ready, .loss_stopped = self.optional_loss_stopped, .last_optional_loss_binding = stages.last_optional_loss_binding };
+    }
+    /// Internal fixed bridge check, including real registered thread identity.
+    /// Called before the session reads its plain operation descriptor.
+    pub fn requireResidentRebindSessionV1(self: *const MusicRuntime, session: *audio.BoundOfflineSession) !void {
+        try self.checkControlV1();
+        if (self.resident_rebind_session != session or session.renderer() != self.renderer or self.renderer.runtime != self.control or self.control.music_runtime != self) return error.InvalidState;
+        try self.renderer.validateCanonicalRoute();
+    }
+    fn residentReadyState(self: *const MusicRuntime) api.MusicRuntimeState {
+        return if (self.resident_rebind_session != null and !self.resident_explicit_ready) (if (self.shutdown_requested.load(.acquire)) .shutting_down else .loading_bank) else .ready;
+    }
+    fn publishResidentAdmissionHandle(self: *MusicRuntime) void {
+        const graph_stopped = if (self.resident_graph_stages) |stages| stages.loss_stopped else false;
+        self.admission_handle.store(if ((self.resident_rebind_session != null and !self.resident_explicit_ready) or self.optional_loss_stopped or graph_stopped) 0 else self.handle_incarnation, .release);
+    }
+    fn enterResidentRebindProducer(self: *MusicRuntime) !void {
+        if (self.resident_rebind_session == null) return;
+        self.residentRebindHook(.producer_before_entry);
+        var value = self.resident_rebind_gate.load(.acquire);
+        for (0..64) |_| {
+            if (value & resident_gate_closed != 0) return error.AcquisitionClosed;
+            if (value == resident_gate_closed - 1) return error.ResourceLimitExceeded;
+            if (self.resident_rebind_gate.cmpxchgWeak(value, value + 1, .acq_rel, .acquire)) |actual| value = actual else {
+                self.residentRebindHook(.producer_entered);
+                return;
+            }
+        }
+        return error.ConcurrentControl;
+    }
+    fn leaveResidentRebindProducer(self: *MusicRuntime) void {
+        if (self.resident_rebind_session == null) return;
+        const previous = self.resident_rebind_gate.fetchSub(1, .release);
+        if (previous & ~resident_gate_closed == 0) @panic("resident producer credit underflow");
+    }
+    // Private to the startup-owned opaque aggregate. No raw MusicRuntime for
+    // this profile is returned by a public constructor.
+    const OwnedStreamProfile = struct { admission: rt.virtual_voice.Admission, direct_transition: ?u64 = null, selector_transition: ?u64 = null, scene_graph: bool = false, bounded_scene_layers: bool = false, scene_graph_v3: bool = false, cue_exit_timing: bool = false, fixed_meter_6_8: bool = false, constant_bpm: ?u32 = null };
+    const OwnedStreamStages = struct {
+        const Phase = enum(u8) { idle, sources_queued, sources_preparing, sources_completed, retiring, retired };
+        const QueuedScene = struct {
+            ticket: v1.RequestTicketV1,
+            source_group: rt.GroupHandle,
+            source_state: u32,
+            source_segment: u64,
+            source_incarnation: u64,
+            target: api.MusicStateId,
+        };
+        admission: rt.virtual_voice.Admission,
+        direct_transition: ?u64 = null,
+        selector_transition: ?u64 = null,
+        scene_graph: bool = false,
+        bounded_scene_layers: bool = false,
+        scene_graph_v3: bool = false,
+        cue_exit_timing: bool = false,
+        fixed_meter_6_8: bool = false,
+        constant_bpm: ?u32 = null,
+        authored_timing_config: ?authored_timing.ConfigV1 = null,
+        queued_scene: ?QueuedScene = null,
+        phase: std.atomic.Value(Phase) = .init(.idle),
+        provider: ?assets.SourceProviderV2 = null,
+        request_stream: bool = false,
+        current_stream: bool = false,
+        cancelled: bool = false,
+        failure: ?anyerror = null,
+        loss_stopped: bool = false,
+    };
+    fn ownedDirectStreamCapacity(quantum_frames: u32) !rt.streaming.StreamCapacityProfile {
+        if (quantum_frames == 0 or quantum_frames > 256) return error.UnsupportedCapability;
+        var profile = rt.streaming.release_profile;
+        // A real publication is observed only after Render consumes a block.
+        // Reserve the 6000-frame tail plus visibility lag, scheduling lead and
+        // one block of cue alignment, while retaining the same 8192-frame rings.
+        const horizon: u64 = 6000 + @as(u64, quantum_frames) * 2 +
+            rt.scheduler.default_profile.min_plan_lead_frames + rt.scheduler.default_profile.late_race_budget_frames;
+        profile.high_frames = profile.ring_frames - profile.decode_chunk_frames;
+        try profile.validate();
+        if (horizon > profile.high_frames or
+            try rt.streaming.Service.capacityBytes(profile) != try rt.streaming.Service.capacityBytes(rt.streaming.release_profile)) return error.UnsupportedCapability;
+        return profile;
+    }
+    fn createOwnedStreamStage(allocator: std.mem.Allocator, control: *rt.ControlRuntime, session: *audio.BoundOfflineSession, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, direct_transition: ?u64, selector_transition: ?u64, scene_graph: bool, bounded_scene_layers: bool, scene_graph_v3: bool, cue_exit_timing: bool, constant_bpm: ?u32, fixed_meter_6_8: bool) !*MusicRuntime {
+        if (fixed_meter_6_8 and (!scene_graph_v3 or cue_exit_timing or constant_bpm != null or config.kind != .offline)) return error.UnsupportedCapability;
+        if (constant_bpm) |bpm| {
+            _ = try constantTempoBarFrames(bpm);
+            if (!scene_graph_v3 or cue_exit_timing or config.kind != .offline) return error.UnsupportedCapability;
+        }
+        if (cue_exit_timing and !scene_graph_v3) return error.UnsupportedCapability;
+        if (scene_graph_v3 and (!scene_graph or !bounded_scene_layers or config.quantum_frames != 256)) return error.UnsupportedCapability;
+        if (bounded_scene_layers and !scene_graph) return error.UnsupportedCapability;
+        if ((selector_transition != null or scene_graph) and direct_transition == null) return error.UnsupportedCapability;
+        if (scene_graph and selector_transition != null) return error.UnsupportedCapability;
+        if (direct_transition) |id| {
+            const count: usize = if (scene_graph_v3) config.crossfade.bindings.len else if (scene_graph) 4 else if (selector_transition != null) 2 else 1;
+            if (scene_graph_v3 and (count == 0 or count > 8)) return error.UnsupportedCapability;
+            if (id == 0 or config.crossfade.bindings.len != count or config.crossfade.bindings[0].transition_id != id or config.crossfade.bindings[0].curve != .linear) return error.UnsupportedCapability;
+            if (selector_transition) |second| if (second == 0 or second == id or config.crossfade.bindings[1].transition_id != second or config.crossfade.bindings[1].curve != .linear) return error.UnsupportedCapability;
+            if (scene_graph) for (config.crossfade.bindings) |binding| {
+                if (binding.curve != .linear) return error.UnsupportedCapability;
+            };
+            if (admission.voice.max_real_voices < 8 or admission.voice.max_groups < 2 or rt.streaming.release_profile.max_streams < 8) return error.VoiceBudgetExceeded;
+        } else if (config.crossfade.bindings.len != 0) return error.UnsupportedCapability;
+        if (config.kind != .offline or config.control_driver != .integrated or config.streaming_reservation != .release_profile or config.snapshot_profile != .resident_v1 or config.policy_support != .disabled or config.streamed_fill_mode != .full_span or config.layer_gain.bindings.len != 0 or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
+        if (control.voice_admission == null or !std.meta.eql(control.voice_admission.?, admission) or control.voice_context_id != config.context) return error.ProfileMismatch;
+        if (!std.meta.eql(try rt.virtual_voice.admitWithPlatform(admission.platform, admission.voice), admission)) return error.ProfileMismatch;
+        if (session.renderer().runtime != control or !control.hasBoundOfflineRoute()) return error.InvalidState;
+        const profile = if (direct_transition != null) try ownedDirectStreamCapacity(config.quantum_frames) else rt.streaming.release_profile;
+        return createV1Profile(allocator, control, session.renderer(), config, profile, null, session, null, null, null, .{ .admission = admission, .direct_transition = direct_transition, .selector_transition = selector_transition, .scene_graph = scene_graph, .bounded_scene_layers = bounded_scene_layers, .scene_graph_v3 = scene_graph_v3, .cue_exit_timing = cue_exit_timing, .constant_bpm = constant_bpm, .fixed_meter_6_8 = fixed_meter_6_8 });
+    }
+    fn validateOwnedStreamContent(self: *const MusicRuntime, value: *const Generation, stream: bool) !void {
+        const stages = self.owned_stream_stages orelse return error.UnsupportedCapability;
+        try value.validateResidentStagePlatform(stages.admission);
+        // The independently owned single-event PCM is reserved at its fixed
+        // startup maximum even when no event is playing. It is not free budget
+        // merely because it has not acquired a mixer instance yet.
+        var resident_bytes: u64 = 48_000 * @sizeOf(f32);
+        if (self.scene_sidechain != null) resident_bytes += fixed_scene_sidechain.reservation_bytes;
+        for (value.owners) |*owner| if (!owner.stream_token) {
+            resident_bytes = try std.math.add(u64, resident_bytes, try std.math.mul(u64, owner.samples.len, @sizeOf(f32)));
+        };
+        if (resident_bytes > stages.admission.voice.resident_budget_bytes) return error.ResourceLimitExceeded;
+        if (value.loaded.bus_graph != null or value.policies != null or value.layer_owner != null or value.resident_optional_layers) return error.UnsupportedCapability;
+        if (stages.direct_transition != null) {
+            if (!stream) return error.UnsupportedCapability;
+            return self.validateOwnedDirectCrossfadeContent(value);
+        }
+        if (stream) {
+            const tables = value.loaded.tables;
+            if (value.sources.len != 4 or tables.sounds.len != 4 or tables.layers.len != 4 or tables.segments.len != 1 or tables.states.len != 1 or tables.themes.len != 1 or tables.transitions.len != 0 or tables.fills.len != 0 or tables.fill_steps.len != 0 or tables.stinger_policies.len != 0) return error.UnsupportedCapability;
+            const segment = tables.segments[0];
+            if (segment.layers.count != 4 or segment.storage != .streaming or segment.fallback_segment != s.none or segment.pickup_ticks != 0 or segment.emergency != 0) return error.UnsupportedCapability;
+            for (value.loaded.tables.sounds) |sound| if (sound.storage != .streaming) return error.UnsupportedCapability;
+            for (value.loaded.tables.layers) |layer| if (layer.required != 1) return error.UnsupportedCapability;
+        } else {
+            try validateResidentRebindCandidate(value);
+        }
+    }
+    fn validateOwnedDirectCrossfadeContent(self: *const MusicRuntime, value: *const Generation) !void {
+        const stages = self.owned_stream_stages orelse return error.UnsupportedCapability;
+        const id = stages.direct_transition orelse return error.UnsupportedCapability;
+        if (stages.scene_graph_v3) return self.validateOwnedSceneGraphV3Content(value);
+        if (stages.scene_graph) return self.validateOwnedSceneCrossfadeContent(value);
+        if (stages.selector_transition != null) return self.validateOwnedSelectorCrossfadeContent(value, id);
+        const t = value.loaded.tables;
+        if (value.sources.len != 8 or t.sounds.len != 8 or t.layers.len != 8 or t.segments.len != 2 or t.states.len != 2 or t.themes.len != 1 or t.transitions.len != 1 or t.transition_paths.len != 1 or t.selectors.len != 2 or t.candidates.len != 2) return error.UnsupportedCapability;
+        if (t.fills.len > 1 or t.fill_steps.len != 0 or t.stingers.len != 0 or t.stinger_policies.len != 0 or t.contexts.len != 0 or t.parameters.len != 0 or t.logic.len != 0 or t.instructions.len != 0 or t.curves.len != 0 or t.sidechains.len != 0 or t.acoustic_profiles.len != 0) return error.UnsupportedCapability;
+        for (t.fills) |fill| if (fill.steps.count != 0) return error.UnsupportedCapability;
+        for (t.selectors) |selector| if (selector.kind != .fixed or selector.candidates.count != 1 or selector.fallback_segment != s.none) return error.UnsupportedCapability;
+        for (t.candidates) |candidate| if (candidate.condition != s.none) return error.UnsupportedCapability;
+        var seen_sounds: u16 = 0;
+        for (t.segments, 0..) |segment, index| {
+            if (segment.storage != .streaming or segment.layers.first != index * 4 or segment.layers.count != 4 or segment.fallback_segment != s.none or segment.pickup_ticks != 0 or segment.emergency != 0) return error.UnsupportedCapability;
+            for (t.layers[segment.layers.first..][0..4]) |layer| {
+                if (layer.segment != index or layer.sound >= 8 or layer.required != 1 or layer.source_start != 0 or layer.gain_db != 0 or layer.gain_curve != s.none) return error.UnsupportedCapability;
+                const bit = @as(u16, 1) << @as(u4, @intCast(layer.sound));
+                if (seen_sounds & bit != 0) return error.UnsupportedCapability;
+                seen_sounds |= bit;
+            }
+        }
+        for (t.sounds) |sound| if (sound.storage != .streaming) return error.UnsupportedCapability;
+        const rule = t.transitions[0];
+        const path = t.transition_paths[0];
+        if (rule.key.id != id or rule.from == rule.to or rule.condition != s.none or rule.fill != s.none or rule.overlap_frames != 6000 or rule.paths.first != 0 or rule.paths.count != 1 or path.handoff != .continuous or path.fill != s.none) return error.UnsupportedCapability;
+        const from_segment = t.candidates[t.selectors[t.states[rule.from].selector].candidates.first].segment;
+        const to_segment = t.candidates[t.selectors[t.states[rule.to].selector].candidates.first].segment;
+        if (rule.selector != t.states[rule.to].selector or from_segment == to_segment or value.loaded.metadata.initial_state != rule.from or t.themes[0].initial_segment != from_segment or t.cues[path.source_exit].segment != from_segment or t.cues[path.target_entry].segment != to_segment) return error.UnsupportedCapability;
+        // The mature validator checks tempo-derived duration, both real stream
+        // media, copied curve selection and publication prerequisites. This
+        // profile additionally refuses its separately proven loop-tail variant.
+        try self.config_v1.crossfade.validateTables(t);
+        const layout = try bank.transition_validation.boundedDirectTailLayout(t, path, t.platforms[value.loaded.metadata.profile]);
+        if (layout.crosses_loop or layout.fade_frames != 6000) return error.UnsupportedCapability;
+        const service = self.owned_streaming orelse return error.InvalidState;
+        const expected_profile = try ownedDirectStreamCapacity(self.config_v1.quantum_frames);
+        if (!std.meta.eql(service.profile, expected_profile) or layout.fade_frames > service.profile.high_frames) return error.UnsupportedCapability;
+        const bytes = try std.math.add(usize, try rt.streaming.Service.capacityBytes(service.profile), value.sourceStorageBytes());
+        if (bytes > stages.admission.voice.stream_budget_bytes) return error.ResourceLimitExceeded;
+    }
+    fn ownedSelectorCrossfadeProfile(self: *const MusicRuntime) bool {
+        const stages = self.owned_stream_stages orelse return false;
+        return stages.selector_transition != null and stages.direct_transition != null;
+    }
+    // This is repeated at actual Control acceptance. Enqueue does not pin the
+    // sounding source; pending work is rejected by the existing Busy checks.
+    fn requireOwnedSelectorContextPlaying(self: *MusicRuntime, reference: v1.BankRefV1) !void {
+        if (self.shutdown_requested.load(.acquire) or !self.control.accepting.load(.acquire)) return error.RuntimeStopped;
+        try self.checkBank(reference);
+        if (!self.ownedSelectorCrossfadeProfile()) return error.UnsupportedCapability;
+        const stages = self.owned_stream_stages.?;
+        if (!stages.current_stream or stages.loss_stopped or self.device_event != null or self.deviceRecoveryActive()) return error.UnsupportedCapability;
+        if (self.load_ticket != null or self.unloading or self.resident_rebind.ticket != null) return error.ResidentTransactionBusy;
+        if (self.state != .playing or self.active_group == null) return error.InvalidState;
+        if (self.crossfade_outgoing != null or self.outgoing_generation.load(.acquire) != null or
+            self.streamFaultRetirementPending() or self.sourceSwitchRetirementPending()) return error.RequestInProgress;
+        for (self.retired_groups) |group| if (group != null) return error.RequestInProgress;
+        const generation = self.generation.?;
+        const logical = generation.director orelse return error.InvalidState;
+        if (logical.committed_state != generation.loaded.tables.transitions[0].from or
+            self.active_source_incarnation != 1 or self.activeSourceSwitchV1() != null) return error.InvalidState;
+    }
+    fn validateOwnedSelectorCrossfadeContent(self: *const MusicRuntime, value: *const Generation, id: u64) !void {
+        const t = value.loaded.tables;
+        if (value.sources.len != 12 or t.sounds.len != 12 or t.layers.len != 12 or t.segments.len != 3 or
+            t.states.len != 2 or t.themes.len != 1 or t.transitions.len != 2 or t.transition_paths.len != 2 or
+            t.selectors.len != 2 or t.candidates.len != 3 or t.contexts.len != 1 or t.parameters.len != 1 or
+            t.logic.len != 2 or t.instructions.len != 5) return error.UnsupportedCapability;
+        if (t.fills.len > 1 or t.fill_steps.len != 0 or t.stingers.len != 0 or t.stinger_policies.len != 0 or
+            t.curves.len != 0 or t.sidechains.len != 0 or t.acoustic_profiles.len != 0) return error.UnsupportedCapability;
+        for (t.fills) |fill| if (fill.steps.count != 0) return error.UnsupportedCapability;
+        if (t.contexts[0].kind != .boolean or (t.contexts[0].initial_integer != 0 and t.contexts[0].initial_integer != 1)) return error.UnsupportedCapability;
+        // Canonical complementary grammar: !context and context. No other
+        // values/parameters/history may influence this bounded selector.
+        if (t.logic[0].instructions.first != 0 or t.logic[0].instructions.count != 3 or
+            t.logic[1].instructions.first != 3 or t.logic[1].instructions.count != 2 or
+            t.instructions[0].op != .load_context or t.instructions[0].reference != 0 or
+            t.instructions[1].op != .not_op or t.instructions[2].op != .return_bool or
+            t.instructions[3].op != .load_context or t.instructions[3].reference != 0 or
+            t.instructions[4].op != .return_bool) return error.UnsupportedCapability;
+        const initial = t.selectors[0];
+        const target = t.selectors[1];
+        if (initial.kind != .fixed or initial.candidates.first != 0 or initial.candidates.count != 1 or
+            target.kind != .condition or target.candidates.first != 1 or target.candidates.count != 2 or
+            t.states[0].selector != 0 or t.states[1].selector != 1) return error.UnsupportedCapability;
+        for (t.selectors) |selector| if (selector.fallback_segment != s.none or selector.no_repeat_window != 0 or
+            selector.history_capacity != 0 or selector.exhaustion != .reject) return error.UnsupportedCapability;
+        if (t.candidates[0].segment != 0 or t.candidates[0].condition != s.none or
+            t.candidates[1].segment != 1 or t.candidates[1].condition != 0 or
+            t.candidates[2].segment != 2 or t.candidates[2].condition != 1) return error.UnsupportedCapability;
+        var seen: u16 = 0;
+        for (t.segments, 0..) |segment, index| {
+            if (segment.storage != .streaming or segment.layers.first != index * 4 or segment.layers.count != 4 or
+                segment.fallback_segment != s.none or segment.pickup_ticks != 0 or segment.emergency != 0) return error.UnsupportedCapability;
+            for (t.layers[segment.layers.first..][0..4]) |layer| {
+                if (layer.segment != index or layer.sound >= 12 or layer.required != 1 or layer.source_start != 0 or
+                    layer.gain_db != 0 or layer.gain_curve != s.none) return error.UnsupportedCapability;
+                const bit = @as(u16, 1) << @as(u4, @intCast(layer.sound));
+                if (seen & bit != 0) return error.UnsupportedCapability;
+                seen |= bit;
+            }
+        }
+        for (t.sounds) |sound| if (sound.storage != .streaming) return error.UnsupportedCapability;
+        if (value.loaded.metadata.initial_state != 0 or t.themes[0].initial_segment != 0) return error.UnsupportedCapability;
+        const ids = [_]u64{ id, self.owned_stream_stages.?.selector_transition.? };
+        try self.config_v1.crossfade.validateTables(t);
+        for (t.transitions, 0..) |rule, index| {
+            if (rule.key.id != ids[index] or rule.from != 0 or rule.to != 1 or rule.selector != 1 or rule.condition != index or
+                rule.fill != s.none or rule.overlap_frames != 6000 or rule.paths.first != index or rule.paths.count != 1 or
+                rule.fallback != .reject or rule.fallback_segment != s.none) return error.UnsupportedCapability;
+            const path = t.transition_paths[index];
+            if (path.transition != index or path.handoff != .continuous or path.fill != s.none or
+                t.cues[path.source_exit].segment != 0 or path.source_exit != t.transition_paths[0].source_exit or
+                t.cues[path.target_entry].segment != index + 1) return error.UnsupportedCapability;
+            const layout = try bank.transition_validation.boundedDirectTailLayout(t, path, t.platforms[value.loaded.metadata.profile]);
+            if (layout.crosses_loop or layout.fade_frames != 6000) return error.UnsupportedCapability;
+        }
+        const service = self.owned_streaming orelse return error.InvalidState;
+        if (!std.meta.eql(service.profile, try ownedDirectStreamCapacity(self.config_v1.quantum_frames))) return error.UnsupportedCapability;
+        const bytes = try std.math.add(usize, try rt.streaming.Service.capacityBytes(service.profile), value.sourceStorageBytes());
+        if (bytes > self.owned_stream_stages.?.admission.voice.stream_budget_bytes) return error.ResourceLimitExceeded;
+    }
+    fn ownedSceneCrossfadeProfile(self: *const MusicRuntime) bool {
+        return if (self.owned_stream_stages) |stages| stages.scene_graph else false;
+    }
+    fn validateOwnedSceneCrossfadeContent(self: *const MusicRuntime, value: *const Generation) !void {
+        const t = value.loaded.tables;
+        const bounded = self.owned_stream_stages.?.bounded_scene_layers;
+        if (value.sources.len != 16 or t.sounds.len != 16 or
+            (if (bounded) t.layers.len < 4 or t.layers.len > 16 else t.layers.len != 16) or t.segments.len != 4 or
+            t.states.len != 4 or t.themes.len != 1 or t.transitions.len != 4 or t.transition_paths.len != 4 or
+            t.selectors.len != 4 or t.candidates.len != 4 or t.contexts.len != 0 or t.parameters.len != 0 or
+            t.logic.len != 0 or t.instructions.len != 0) return error.UnsupportedCapability;
+        if (t.fills.len > 1 or t.fill_steps.len != 0 or t.stingers.len != 0 or t.stinger_policies.len != 0 or
+            t.curves.len != 0 or t.sidechains.len != 0 or t.acoustic_profiles.len != 0) return error.UnsupportedCapability;
+        for (t.fills) |fill| if (fill.steps.count != 0) return error.UnsupportedCapability;
+        var state_segments: [4]u32 = undefined;
+        var seen_segments: u8 = 0;
+        var seen_selectors: u8 = 0;
+        for (t.states, 0..) |state, i| {
+            if (state.selector >= 4) return error.UnsupportedCapability;
+            const selector_bit = @as(u8, 1) << @as(u3, @intCast(state.selector));
+            if (seen_selectors & selector_bit != 0) return error.UnsupportedCapability;
+            seen_selectors |= selector_bit;
+            const selector = t.selectors[state.selector];
+            if (selector.kind != .fixed or selector.candidates.count != 1 or selector.candidates.first >= 4 or
+                selector.fallback_segment != s.none or selector.no_repeat_window != 0 or selector.history_capacity != 0 or
+                selector.exhaustion != .reject) return error.UnsupportedCapability;
+            const candidate = t.candidates[selector.candidates.first];
+            if (candidate.condition != s.none or candidate.segment >= 4) return error.UnsupportedCapability;
+            const bit = @as(u8, 1) << @as(u3, @intCast(candidate.segment));
+            if (seen_segments & bit != 0) return error.UnsupportedCapability;
+            seen_segments |= bit;
+            state_segments[i] = candidate.segment;
+        }
+        // Static authored attenuation only. Existing group preparation applies
+        // each layer gain; live automation and amplification remain excluded.
+        // Other owned-stream profiles retain their unity-only admission.
+        var seen_sounds: u16 = 0;
+        var layer_end: usize = 0;
+        for (t.segments, 0..) |segment, i| {
+            const count = segment.layers.count;
+            if (segment.storage != .streaming or segment.layers.first != layer_end or
+                (if (bounded) count < 1 or count > 4 else count != 4) or
+                layer_end > t.layers.len or count > t.layers.len - layer_end or
+                segment.fallback_segment != s.none or segment.pickup_ticks != 0 or segment.emergency != 0) return error.UnsupportedCapability;
+            for (t.layers[segment.layers.first..][0..count]) |layer| {
+                if (layer.segment != i or layer.sound >= 16 or layer.required != 1 or layer.source_start != 0 or
+                    !std.math.isFinite(layer.gain_db) or layer.gain_db < -60 or layer.gain_db > 0 or
+                    @floor(layer.gain_db) != layer.gain_db or layer.gain_curve != s.none) return error.UnsupportedCapability;
+                const bit = @as(u16, 1) << @as(u4, @intCast(layer.sound));
+                if (seen_sounds & bit != 0) return error.UnsupportedCapability;
+                seen_sounds |= bit;
+            }
+            layer_end += count;
+        }
+        if (layer_end != t.layers.len) return error.UnsupportedCapability;
+        for (t.sounds) |sound| if (sound.storage != .streaming) return error.UnsupportedCapability;
+        const initial = value.loaded.metadata.initial_state;
+        if (initial >= 4 or t.transitions[0].from != initial or t.themes[0].initial_segment != state_segments[initial]) return error.UnsupportedCapability;
+        try self.config_v1.crossfade.validateTables(t);
+        var seen_from: u8 = 0;
+        var seen_to: u8 = 0;
+        for (t.transitions, 0..) |rule, i| {
+            if (rule.from >= 4 or rule.to >= 4 or rule.from == rule.to or rule.condition != s.none or
+                rule.key.id != self.config_v1.crossfade.bindings[i].transition_id or rule.selector != t.states[rule.to].selector or
+                rule.fill != s.none or rule.fallback != .reject or rule.fallback_segment != s.none or
+                rule.overlap_frames != 6000 or rule.paths.first != i or rule.paths.count != 1) return error.UnsupportedCapability;
+            const from_bit = @as(u8, 1) << @as(u3, @intCast(rule.from));
+            const to_bit = @as(u8, 1) << @as(u3, @intCast(rule.to));
+            if (seen_from & from_bit != 0 or seen_to & to_bit != 0 or rule.to != t.transitions[(i + 1) % 4].from) return error.UnsupportedCapability;
+            seen_from |= from_bit;
+            seen_to |= to_bit;
+            const path = t.transition_paths[i];
+            if (path.transition != i or path.handoff != .continuous or path.fill != s.none or
+                t.cues[path.source_exit].segment != state_segments[rule.from] or t.cues[path.target_entry].segment != state_segments[rule.to]) return error.UnsupportedCapability;
+            const layout = try bank.transition_validation.boundedDirectTailLayout(t, path, t.platforms[value.loaded.metadata.profile]);
+            if (layout.crosses_loop or layout.fade_frames != 6000) return error.UnsupportedCapability;
+        }
+        const service = self.owned_streaming orelse return error.InvalidState;
+        if (!std.meta.eql(service.profile, try ownedDirectStreamCapacity(self.config_v1.quantum_frames))) return error.UnsupportedCapability;
+        const bytes = try std.math.add(usize, try rt.streaming.Service.capacityBytes(service.profile), value.sourceStorageBytes());
+        if (bytes > self.owned_stream_stages.?.admission.voice.stream_budget_bytes) return error.ResourceLimitExceeded;
+    }
+    // V3 deliberately does not call or relax the legacy four-cycle validator.
+    // Structural bank validation has already run; this gate authenticates the
+    // explicit product profile before provider custody or live publication.
+    fn constantTempoBarFrames(bpm: u32) !u64 {
+        return switch (bpm) {
+            120 => 96000,
+            125 => 92160,
+            128 => 90000,
+            144 => 80000,
+            150 => 76800,
+            else => error.UnsupportedCapability,
+        };
+    }
+    fn validateOwnedSceneGraphV3Content(self: *const MusicRuntime, value: *const Generation) !void {
+        const stages = self.owned_stream_stages orelse return error.UnsupportedCapability;
+        const authored = if (stages.authored_timing_config) |cfg| try authored_timing.validate(value.loaded.tables, cfg) else null;
+        const bpm = stages.constant_bpm orelse 120;
+        const fixed_meter = stages.fixed_meter_6_8;
+        const bar_ticks: u64 = if (fixed_meter) 2880 else 3840;
+        const loop_ticks: u64 = if (authored) |facts| facts.loop_ticks else bar_ticks * 4;
+        const group_count: u32 = if (fixed_meter) 2 else 4;
+        const numerator: u8 = if (fixed_meter) 6 else 4;
+        const denominator: u8 = if (fixed_meter) 8 else 4;
+        const bar_frames = if (fixed_meter) @as(u64, 72000) else try constantTempoBarFrames(bpm);
+        const loop_frames = if (authored) |facts| facts.loop_frames else bar_frames * 4;
+        const fade_ticks: u64 = @as(u64, bpm) * 2;
+        // The query emitted by the real compiler is the reduced 3000/BPM
+        // rational. Legacy callers select 120 explicitly, never by inspection.
+        const divisor = std.math.gcd(@as(u32, 3000), bpm);
+        const t = value.loaded.tables;
+        const n = t.states.len;
+        const edges = t.transitions.len;
+        if (n < 2 or n > 8 or edges < 1 or edges > 8 or value.sources.len != 16 or t.sounds.len != 16 or
+            t.segments.len != n or t.selectors.len != n or t.candidates.len != n or t.cues.len != n * 2 or
+            t.transition_paths.len != edges or self.config_v1.crossfade.bindings.len != edges or
+            t.layers.len < n or t.layers.len > 16 or t.themes.len != 1 or t.buses.len != 1 or
+            t.platforms.len != 1 or t.tempos.len != 1 or (authored == null and t.tempo_spans.len != 1) or t.fills.len != 1) return error.UnsupportedCapability;
+        inline for (std.meta.fields(s.Tables)) |field| {
+            const table: s.Table = @field(s.Table, field.name);
+            switch (table) {
+                .strings, .string_data, .sounds, .states, .themes, .segments, .selectors, .candidates, .layers, .transitions, .transition_paths, .tempos, .tempo_spans, .beats, .bars, .anchors, .beat_groups, .tempo_meters, .tempo_queries, .tempo_tick_frames, .cues, .fills, .buses, .platforms, .codecs, .chunks, .seeks, .import_policies, .import_reports, .quality_reports, .remaps, .blob => {},
+                else => if (@field(t, field.name).len != 0) return error.UnsupportedCapability,
+            }
+        }
+        const initial = value.loaded.metadata.initial_state;
+        const capabilities = s.bit(.core) | s.bit(.tempo) | s.bit(.selection) | s.bit(.transitions) | s.bit(.bus) | s.bit(.streaming);
+        if (initial >= n or value.loaded.metadata.profile != 0 or value.loaded.metadata.required_capabilities != capabilities or
+            value.loaded.metadata.optional_capabilities != 0) return error.UnsupportedCapability;
+        if (!std.meta.eql(t.buses[0], s.Bus{ .key = t.buses[0].key, .layout = .mono, .channel_mask = 4 })) return error.UnsupportedCapability;
+        if (authored == null) {
+            const tempo = t.tempos[0];
+            if (tempo.ppq != 960 or tempo.spans.first != 0 or tempo.spans.count != 1 or tempo.pickup_ticks != 0 or
+                tempo.total_ticks != loop_ticks or tempo.total_frames != loop_frames or tempo.loop_present != 1 or
+                tempo.loop_start_tick != 0 or tempo.loop_end_tick != loop_ticks or
+                !std.meta.eql(t.tempo_spans[0], s.TempoSpan{ .end_tick = loop_ticks, .end_frame = loop_frames, .start_milli_bpm = bpm * 1000, .end_milli_bpm = bpm * 1000, .groups = .{ .first = 0, .count = group_count }, .numerator = numerator, .denominator = denominator })) return error.UnsupportedCapability;
+            if (t.tempo_meters.len != 1 or t.beat_groups.len != group_count or !std.mem.eql(u8, t.beat_groups, if (fixed_meter) &.{ 3, 3 } else &.{ 1, 1, 1, 1 }) or
+                !std.meta.eql(t.tempo_meters[0], s.TempoMeter{ .groups = .{ .first = 0, .count = group_count }, .numerator = numerator, .denominator = denominator })) return error.UnsupportedCapability;
+            // Do not merely trust the BPM label: the clock's actual query must be
+            // the selected exact rational throughout this constant 960 PPQ loop.
+            if (tempo.queries.first != 0 or tempo.queries.count != 1 or t.tempo_queries.len != 1 or
+                t.tempo_tick_frames.len != 0 or t.anchors.len != 0 or tempo.anchors.count != 0 or
+                !std.meta.eql(t.tempo_queries[0], s.TempoQuery{ .end_tick = loop_ticks, .step_numerator = 3000 / divisor, .denominator = bpm / divisor })) return error.UnsupportedCapability;
+            if (fixed_meter) {
+                if (tempo.meters.first != 0 or tempo.meters.count != 1 or tempo.beats.first != 0 or tempo.beats.count != 9 or t.beats.len != 9 or tempo.bars.first != 0 or tempo.bars.count != 5 or t.bars.len != 5) return error.UnsupportedCapability;
+                for (t.beats, 0..) |beat, i| if (!std.meta.eql(beat, s.Grid{ .tick = i * 1440, .frame = i * 36000, .ordinal = i })) return error.UnsupportedCapability;
+                for (t.bars, 0..) |bar, i| if (!std.meta.eql(bar, s.Grid{ .tick = i * 2880, .frame = i * 72000, .ordinal = i })) return error.UnsupportedCapability;
+            }
+        }
+        for (t.sounds) |sound| if (sound.storage != .streaming or sound.frames != loop_frames or sound.sample_rate_hz != 48000 or
+            sound.layout != .mono or sound.channels != 1 or sound.channel_mask != 4 or
+            t.codecs[sound.codec].kind != .ogg_opus or sound.chunks.count == 0 or sound.seeks.count == 0) return error.UnsupportedCapability;
+        // Only the explicit profile requires canonical original source facts.
+        // Keep the legacy ordinary/Cue import admission unchanged.
+        if (stages.constant_bpm != null or fixed_meter or authored != null) for (t.sounds) |sound| {
+            const report = t.import_reports[sound.import_report];
+            if (report.source_format != .wav_integer or report.source_sample_rate != 48000 or
+                report.target_sample_rate != 48000 or report.source_frames != loop_frames or
+                report.target_frames != loop_frames or report.channels != 1 or report.layout != .mono or
+                report.channel_mask != 4 or report.bypass != 1) return error.UnsupportedCapability;
+        };
+        var state_segments: [8]u32 = undefined;
+        var state_entries: [8]u32 = undefined;
+        var state_exits: [8]u32 = undefined;
+        var owned_selectors: [8]bool = @splat(false);
+        var candidates: [8]bool = @splat(false);
+        var segments: [8]bool = @splat(false);
+        var layers: [16]bool = @splat(false);
+        var sounds: [16]bool = @splat(false);
+        var cues: [16]bool = @splat(false);
+        for (t.states, 0..) |state, index| {
+            if (state.key.id == 0 or state.selector >= n or owned_selectors[state.selector] or
+                !std.meta.eql(state, s.State{ .key = state.key, .selector = state.selector })) return error.UnsupportedCapability;
+            for (t.states[0..index]) |prior| if (prior.key.id == state.key.id) return error.UnsupportedCapability;
+            owned_selectors[state.selector] = true;
+            const selector = t.selectors[state.selector];
+            const ci = selector.candidates.first;
+            if (selector.candidates.count != 1 or ci >= n or candidates[ci] or
+                !std.meta.eql(selector, s.Selector{ .key = selector.key, .candidates = selector.candidates })) return error.UnsupportedCapability;
+            candidates[ci] = true;
+            const candidate = t.candidates[ci];
+            const si = candidate.segment;
+            if (si >= n or segments[si] or !std.meta.eql(candidate, s.Candidate{ .segment = si, .authored_order = candidate.authored_order })) return error.UnsupportedCapability;
+            segments[si] = true;
+            state_segments[index] = si;
+            const segment = t.segments[si];
+            if (segment.layers.count < 1 or segment.layers.count > 4 or segment.layers.first > t.layers.len or
+                segment.layers.count > t.layers.len - segment.layers.first or segment.cues.count != 2 or
+                segment.cues.first > t.cues.len or segment.cues.count > t.cues.len - segment.cues.first or
+                !std.meta.eql(segment, s.Segment{ .key = segment.key, .layers = segment.layers, .cues = segment.cues, .frames = loop_frames, .loop_end = loop_frames, .storage = .streaming, .decoded_bytes = @as(u64, segment.layers.count) * loop_frames * @sizeOf(f32) })) return error.UnsupportedCapability;
+            for (segment.layers.first..segment.layers.first + segment.layers.count) |li| {
+                const layer = t.layers[li];
+                if (layers[li] or layer.sound >= 16 or sounds[layer.sound] or !std.math.isFinite(layer.gain_db) or
+                    layer.gain_db < -60 or layer.gain_db > 0 or @floor(layer.gain_db) != layer.gain_db or
+                    !std.meta.eql(layer, s.Layer{ .key = layer.key, .segment = si, .sound = layer.sound, .gain_db = layer.gain_db })) return error.UnsupportedCapability;
+                layers[li] = true;
+                sounds[layer.sound] = true;
+            }
+            var entry: ?u32 = null;
+            var exit: ?u32 = null;
+            for (segment.cues.first..segment.cues.first + segment.cues.count) |qi| {
+                if (cues[qi]) return error.UnsupportedCapability;
+                cues[qi] = true;
+                const cue = t.cues[qi];
+                switch (cue.kind) {
+                    .entry => {
+                        if (entry != null or !std.meta.eql(cue, s.Cue{ .key = cue.key, .segment = si, .kind = .entry })) return error.UnsupportedCapability;
+                        entry = @intCast(qi);
+                    },
+                    .exit => {
+                        const timed = self.owned_stream_stages.?.cue_exit_timing;
+                        if (authored) |facts| {
+                            const map = try clock.Map.init(t, 0, &.{}, t.platforms[0]);
+                            if (exit != null or cue.tick <= facts.final_region_start_tick or cue.tick >= facts.loop_ticks or
+                                !std.meta.eql(cue, s.Cue{ .key = cue.key, .segment = si, .kind = .exit, .tick = cue.tick, .frame = try map.frameAtTick(cue.tick), .tail_frames = 6000 })) return error.UnsupportedCapability;
+                        } else {
+                            if (timed and (cue.tick < 2880 or cue.tick > 4608)) return error.UnsupportedCapability;
+                            if (exit != null or !std.meta.eql(cue, s.Cue{ .key = cue.key, .segment = si, .kind = .exit, .tick = if (timed) cue.tick else bar_ticks, .frame = if (timed) cue.tick * 25 else bar_frames, .tail_frames = 6000 })) return error.UnsupportedCapability;
+                        }
+                        exit = @intCast(qi);
+                    },
+                    else => return error.UnsupportedCapability,
+                }
+            }
+            state_entries[index] = entry orelse return error.UnsupportedCapability;
+            state_exits[index] = exit orelse return error.UnsupportedCapability;
+        }
+        for (layers[0..t.layers.len]) |owned| if (!owned) return error.UnsupportedCapability;
+        if (t.themes[0].initial_segment != state_segments[initial]) return error.UnsupportedCapability;
+        const sentinel = t.fills[0];
+        if (sentinel.key.id != (s.music.hashName("unused-zero-step") catch unreachable) or sentinel.steps.first != 0 or
+            sentinel.steps.count != 0 or sentinel.target_entry != state_entries[initial]) return error.UnsupportedCapability;
+        var real_exit = false;
+        for (state_exits[0..n]) |exit| if (exit == sentinel.source_exit) {
+            real_exit = true;
+        };
+        if (!real_exit) return error.UnsupportedCapability;
+        try self.config_v1.crossfade.validateTables(t);
+        var paths: [8]bool = @splat(false);
+        var reachable: [8]bool = @splat(false);
+        reachable[initial] = true;
+        for (t.transitions, 0..) |rule, index| {
+            if (rule.key.id == 0 or rule.from >= n or rule.to >= n or rule.from == rule.to or
+                rule.paths.count != 1 or rule.paths.first >= edges or paths[rule.paths.first] or
+                self.config_v1.crossfade.curveFor(rule.key.id) != .linear) return error.UnsupportedCapability;
+            for (t.transitions[0..index]) |prior| if (prior.key.id == rule.key.id or
+                (prior.from == rule.from and prior.to == rule.to)) return error.UnsupportedCapability;
+            if (stages.authored_timing_config) |cfg| try authored_timing.validateExit(t, cfg, state_segments[rule.from], state_exits[rule.from], rule.fade_ticks, rule.overlap_frames);
+            if (!std.meta.eql(rule, s.Transition{ .key = rule.key, .from = rule.from, .to = rule.to, .selector = t.states[rule.to].selector, .source_exit = state_exits[rule.from], .target_entry = state_entries[rule.to], .sync = .authored_exit_cue, .fade_ticks = if (authored != null) rule.fade_ticks else fade_ticks, .authored_order = rule.authored_order, .compatibility = 24, .overlap_frames = 6000, .paths = rule.paths })) return error.UnsupportedCapability;
+            paths[rule.paths.first] = true;
+            const path = t.transition_paths[rule.paths.first];
+            if (!std.meta.eql(path, s.TransitionPath{ .key = path.key, .transition = @intCast(index), .source_exit = state_exits[rule.from], .target_entry = state_entries[rule.to] })) return error.UnsupportedCapability;
+            const layout = try bank.transition_validation.boundedDirectTailLayout(t, path, t.platforms[value.loaded.metadata.profile]);
+            if (layout.crosses_loop or layout.fade_frames != 6000) return error.UnsupportedCapability;
+        }
+        // Bounded transitive closure is independent of transition table order.
+        for (0..n) |_| for (t.transitions) |rule| {
+            if (reachable[rule.from]) reachable[rule.to] = true;
+        };
+        for (reachable[0..n]) |seen| if (!seen) return error.UnsupportedCapability;
+        const service = self.owned_streaming orelse return error.InvalidState;
+        if (!std.meta.eql(service.profile, try ownedDirectStreamCapacity(self.config_v1.quantum_frames))) return error.UnsupportedCapability;
+        const bytes = try std.math.add(usize, try rt.streaming.Service.capacityBytes(service.profile), value.sourceStorageBytes());
+        if (bytes > self.owned_stream_stages.?.admission.voice.stream_budget_bytes) return error.ResourceLimitExceeded;
+    }
+    fn requireOwnedSceneStable(self: *MusicRuntime, reference: v1.BankRefV1, accepting_queued: bool) !void {
+        if (self.shutdown_requested.load(.acquire) or !self.control.accepting.load(.acquire)) return error.RuntimeStopped;
+        try self.checkBank(reference);
+        if (!self.ownedSceneCrossfadeProfile()) return error.UnsupportedCapability;
+        const stages = self.owned_stream_stages.?;
+        if (!stages.current_stream or stages.loss_stopped or self.device_event != null or self.deviceRecoveryActive()) return error.UnsupportedCapability;
+        if (self.load_ticket != null or self.unloading or self.resident_rebind.ticket != null) return error.ResidentTransactionBusy;
+        if (self.state != .playing or self.active_group == null or self.active_source_incarnation != 1 or self.activeSourceSwitchV1() != null) return error.InvalidState;
+        if ((!accepting_queued and (stages.queued_scene != null or self.ingress.occupied.load(.acquire) != 0)) or self.pending != null or self.preparing != null or self.in_flight != null or
+            self.layer_in_flight != null or self.interruption != null or self.action != null or self.queue_count != 0 or self.cleanup_stop_pending or
+            self.live_reload != null or self.reload.ownsResources() or self.resident_state != null or self.fill_continuation != null or
+            self.resuming_request != null or self.confirmed_fill != null or self.crossfade_outgoing != null or
+            self.outgoing_generation.load(.acquire) != null or self.streamFaultRetirementPending() or self.sourceSwitchRetirementPending()) return error.RequestInProgress;
+        for (self.retired_groups) |group| if (group != null) return error.RequestInProgress;
+        const generation = self.generation.?;
+        const logical = generation.director orelse return error.InvalidState;
+        if (logical.desired != null) return error.RequestInProgress;
+        const t = generation.loaded.tables;
+        if (logical.committed_state >= t.states.len) return error.InvalidState;
+        const selector = t.selectors[t.states[logical.committed_state].selector];
+        const segment = t.candidates[selector.candidates.first].segment;
+        if (self.rendering_segment != t.segments[segment].key.id) return error.InvalidState;
+        // All windows, not merely the active matching ones: a retiring or unbound
+        // old request window must finish real Service.close before next edge.
+        const authored_segment = t.segments[segment];
+        const group = self.active_group.?;
+        if (!generation.exclusivelyOwnsGroupWindows(group, authored_segment.layers.count)) return error.RequestInProgress;
+        if (stages.bounded_scene_layers) {
+            // Count alone cannot prove the selected subset. Authenticate every
+            // prepared layer against its authored row and exact live window.
+            const slot = &self.control.prepared_groups[group.index];
+            if (!slot.occupied or slot.generation != group.generation) return error.InvalidState;
+            const prepared = &slot.prepared;
+            if (prepared.generation != generation.runtime_generation or prepared.segment != authored_segment.key.id or
+                prepared.layer_count != authored_segment.layers.count or prepared.voice_count != authored_segment.layers.count or
+                !prepared.policy_managed or prepared.emergency != null) return error.UnsupportedCapability;
+            const service = generation.service orelse return error.InvalidState;
+            for (prepared.layers[0..prepared.layer_count], t.layers[authored_segment.layers.first..][0..authored_segment.layers.count]) |layer, authored| {
+                const source = layer.stream orelse return error.UnsupportedCapability;
+                const sound = t.sounds[authored.sound];
+                if (layer.authored.layer_id != authored.key.id or !layer.required or layer.initial_state != .real or
+                    layer.asset_frame_origin != authored.source_start or layer.gain != std.math.pow(f32, 10, authored.gain_db / 20) or
+                    !source.validate() or source.identity.asset != sound.key.id or source.identity.asset_generation != generation.runtime_generation or
+                    source.identity.transport_epoch != generation.transport.transport_epoch) return error.InvalidState;
+                var matched = false;
+                for (generation.windows) |window| if (window) |owned| {
+                    if (owned.binding.layer != authored.key.id) continue;
+                    if (matched or owned.retiring or owned.group == null or !owned.group.?.eql(group) or
+                        owned.binding.sound != sound.key.id or owned.binding.segment != authored_segment.key.id or
+                        !std.meta.eql(try service.renderSource(owned.binding.handle), source)) return error.InvalidState;
+                    matched = true;
+                };
+                if (!matched) return error.InvalidState;
+            }
+        }
+    }
+    fn sceneEdgeTarget(self: *const MusicRuntime, target: api.MusicStateId) !void {
+        const generation = self.generation orelse return error.InvalidState;
+        const source = generation.director.?.committed_state;
+        for (generation.loaded.tables.transitions) |rule| {
+            if (rule.from == source and generation.loaded.tables.states[rule.to].key.id == target.value()) return;
+        }
+        return error.InvalidState;
+    }
+    fn acceptOwnedSceneSource(self: *MusicRuntime, item: ingress.Item) !void {
+        const stages = self.owned_stream_stages.?;
+        const target = item.command.music.set_state.state;
+        const generation = self.generation.?;
+        if (stages.queued_scene) |queued| {
+            if (!std.meta.eql(queued.ticket, item.ticket) or queued.target != target) return error.InvalidState;
+            try self.requireOwnedSceneStable(item.ticket.bank, true);
+            if (!std.meta.eql(queued.source_group, self.active_group.?) or queued.source_state != generation.director.?.committed_state or
+                queued.source_segment != self.rendering_segment or queued.source_incarnation != self.active_source_incarnation) return error.InvalidState;
+            return self.sceneEdgeTarget(target);
+        }
+        // The opaque facade's only record-free state submission is start().
+        // Ready is necessary: a momentarily absent active group is not entry.
+        if (self.state != .ready or self.active_group != null or self.pending != null or self.preparing != null or self.in_flight != null or
+            self.crossfade_outgoing != null or generation.windowCount() != 0 or
+            target.value() != generation.loaded.tables.states[generation.loaded.metadata.initial_state].key.id) return error.InvalidState;
+    }
+    fn clearOwnedSceneTicket(self: *MusicRuntime, ticket: v1.RequestTicketV1) void {
+        const stages = self.owned_stream_stages orelse return;
+        if (stages.queued_scene) |queued| if (std.meta.eql(queued.ticket, ticket)) {
+            stages.queued_scene = null;
+        };
+    }
+    // Observation only, not an authority token. Called with the actual bound
+    // renderer exclusion, Control writer and Worker guard held by this owner.
+    // Never detach or reset an attached Service to manufacture an empty proof.
+    fn requireOwnedStreamServiceIdle(self: *MusicRuntime) !void {
+        _ = self.owned_stream_stages orelse return error.UnsupportedCapability;
+        const custody = if (self.service_custody) |*value| value else return error.InvalidState;
+        const service = custody.service;
+        if (!self.worker_guard.load(.acquire) or !self.control_guard.load(.acquire)) return error.InvalidState;
+        if (self.owned_streaming != service or self.worker_streaming.load(.acquire) != service or self.control.streaming_service != service or !service.runtime_attached) return error.InvalidState;
+        if (service.readiness_attached or service.readiness_supply_sink != null or service.readiness_lifecycle_sink != null or service.prerequisite_order != null or service.live_semantic_hooks != null or service.replay_mode) return error.UnsupportedCapability;
+        if (service.worker_busy.load(.acquire) or service.publication_head.load(.acquire) != service.publication_tail.load(.acquire)) return error.DrainPending;
+        for (service.slots) |*slot| if (slot.occupied) return error.DrainPending;
+        for (service.jobs) |*job| if (job.state.load(.acquire) != .free) return error.DrainPending;
+        if (service.free_stream_count != service.slots.len or service.free_job_count != service.jobs.len) return error.DrainPending;
+        var expected: u32 = 0;
+        if (self.resident_rebind.candidate) |candidate| if (candidate.service_custody) |held| {
+            if (held != custody or candidate.service != service or candidate.owns_service or candidate.registry != null or candidate.windowCount() != 0) return error.InvalidState;
+            expected = 1;
+        };
+        if (custody.generation_leases != expected) return error.DrainPending;
+    }
+    fn prepareOwnedStreamStage(self: *MusicRuntime, previous: ResidentBindingIdentityV1, compiled: []const u8, provider: ?assets.SourceProviderV2) !ResidentRebindTicketV1 {
+        const stages = self.owned_stream_stages orelse return error.UnsupportedCapability;
+        if (stages.direct_transition != null) return error.UnsupportedCapability;
+        try self.checkControlV1();
+        const session = self.resident_rebind_session orelse return error.InvalidState;
+        const boundary = try session.acquireBoundary();
+        defer session.releaseBoundary(boundary) catch @panic("owned stream preparation lost boundary custody");
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control.control_active.store(false, .release);
+        if (self.worker_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentWorker;
+        defer self.worker_guard.store(false, .release);
+        try self.requireResidentDrained(previous);
+        try self.requireOwnedStreamServiceIdle();
+        if (self.resident_rebind.ticket != null or stages.phase.load(.acquire) != .idle) return error.ResidentTransactionBusy;
+        if (compiled.len == 0 or compiled.len > self.config_v1.capacity.max_bank_bytes) return error.ResourceLimitExceeded;
+        if (self.next_resident_rebind == std.math.maxInt(u64)) return error.IdentityExhausted;
+        const bytes = try self.allocator.dupe(u8, compiled);
+        defer self.allocator.free(bytes);
+        const ticket: ResidentRebindTicketV1 = .{ .context = self.config.context, .sequence = self.next_resident_rebind };
+        self.next_resident_rebind += 1;
+        self.resident_rebind = .{ .ticket = ticket, .previous = previous, .bank_size = bytes.len, .bank_hash = save.hash(bytes) };
+        stages.request_stream = provider != null;
+        stages.provider = provider;
+        stages.cancelled = false;
+        stages.failure = null;
+        self.prepareOwnedStreamContent(bytes) catch |err| {
+            stages.failure = err;
+            // No Worker has seen this candidate yet. Retirement, even without
+            // opened sources, still follows its real intrinsic-pin protocol.
+            self.retireOwnedStreamCandidate(true) catch |cleanup_error| {
+                // Acceptance already owns the slot. Preserve it for genuine
+                // collector retry; never return an un-ticketed failure here.
+                self.last_error = failureV1(cleanup_error);
+            };
+            self.publishSnapshot();
+            return ticket;
+        };
+        if (provider != null) {
+            stages.phase.store(.sources_queued, .release);
+        } else {
+            self.resident_rebind.result = .prepared;
+        }
+        self.publishSnapshot();
+        return ticket;
+    }
+    fn prepareOwnedStreamContent(self: *MusicRuntime, bytes: []const u8) !void {
+        const stages = self.owned_stream_stages.?;
+        const value = try Generation.prepareContentCrossfade(self.allocator, bytes, stages.request_stream, .disabled, .{}, .full_span, true, .{});
+        self.resident_rebind.candidate = value;
+        try self.validateOwnedStreamContent(value, stages.request_stream);
+        if (value.preparation_failure) |err| return err;
+        const reservation = try self.generations.reserveStoppedIdentity(self.resident_rebind.previous.?.registry, .{ .build_id = buildId(value.loaded.content_hash), .content_hash = value.loaded.content_hash });
+        self.resident_rebind.reservation = reservation;
+        try value.assignRuntimeIdentity(reservation.generation.value());
+        if (stages.request_stream) {
+            const custody = if (self.service_custody) |*held| held else return error.InvalidState;
+            const capacity = try rt.streaming.Service.capacityBytes(custody.service.profile);
+            const total = try std.math.add(usize, capacity, value.sourceStorageBytes());
+            if (total > stages.admission.voice.stream_budget_bytes) return error.ResourceLimitExceeded;
+            try value.authorizeSourceIdentity(self.config.context);
+            try value.bindSharedService(custody);
+            self.assertServiceCredits();
+        } else {
+            if (self.config_v1.sfx_generation_custody == .bounded_v1) try value.allocatePlayCustody();
+            try value.activate(self.config);
+        }
+    }
+    fn retireOwnedStreamCandidate(self: *MusicRuntime, worker_exclusive: bool) !void {
+        // A published retirement acknowledgment is not an exited Worker call.
+        // Only preparation already holds this guard; collectors acquire it.
+        if (!worker_exclusive and self.worker_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return;
+        defer if (!worker_exclusive) self.worker_guard.store(false, .release);
+        std.debug.assert(self.worker_guard.load(.acquire));
+        const stages = self.owned_stream_stages.?;
+        if (self.resident_rebind.candidate) |value| {
+            try value.requestRetirement();
+            if (!value.retirementAcknowledged()) {
+                stages.phase.store(.retiring, .release);
+                self.resident_rebind.result = .preparing;
+                return;
+            }
+            value.destroy();
+            self.resident_rebind.candidate = null;
+        }
+        if (self.resident_rebind.reservation) |reservation| {
+            try self.generations.cancelStoppedIdentity(reservation);
+            self.resident_rebind.reservation = null;
+        }
+        stages.phase.store(.idle, .release);
+        self.assertServiceCredits();
+        self.resident_rebind.result = if (stages.cancelled) .cancelled else .{ .failed = stages.failure orelse error.InvalidState };
+    }
+    fn workerOwnedStreamStage(self: *MusicRuntime) !bool {
+        const stages = self.owned_stream_stages orelse return false;
+        if (stages.phase.cmpxchgStrong(.sources_queued, .sources_preparing, .acq_rel, .acquire) == null) {
+            self.resident_rebind.candidate.?.prepareSources(.{ .v2 = stages.provider.? });
+            stages.phase.store(.sources_completed, .release);
+            return true;
+        }
+        if (stages.phase.load(.acquire) == .retiring) {
+            const value = self.resident_rebind.candidate.?;
+            const worked = try value.workerRetireOne();
+            if (value.retirementAcknowledged()) stages.phase.store(.retired, .release);
+            return worked;
+        }
+        return false;
+    }
+    fn collectOwnedStreamStage(self: *MusicRuntime) !void {
+        const stages = self.owned_stream_stages orelse return;
+        if (self.resident_rebind.ticket == null) return;
+        if (stages.cancelled or self.shutdown_requested.load(.acquire)) {
+            stages.cancelled = true;
+            _ = stages.phase.cmpxchgStrong(.sources_queued, .sources_completed, .acq_rel, .acquire);
+        }
+        const phase = stages.phase.load(.acquire);
+        if (phase == .retired) return self.retireOwnedStreamCandidate(false);
+        if (phase == .sources_preparing or phase == .sources_queued or phase == .retiring) return;
+        if (phase == .idle) {
+            if ((stages.cancelled and self.resident_rebind.result == .prepared) or (stages.failure != null and self.resident_rebind.result == .preparing)) try self.retireOwnedStreamCandidate(false);
+            return;
+        }
+        const value = self.resident_rebind.candidate orelse return error.InvalidState;
+        if (stages.cancelled) return self.retireOwnedStreamCandidate(false);
+        if (stages.failure != null) return self.retireOwnedStreamCandidate(false);
+        if (value.preparation_failure) |err| {
+            stages.failure = err;
+            return self.retireOwnedStreamCandidate(false);
+        }
+        self.finishOwnedStreamPreparation(value) catch |err| {
+            stages.failure = err;
+            return self.retireOwnedStreamCandidate(false);
+        };
+        stages.phase.store(.idle, .release);
+        self.resident_rebind.result = .prepared;
+    }
+    fn finishOwnedStreamPreparation(self: *MusicRuntime, value: *Generation) !void {
+        try self.validateOwnedStreamContent(value, true);
+        if (self.config_v1.sfx_generation_custody == .bounded_v1) try value.allocatePlayCustody();
+        try value.activate(self.config);
+    }
+
+    fn validateResidentRebindCandidate(value: *const Generation) !void {
+        if (value.sources.len != 0 or value.service != null or value.service_custody != null or value.loaded.bus_graph != null or value.policies != null or value.layer_owner != null) return error.UnsupportedCapability;
+        for (value.loaded.tables.sounds) |sound| if (sound.storage != .resident) return error.UnsupportedCapability;
+    }
+    // Only called while the opaque facade holds its Control entry and this
+    // owner's control_guard. Inspect the actual current generation, never the
+    // last requested replacement kind or a Worker's unpublished candidate.
+    fn requireOwnedResidentSelectorRequest(self: *const MusicRuntime, reference: v1.BankRefV1) !void {
+        const stages = self.owned_stream_stages orelse return error.UnsupportedCapability;
+        if (self.shutdown_requested.load(.acquire) or !self.control.accepting.load(.acquire)) return error.RuntimeStopped;
+        try self.checkBank(reference);
+        if (self.load_ticket != null or self.unloading or self.resident_rebind.ticket != null or self.resident_rebind.candidate != null or stages.phase.load(.acquire) != .idle) return error.ResidentTransactionBusy;
+        if (stages.current_stream or stages.loss_stopped or self.device_event != null or self.deviceRecoveryActive()) return error.UnsupportedCapability;
+        const generation = self.generation.?;
+        try validateResidentRebindCandidate(generation);
+        const tables = generation.loaded.tables;
+        // This capability is resident condition selection with an authored
+        // hard cut, not fill, overlap, tempo-handoff or a policy extension.
+        // The transitions schema requires a nonempty fills table. Permit its
+        // one unused zero-step sentinel, never a referenced or executable fill.
+        if (tables.fills.len > 1 or tables.fill_steps.len != 0 or tables.stinger_policies.len != 0) return error.UnsupportedCapability;
+        for (tables.fills) |fill| if (fill.steps.count != 0) return error.UnsupportedCapability;
+        for (tables.transitions) |transition| if (transition.fill != s.none or transition.fade_ticks != 0 or transition.overlap_frames != 0) return error.UnsupportedCapability;
+        for (tables.transition_paths) |path| if (path.fill != s.none or path.handoff != .hard_cut) return error.UnsupportedCapability;
+        // Do not gate on pending/in_flight: existing submit/Control owns Busy
+        // rejection and its accepted + terminal receipt, without replacing the
+        // original ticket or mutating its selection.
+    }
+    fn validateResidentStageCandidate(self: *const MusicRuntime, value: *const Generation, kind: ResidentStageKindV1) !void {
+        if (self.owned_stream_stages) |stages| {
+            if (kind != .plain) return error.UnsupportedCapability;
+            return self.validateOwnedStreamContent(value, if (stages.direct_transition != null) self.load.provider != null and self.load.candidate == value else stages.request_stream and self.resident_rebind.candidate == value);
+        }
+        if (self.resident_graph_stages) |stages| {
+            try value.validateResidentStagePlatform(stages.admission);
+            if (kind == .graph_resident_stinger) return self.validateResidentGraphCandidate(value);
+            if (kind != .plain) return error.UnsupportedCapability;
+        }
+        if (self.resident_stages) |stages| {
+            try value.validateResidentStagePlatform(stages.admission);
+            if (kind == .optional) {
+                if (!value.resident_optional_layers or value.layer_owner == null or value.sources.len != 0 or value.service != null or value.service_custody != null or value.loaded.bus_graph != null or value.policies != null) return error.UnsupportedCapability;
+                for (value.loaded.tables.sounds) |sound| if (sound.storage != .resident) return error.UnsupportedCapability;
+                return;
+            }
+        } else if (kind != .plain and self.resident_graph_stages == null) return error.UnsupportedCapability;
+        try validateResidentRebindCandidate(value);
+    }
+    pub fn residentBindingIdentityV1(self: *MusicRuntime) !ResidentBindingIdentityV1 {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.resident_rebind_session == null) return error.UnsupportedCapability;
+        if (self.generation) |value| return .{ .bank = self.bankRef(), .binding_serial = self.resident_binding_serial, .registry = .{ .handle = value.registry_handle.?, .identity = .{ .build_id = buildId(value.loaded.content_hash), .content_hash = value.loaded.content_hash }, .generation = @enumFromInt(value.runtime_generation) }, .transport_epoch = value.transport.transport_epoch };
+        return self.resident_last_binding orelse error.InvalidState;
+    }
+    pub const ResidentRebindStatusV1 = struct {
+        current: ?ResidentCommittedBindingV1,
+        last_drained: ?ResidentBindingIdentityV1,
+        explicit_ready: bool,
+        ticket: ?ResidentRebindTicketV1,
+        prepared_candidate: bool,
+        producer_count: u32,
+    };
+    /// Separate typed Control-owned status; no frozen debug/trace wire expansion.
+    pub fn residentRebindStatusV1(self: *MusicRuntime) !ResidentRebindStatusV1 {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.resident_rebind_session == null) return error.UnsupportedCapability;
+        return .{
+            .current = if (self.generation != null) .{ .bank = self.bankRef(), .binding_serial = self.resident_binding_serial } else null,
+            .last_drained = self.resident_last_binding,
+            .explicit_ready = self.generation != null and self.resident_explicit_ready,
+            .ticket = self.resident_rebind.ticket,
+            .prepared_candidate = self.resident_rebind.candidate != null,
+            .producer_count = self.resident_rebind_gate.load(.acquire) & ~resident_gate_closed,
+        };
+    }
+    fn requireResidentDrained(self: *MusicRuntime, previous: ResidentBindingIdentityV1) !void {
+        if (self.resident_rebind_session == null) return error.UnsupportedCapability;
+        if (self.optional_change != null) return error.DrainPending;
+        if (self.resident_graph_stages) |stages| {
+            if (stages.transition != null) return error.DrainPending;
+            if (self.policy_storage_owner) |storage| if (storage.graph != null or storage.bootstrap != null or storage.graph_installed or storage.music_stop_ticket != null or storage.requestCount() != 0 or storage.retainedCount() != 0 or storage.resultCount() != 0 or storage.planCount() != 0 or storage.physicalCount() != 0) return error.DrainPending;
+        }
+        if (self.shutdown_requested.load(.acquire) or !self.control.accepting.load(.acquire)) return error.RuntimeStopped;
+        if (self.resident_last_binding == null or !std.meta.eql(self.resident_last_binding.?, previous) or self.generations.last_withdrawn_active == null or !std.meta.eql(self.generations.last_withdrawn_active.?, previous.registry)) return error.InvalidState;
+        if (self.resident_rebind_gate.load(.acquire) != resident_gate_closed or self.active_producers.load(.acquire) != 0 or self.ingress.occupied.load(.acquire) != 0 or self.generation != null or self.worker_generation.load(.acquire) != null or self.outgoing_generation.load(.acquire) != null or self.unloading or self.load_ticket != null or self.load.state.load(.acquire) != .idle or self.load.candidate != null or self.reload.ownsResources() or self.live_reload != null or self.resident_state != null or self.preview_seek != null or self.pending != null or self.active_group != null or self.preparing != null or self.in_flight != null or self.layer_in_flight != null or self.interruption != null or self.action != null or self.queue_count != 0 or self.fill_continuation != null or self.crossfade_outgoing != null or self.event_adapter != null or self.confirmed_fill != null or self.active_source_incarnation != 0 or self.rendering_segment != 0) return error.DrainPending;
+        for (self.retired_groups) |group| if (group != null) return error.DrainPending;
+        if (self.device_event != null or self.device_stream_candidate != null or self.deviceRecoveryActive()) return error.DrainPending;
+        if (self.owned_stream_stages == null) {
+            if (self.owned_streaming != null or self.service_custody != null or self.worker_streaming.load(.acquire) != null) return error.DrainPending;
+        }
+        if (self.device_recovery_state) |recovery| if (recovery.block != null or recovery.plan != null or recovery.group != null or recovery.generation_owner != null or recovery.source_pending) return error.DrainPending;
+        if (self.generations.count() != 0 or self.generations.active != null) return error.DrainPending;
+    }
+    fn requireResidentSchedulerDrained(self: *MusicRuntime) !void {
+        for (&self.control.scheduled.slots) |*slot| if (slot.state.load(.acquire) != .free) return error.DrainPending;
+        for (&self.control.scheduled.intents) |*intent| if (intent.state.load(.acquire) != 0) return error.DrainPending;
+        for (&self.control.scheduled.plans) |*plan| if (plan.active) return error.DrainPending;
+        for (&self.control.scheduled.fences) |*fence| if (fence.references != 0) return error.DrainPending;
+        if (self.control.scheduled.intent_read.load(.acquire) != self.control.scheduled.intent_write.load(.acquire)) return error.DrainPending;
+        if (self.control.resident_transaction_slot.state.load(.acquire) != .free) return error.DrainPending;
+    }
+    fn checkResidentRebindTicket(self: *const MusicRuntime, ticket: ResidentRebindTicketV1) !void {
+        if (ticket.context != self.config.context) return error.WrongContext;
+        if (self.resident_rebind.ticket == null or !std.meta.eql(self.resident_rebind.ticket.?, ticket)) return error.InvalidHandle;
+    }
+    fn discardResidentCandidate(self: *MusicRuntime) void {
+        if (self.resident_rebind.candidate) |value| {
+            value.destroy();
+            self.resident_rebind.candidate = null;
+        }
+        if (self.resident_rebind.reservation) |reservation| {
+            self.generations.cancelStoppedIdentity(reservation) catch @panic("resident reservation custody mismatch");
+            self.resident_rebind.reservation = null;
+        }
+    }
+    fn prepareResidentCandidateOwned(self: *MusicRuntime, bytes: []const u8) !void {
+        const value = if (self.resident_rebind.stage == .optional) blk: {
+            const stages = self.resident_stages orelse return error.UnsupportedCapability;
+            break :blk try Generation.prepareContentResidentOptionalLayers(self.allocator, bytes, stages.config(stages.active ^ 1), stages.admission);
+        } else try Generation.prepareContentCrossfade(self.allocator, bytes, false, if (self.resident_rebind.stage == .graph_resident_stinger) .resident_stinger_v1 else .disabled, .{}, .full_span, false, .{});
+        self.resident_rebind.candidate = value;
+        try self.validateResidentStageCandidate(value, self.resident_rebind.stage);
+        if (value.preparation_failure) |err| return err;
+        const identity: generation_registry.Identity = .{ .build_id = buildId(value.loaded.content_hash), .content_hash = value.loaded.content_hash };
+        const reservation = try self.generations.reserveStoppedIdentity(self.resident_rebind.previous.?.registry, identity);
+        self.resident_rebind.reservation = reservation;
+        try value.assignRuntimeIdentity(reservation.generation.value());
+        if (self.config_v1.sfx_generation_custody == .bounded_v1) try value.allocatePlayCustody();
+        try value.activate(self.config);
+    }
+    pub fn prepareResidentRebindV1(self: *MusicRuntime, previous: ResidentBindingIdentityV1, compiled: []const u8) !ResidentRebindTicketV1 {
+        return self.prepareResidentStageMode(previous, compiled, .plain);
+    }
+    pub fn prepareResidentStageV1(self: *MusicRuntime, previous: ResidentBindingIdentityV1, compiled: []const u8, requested: ResidentStageRequestV1) !ResidentRebindTicketV1 {
+        if (self.resident_stages == null and self.resident_graph_stages == null) return error.UnsupportedCapability;
+        return self.prepareResidentStageMode(previous, compiled, requested);
+    }
+    fn prepareResidentStageMode(self: *MusicRuntime, previous: ResidentBindingIdentityV1, compiled: []const u8, requested: ResidentStageRequestV1) !ResidentRebindTicketV1 {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        try self.requireResidentDrained(previous);
+        if (self.resident_rebind.ticket != null) return error.ResidentTransactionBusy;
+        if (compiled.len == 0 or compiled.len > self.config_v1.capacity.max_bank_bytes) return error.ResourceLimitExceeded;
+        if (self.next_resident_rebind == std.math.maxInt(u64)) return error.IdentityExhausted;
+        if (self.resident_stages) |stages| {
+            const slot = stages.active ^ 1;
+            switch (requested) {
+                .graph_resident_stinger => return error.UnsupportedCapability,
+                .plain => stages.counts[slot] = 0,
+                .optional => |config| {
+                    try config.validate();
+                    if (config.parameter_sampling != .accepted_only or config.bindings.len == 0) return error.UnsupportedCapability;
+                    if (config.bindings.len > stages.buffers[slot].len) return error.ResourceLimitExceeded;
+                    @memcpy(stages.buffers[slot][0..config.bindings.len], config.bindings);
+                    stages.counts[slot] = config.bindings.len;
+                },
+            }
+        } else if (self.resident_graph_stages != null) {
+            if (requested == .optional) return error.UnsupportedCapability;
+        } else if (requested != .plain) return error.UnsupportedCapability;
+        const bytes = try self.allocator.dupe(u8, compiled);
+        defer self.allocator.free(bytes);
+        const ticket: ResidentRebindTicketV1 = .{ .context = self.config.context, .sequence = self.next_resident_rebind };
+        self.next_resident_rebind += 1;
+        self.resident_rebind = .{ .stage = std.meta.activeTag(requested), .ticket = ticket, .previous = previous, .bank_size = bytes.len, .bank_hash = save.hash(bytes) };
+        self.prepareResidentCandidateOwned(bytes) catch |err| {
+            self.discardResidentCandidate();
+            self.resident_rebind.result = .{ .failed = err };
+            self.publishSnapshot();
+            return ticket;
+        };
+        self.resident_rebind.result = .prepared;
+        self.publishSnapshot();
+        return ticket;
+    }
+    pub fn pollResidentRebindV1(self: *MusicRuntime, ticket: ResidentRebindTicketV1) !ResidentRebindResultV1 {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        try self.checkResidentRebindTicket(ticket);
+        try self.collectOwnedStreamStage();
+        return self.resident_rebind.result;
+    }
+    pub fn cancelResidentRebindV1(self: *MusicRuntime, ticket: ResidentRebindTicketV1) !void {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        try self.checkResidentRebindTicket(ticket);
+        if (self.owned_stream_stages) |stages| {
+            if (self.resident_rebind.result != .preparing and self.resident_rebind.result != .prepared) return error.InvalidState;
+            stages.cancelled = true;
+            try self.collectOwnedStreamStage();
+            return;
+        }
+        if (self.resident_rebind.result != .prepared) return error.InvalidState;
+        self.discardResidentCandidate();
+        self.resident_rebind.result = .cancelled;
+        self.publishSnapshot();
+    }
+    pub fn ackResidentRebindV1(self: *MusicRuntime, ticket: ResidentRebindTicketV1) !void {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        try self.checkResidentRebindTicket(ticket);
+        if (self.resident_rebind.result == .prepared or self.resident_rebind.result == .preparing) return error.DrainPending;
+        if (self.owned_stream_stages) |stages| if (stages.phase.load(.acquire) != .idle) return error.DrainPending;
+        self.resident_rebind = .{};
+        if (self.owned_stream_stages) |stages| {
+            stages.provider = null;
+            stages.failure = null;
+            stages.cancelled = false;
+        }
+        self.publishSnapshot();
+    }
+    pub fn commitResidentRebindOwnedV1(self: *MusicRuntime, session: *audio.BoundOfflineSession, nonce: u64, ticket: ResidentRebindTicketV1) anyerror!ResidentCommittedBindingV1 {
+        const observation = try session.validateResidentRebindOperationV1(self, nonce, .{ .commit = ticket });
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control.control_active.store(false, .release);
+        if (self.worker_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentWorker;
+        defer self.worker_guard.store(false, .release);
+        try self.checkResidentRebindTicket(ticket);
+        if (self.resident_rebind.result != .prepared) return error.InvalidState;
+        if (self.owned_stream_stages) |stages| if (stages.cancelled or stages.failure != null) return error.InvalidState;
+        try self.requireResidentDrained(self.resident_rebind.previous.?);
+        if (self.owned_stream_stages != null) try self.requireOwnedStreamServiceIdle();
+        try self.requireResidentSchedulerDrained();
+        if (self.device_accepted_epoch.load(.acquire) != observation.device_epoch) return error.DrainPending;
+        if (self.handle_incarnation == std.math.maxInt(u32) or self.resident_binding_serial == std.math.maxInt(u64)) return error.IdentityExhausted;
+        const value = self.resident_rebind.candidate orelse return error.InvalidState;
+        const reservation = self.resident_rebind.reservation orelse return error.InvalidState;
+        try self.validateResidentStageCandidate(value, self.resident_rebind.stage);
+        if (value.registry != null or value.registry_handle != null or value.hasControlLeases() or value.runtime_generation != reservation.generation.value() or value.play_custody_bound or value.play_custody_funded) return error.InvalidState;
+        if ((value.play_custody != null) != (self.config_v1.sfx_generation_custody == .bounded_v1)) return error.InvalidState;
+        if (self.config.context == 0 or value.loaded.metadata.generation == 0 or value.runtime_generation == 0 or reservation.handle.incarnation == 0 or rt.play_custody.capacity == 0) return error.InvalidState;
+        for (value.owners) |*owner| if (!owner.stream_token and owner.play_custody != null) return error.InvalidState;
+        const old_epoch = @max(self.resident_rebind.previous.?.transport_epoch, self.control.scheduled.transport_epoch);
+        const next_epoch = try std.math.add(u64, old_epoch, 1);
+        const next_bank: v1.BankRefV1 = .{ .context = self.config.context, .handle = .{ .index = 0, .generation = self.handle_incarnation + 1 }, .asset_generation = value.runtime_generation };
+        if (value.layer_owner) |owner| try owner.validatePreparedAdoption(&value.loaded, next_bank, value.runtime_generation);
+        const coordinate: Generation.ResidentFrontier = .{ .render_frame = observation.frame, .transport_epoch = next_epoch, .device_epoch = observation.device_epoch };
+        const frontier = if (self.owned_stream_stages != null and self.owned_stream_stages.?.request_stream) try value.prepareStreamFrontier(coordinate) else if (self.resident_rebind.stage == .optional) try value.prepareResidentOptionalFrontier(coordinate) else if (self.resident_rebind.stage == .graph_resident_stinger) try value.prepareResidentGraphFrontier(coordinate) else try value.prepareResidentFrontier(coordinate);
+        if (self.owned_stream_stages != null and self.owned_stream_stages.?.request_stream) try value.validateStreamFrontier(frontier) else if (self.resident_rebind.stage == .optional) try value.validateResidentOptionalFrontier(frontier) else if (self.resident_rebind.stage == .graph_resident_stinger) try value.validateResidentGraphFrontier(frontier) else try value.validateResidentFrontier(frontier);
+        // Last fallible operation. Its own complete checks precede its first
+        // write. All remaining steps are fixed assignments/pre-proven funding.
+        self.residentRebindHook(.commit_before_publish);
+        const handle = try self.generations.adoptReservedStopped(value, reservation);
+        if (self.owned_stream_stages != null and self.owned_stream_stages.?.request_stream) value.applyStreamFrontier(frontier) else if (self.resident_rebind.stage == .optional) value.applyResidentOptionalFrontier(frontier) else if (self.resident_rebind.stage == .graph_resident_stinger) value.applyResidentGraphFrontier(frontier) else value.applyResidentFrontier(frontier);
+        value.registered(&self.generations, handle);
+        value.bindPlayCustody(self.config.context);
+        if (value.layer_owner) |owner| owner.adoptPrepared(&value.loaded, next_bank, value.runtime_generation);
+        if (self.resident_stages) |stages| {
+            stages.active ^= 1;
+            stages.kind = self.resident_rebind.stage;
+            self.resident_optional_admission = if (stages.kind == .optional) stages.admission else null;
+            self.optional_loss_stopped = false; // only a genuinely new binding, never same-binding recovery
+            self.optional_last_frame = null;
+        }
+        if (self.resident_graph_stages) |stages| {
+            const storage = self.policy_storage_owner.?;
+            storage.music_stop_phase = null;
+            storage.cleanup_phase = null;
+            storage.cleanup_accepted = null;
+            storage.lifecycle_stop = false;
+            stages.kind = self.resident_rebind.stage;
+            stages.activation = null;
+            stages.loss_stopped = false; // real new binding only; history survives
+            self.policy_storage = if (stages.kind == .graph_resident_stinger) self.policy_storage_owner else null;
+            self.active_policy_support.store(if (stages.kind == .graph_resident_stinger) .resident_stinger_v1 else .disabled, .release);
+        }
+        if (self.owned_stream_stages) |stages| {
+            stages.current_stream = stages.request_stream;
+            stages.loss_stopped = false; // new actual binding, never same-binding recovery
+        }
+        self.resident_rebind.candidate = null;
+        self.resident_rebind.reservation = null;
+        self.archiveResidentRecoveryMetadata();
+        self.generation = value;
+        self.has_executed = false; // per-binding execution, not global chronology
+        self.device_stream_origin = null;
+        self.scene_edge_origin = null;
+        self.bar_offset = 0;
+        self.handle_incarnation += 1;
+        self.resident_binding_serial += 1;
+        self.resident_explicit_ready = false;
+        self.bank_resource_size = self.resident_rebind.bank_size;
+        self.bank_resource_hash = self.resident_rebind.bank_hash;
+        self.control.scheduled.asset_generation = value.runtime_generation;
+        self.control.scheduled.transport_epoch = next_epoch;
+        self.admission_handle.store(0, .release);
+        self.admission_generation.store(value.runtime_generation, .release);
+        self.worker_generation.store(value, .release);
+        self.state = .loading_bank;
+        self.replay_unsupported = true;
+        const committed: ResidentCommittedBindingV1 = .{ .bank = self.bankRef(), .binding_serial = self.resident_binding_serial };
+        self.resident_rebind.result = .{ .committed_stopped = committed };
+        self.publishSnapshot();
+        return committed;
+    }
+    pub fn makeResidentRebindReadyOwnedV1(self: *MusicRuntime, session: *audio.BoundOfflineSession, nonce: u64, binding: ResidentCommittedBindingV1) anyerror!void {
+        const observation = try session.validateResidentRebindOperationV1(self, nonce, .{ .ready = binding });
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control.control_active.store(false, .release);
+        if (self.worker_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentWorker;
+        defer self.worker_guard.store(false, .release);
+        try self.checkBank(binding.bank);
+        if (self.owned_stream_stages) |stages| if (stages.loss_stopped) return error.UnsupportedCapability;
+        if (self.resident_stages != null and self.resident_optional_admission != null and self.optional_loss_stopped) return error.UnsupportedCapability;
+        if (self.resident_graph_stages) |stages| if (stages.kind == .graph_resident_stinger) {
+            if (stages.loss_stopped) return error.UnsupportedCapability;
+            const storage = self.policy_storage orelse return error.InvalidState;
+            if (stages.activation == null or stages.transition != null or !storage.graph_installed or storage.graph == null) return error.DrainPending;
+            if (storage.graph.?.generation != binding.bank.asset_generation or !(try self.control.bus_manager.?.get(storage.graph.?.handle)).active.load(.acquire)) return error.InvalidState;
+        };
+        if (binding.binding_serial != self.resident_binding_serial or self.resident_explicit_ready or self.resident_rebind_gate.load(.acquire) != resident_gate_closed) return error.InvalidState;
+        if (self.shutdown_requested.load(.acquire) or !self.control.accepting.load(.acquire)) return error.RuntimeStopped;
+        if (self.unloading or self.deviceRecoveryActive() or self.device_event != null or self.device_accepted_epoch.load(.acquire) != observation.device_epoch or self.pending != null or self.active_group != null or self.preparing != null or self.in_flight != null or self.ingress.occupied.load(.acquire) != 0 or self.active_producers.load(.acquire) != 0) return error.DrainPending;
+        if (self.device_recovery_state) |recovery| if (recovery.block != null or recovery.plan != null or recovery.group != null or recovery.generation_owner != null or recovery.source_pending) return error.DrainPending;
+        try self.requireResidentSchedulerDrained();
+        // Every failure is above. All legal producer writes are excluded by
+        // closed|0 and the sole Control writer is held throughout this suffix.
+        self.residentRebindHook(.ready_before_publish);
+        self.resident_explicit_ready = true;
+        self.state = .ready;
+        self.admission_generation.store(self.generation.?.runtime_generation, .release);
+        self.admission_handle.store(self.handle_incarnation, .release);
+        if (self.resident_rebind_gate.cmpxchgStrong(resident_gate_closed, 0, .release, .monotonic) != null) @panic("resident ready gate changed under exclusive commit");
+        self.publishSnapshot();
+    }
+
+    /// Explicit startup-only resident optional-layer owner. This is not a
+    /// pressure-start, streaming, native or live-rebind profile.
+    pub fn createV1WithResidentOptionalLayers(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1) !*MusicRuntime {
+        if (config.kind != .offline or config.control_driver != .integrated or config.snapshot_profile != .resident_v1 or config.policy_support != .disabled or config.streaming_reservation != .initial_bank_only or config.streamed_fill_mode != .full_span or config.crossfade.bindings.len != 0 or config.boundary_stop != null or config.preview_seek != null or control.hasBoundOfflineRoute()) return error.UnsupportedCapability;
+        const admission = control.voice_admission orelse return error.ProfileMismatch;
+        if (control.voice_context_id != config.context) return error.InvalidState;
+        const verified = try rt.virtual_voice.admitWithPlatform(admission.platform, admission.voice);
+        if (!std.meta.eql(verified, admission)) return error.ProfileMismatch;
+        return createV1Profile(allocator, control, renderer, config, rt.streaming.release_profile, null, null, admission, null, null, null);
+    }
+    const OptionalChange = struct {
+        generation: *Generation,
+        preparation: rt.MusicLayerChangePreparation,
+        token: api.PhaseToken,
+        block: ?rt.scheduler.Handle = null,
+        plan: ?rt.scheduler.Handle = null,
+        invalidation: ?rt.scheduler.Handle = null,
+        submitted: bool = false,
+        discarded: bool = false,
+        cancel_requested: bool = false,
+        admission_seen: bool = false,
+        receipt_cursor: u16 = 0,
+        phase_cursor: u16 = 0,
+    };
+    pub const ResidentOptionalStatusV1 = struct {
+        observation: ?rt.MusicGroupObservation = null,
+        pending: ?rt.MusicLayerChangePreparation = null,
+        last_execution: ?rt.scheduler.trace.ScheduleRecord = null,
+        last_return: ?rt.MusicLayerChangeReturn = null,
+        changes_started: u64 = 0,
+        changes_returned: u64 = 0,
+        loss_stopped: bool = false,
+    };
+    /// A bounded owned copy, not a borrowed mutable group or DSP pointer.
+    /// Observation unavailability is explicit; last execution is not retirement.
+    pub fn residentOptionalStatusV1(self: *MusicRuntime, out: *ResidentOptionalStatusV1) !void {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.resident_optional_admission == null) return error.UnsupportedCapability;
+        if (self.control.control_active.load(.acquire)) return error.ConcurrentControl;
+        out.* = .{
+            .pending = if (self.optional_change) |change| change.preparation else null,
+            .last_execution = self.optional_last_execution,
+            .last_return = self.optional_last_return,
+            .changes_started = self.optional_changes_started,
+            .changes_returned = self.optional_changes_returned,
+            .loss_stopped = self.optional_loss_stopped,
+        };
+        if (self.active_group) |group| out.observation = self.control.musicVoiceObservation(group) catch null;
+    }
+    fn collectOptionalChanges(self: *MusicRuntime, scope: rt.ControlRuntime.TickV1) !void {
+        try scope.requirePhase(.collect);
+        if (self.resident_optional_admission == null) return;
+        const change = if (self.optional_change) |*value| value else return;
+        if (change.invalidation) |handle| if (try scope.cancellationResult(handle)) |result| {
+            self.input(.{ .position = self.position(), .payload = .{ .admission = result.admission } });
+            self.observe(.{ .event = result.receipt });
+            change.invalidation = null;
+        };
+        if (change.block) |block| {
+            const terminal = try scope.scheduleResult(block);
+            if (!change.admission_seen) if (try scope.scheduleAdmission(block)) |admission| {
+                self.input(.{ .position = self.position(), .payload = .{ .admission = admission } });
+                change.admission_seen = true;
+            };
+            while (try scope.pollExecutionReceipt(block, &change.receipt_cursor)) |record| {
+                self.observe(.{ .event = record });
+                self.optional_last_execution = record;
+            }
+            if (change.plan) |plan| while (try scope.pollPlanPhase(plan, &change.phase_cursor)) |phase| {
+                if (!std.meta.eql(phase.token, change.token)) return error.InvalidState;
+                self.receipt(.{ .phase_terminal = phase });
+            };
+            if (terminal == null or change.invalidation != null) return;
+            scope.releaseSchedule(block) catch |err| switch (err) {
+                error.DrainPending, error.InvalidState => return,
+                else => return err,
+            };
+            change.block = null;
+            change.plan = null;
+        }
+        // No inferred retirement from an absent slot, terminal schedule or
+        // obsolete group. Only the original discard point produces this receipt.
+        const returned = (try scope.pollMusicLayerChangeReturn(change.preparation)) orelse return;
+        try scope.ackMusicLayerChangeReturn(change.preparation);
+        self.optional_last_return = returned;
+        const generation = change.generation;
+        self.optional_change = null;
+        generation.releasePending();
+        self.optional_changes_returned += 1; // bounded by successfully consumed monotonic plan IDs
+    }
+    fn prepareOptionalCancellation(self: *MusicRuntime, scope: rt.ControlRuntime.TickV1) !void {
+        try scope.requirePhase(.prepare);
+        const change = if (self.optional_change) |*value| value else return;
+        if (self.shutdown_requested.load(.acquire) or self.unloading or self.optional_loss_stopped or self.deviceRecoveryActive() or self.state == .stopping) change.cancel_requested = true;
+        if (!change.cancel_requested) return;
+        if (change.block) |block| {
+            if (change.invalidation == null and (try scope.scheduleResult(block)) == null)
+                change.invalidation = scope.cancelSchedule(.{ .target = block, .requested_frame = self.control_frame }) catch |err| switch (err) {
+                    error.CommandQueueFull => return,
+                    else => return err,
+                };
+        } else if (!change.discarded) {
+            try scope.discardMusicLayerChange(change.preparation.handle);
+            change.discarded = true;
+        }
+    }
+    fn planOptionalChange(self: *MusicRuntime, scope: rt.ControlRuntime.TickV1) !void {
+        try scope.requirePhase(.prepare);
+        const admission = self.resident_optional_admission orelse return;
+        if (self.optional_change != null or self.optional_loss_stopped or self.shutdown_requested.load(.acquire) or self.unloading or self.deviceRecoveryActive() or self.state != .playing or self.pending != null or self.preparing != null or self.in_flight != null or self.layer_in_flight != null or self.interruption != null or self.action != null) return;
+        const generation = self.generation orelse return;
+        const group = self.active_group orelse return;
+        const observed = scope.musicVoiceObservation(group) catch return;
+        if (self.optional_last_frame != null and observed.frame <= self.optional_last_frame.?) return;
+        self.optional_last_frame = observed.frame;
+        const budget = scope.planMusicVoiceBudgetForGroup(group) catch |err| {
+            self.last_error = failureV1(err);
+            return;
+        };
+        if (budget.failure != null) return; // scoped helper records real required/available reason
+        const segment_index = try find(generation.loaded.tables.segments, self.rendering_segment);
+        const segment = generation.loaded.tables.segments[segment_index];
+        // Release actions first; never occupy this sole ledger while waiting on
+        // capacity which a different action must release. Replan after return.
+        for ([_]rt.virtual_voice.State{ .virtual, .real }) |target| {
+            for (budget.decisions[0..budget.count]) |decision| {
+                if (decision.to == .stolen) {
+                    scope.recordMusicVoiceDeferral(group, decision.layer_id, .virtual_capacity) catch |err| {
+                        self.last_error = failureV1(err);
+                        return; // observation became unavailable; never invent a voice event
+                    };
+                    continue;
+                }
+                if (decision.to != target or decision.from == decision.to or decision.from == .releasing) continue;
+                const ordinal: u16 = for (generation.loaded.tables.layers[segment.layers.first..][0..segment.layers.count], 0..) |layer, i| {
+                    if (layer.key.id == decision.layer_id) break @intCast(i);
+                } else return error.InvalidState;
+                const frame = @max(try scope.earliestPlanFrame(), try std.math.add(u64, observed.frame, admission.voice.realize_lead_frames));
+                const id = try self.takePlan();
+                try generation.retainPending();
+                const prepared = scope.prepareMusicLayerStateTracked(group, ordinal, target, frame) catch |err| {
+                    generation.releasePending();
+                    self.last_error = failureV1(err);
+                    continue; // no resource acquired, no ledger exists
+                };
+                const token: api.PhaseToken = .{ .context = @enumFromInt(self.config.context), .asset_generation = @enumFromInt(generation.runtime_generation), .transport_epoch = @enumFromInt(prepared.ticket.transport_epoch), .plan_id = @enumFromInt(id), .plan_epoch = @enumFromInt(1), .phase_id = @enumFromInt(1) };
+                // Automatic budget decisions have real trace facts but no admitted replay profile.
+                self.markAuthoritativeTraceIncompleteV1();
+                self.optional_change = .{ .generation = generation, .preparation = prepared, .token = token };
+                self.optional_changes_started += 1;
+                const command: rt.ScheduledCommand = .{ .identity = .{ .command_id = 1, .token = token, .phase_order = 0, .execute_frame = frame, .group_id = id }, .payload = .{ .group_layer = .{ .group = group, .change = prepared.handle } } };
+                const end = std.math.add(u64, frame, 1) catch |err| {
+                    self.optional_change.?.cancel_requested = true;
+                    self.last_error = failureV1(err);
+                    return;
+                };
+                const block = scope.prepareSchedule(frame, end, &.{command}) catch |err| {
+                    self.optional_change.?.cancel_requested = true;
+                    self.last_error = failureV1(err);
+                    return;
+                };
+                self.optional_change.?.block = block;
+                self.optional_change.?.plan = scope.schedulePlan(block) catch |err| {
+                    self.optional_change.?.cancel_requested = true;
+                    self.last_error = failureV1(err);
+                    return;
+                };
+                scope.submitSchedule(block) catch |err| {
+                    self.optional_change.?.cancel_requested = true;
+                    self.last_error = failureV1(err);
+                    return;
+                };
+                self.optional_change.?.submitted = true;
+                return;
+            }
+        }
+    }
+
+    /// Separate constructor: original scene bytes and crossfade definitions
+    /// stay intact, but only their metadata initial state may ever be started.
+    pub fn createSceneInitialV1(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1) !*MusicRuntime {
+        try scene_initial.validateConfig(config);
+        const self = try createV1(allocator, control, renderer, config);
+        self.scene_initial_enabled = true; // before publication, no fallible gap
+        return self;
+    }
+    /// New single-edge V3 profile. The 6000-frame tail uses the existing
+    /// bounded direct profile (7168 high-water, unchanged 8192-frame rings).
+    pub fn createSceneEdgeV1(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1, transition_id: u64) !*MusicRuntime {
+        try scene_edge.validateConfig(config);
+        if (transition_id == 0 or config.crossfade.curveFor(transition_id) != .linear) return error.UnsupportedCapability;
+        const self = try createV1Profile(allocator, control, renderer, config, try ownedDirectStreamCapacity(config.quantum_frames), null, null, null, null, null, null);
+        self.scene_edge_id = transition_id;
+        return self;
+    }
+    /// Explicit variable endpoint profile; the original V1 constructor remains 4-to-4.
+    pub fn createSceneEdgeTracksV1(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1, transition_id: u64) !*MusicRuntime {
+        const self = try createSceneEdgeV1(allocator, control, renderer, config, transition_id);
+        self.scene_edge_variable_tracks = true;
+        return self;
+    }
+    fn sceneEntryTrackCountAllowed(self: *const MusicRuntime, count: usize) bool {
+        return count >= 1 and count <= 4 and (count == 4 or (self.scene_edge_id != 0 and self.scene_edge_variable_tracks));
+    }
     pub fn createV1(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1) !*MusicRuntime {
-        return createV1Profile(allocator, control, renderer, config, rt.streaming.release_profile);
+        return createV1Profile(allocator, control, renderer, config, rt.streaming.release_profile, null, null, null, null, null, null);
     }
     /// Qualification uses the same constructor and immutable real Service
     /// budgets. Production callers cannot select this test-only entry point.
     pub fn createV1WithStreamingProfile(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1, profile: rt.streaming.StreamCapacityProfile) !*MusicRuntime {
         if (!@import("builtin").is_test) return error.UnsupportedCapability;
-        return createV1Profile(allocator, control, renderer, config, profile);
+        return createV1Profile(allocator, control, renderer, config, profile, null, null, null, null, null, null);
     }
-    fn createV1Profile(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1, profile: rt.streaming.StreamCapacityProfile) !*MusicRuntime {
+    /// Initial-binding capacity only. Does not enable reload/rebind or recording.
+    /// The context kind is offline; native backends are not qualified by this API.
+    pub fn createV1WithPolicyEnvelope(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1, envelope: v1.PolicyEnvelopeV1) !*MusicRuntime {
+        if (envelope != .resident_stinger_startup_v1) return error.UnsupportedCapability;
+        if (config.kind != .offline or config.control_driver != .integrated or
+            config.policy_support != .disabled or config.streaming_reservation != .initial_bank_only or
+            config.streamed_fill_mode != .full_span or config.snapshot_profile != .resident_v1 or
+            config.layer_gain.bindings.len != 0 or config.crossfade.bindings.len != 0 or
+            config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
+        return createV1Profile(allocator, control, renderer, config, rt.streaming.release_profile, envelope, null, null, null, null, null);
+    }
+    fn createV1Profile(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1, profile: rt.streaming.StreamCapacityProfile, envelope: ?v1.PolicyEnvelopeV1, rebind_session: ?*audio.BoundOfflineSession, optional_admission: ?rt.virtual_voice.Admission, stage_envelope: ?ResidentStageEnvelopeV1, graph_envelope: ?ResidentGraphEnvelopeV1, stream_admission: ?OwnedStreamProfile) !*MusicRuntime {
         try config.validate();
+        try renderer.validateCanonicalRoute();
+        if (control.hasBoundOfflineRoute()) {
+            if (control.bound_music_history != .never_attached or envelope != null or config.kind != .offline or config.control_driver != .integrated or config.policy_support != .disabled or (if (stream_admission != null) config.streaming_reservation != .release_profile else config.streaming_reservation != .initial_bank_only) or config.streamed_fill_mode != .full_span or config.layer_gain.bindings.len != 0 or (config.crossfade.bindings.len != 0 and (stream_admission == null or stream_admission.?.direct_transition == null)) or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
+        }
         if (control.music_runtime != null or control.scheduled.context_id != 0 or renderer.runtime != control or renderer.music_trace != null or renderer.callObservation().sequence != 0 or !control.accepting.load(.acquire)) return error.InvalidState;
         if (renderer.mixer.sample_rate != s.sample_rate or renderer.mixer.output_layout.kind != .stereo) return error.UnsupportedCapability;
         if (control.voice_admission != null and control.voice_context_id != config.context) return error.InvalidState;
@@ -953,8 +2858,32 @@ pub const MusicRuntime = struct {
             allocator.destroy(self.borrowed_sounds);
             allocator.destroy(self);
         }
-        if (config.policy_support != .disabled) self.policy_storage = try policy.Storage.create(allocator);
-        errdefer if (self.policy_storage) |storage| allocator.destroy(storage);
+        self.resident_rebind_session = rebind_session;
+        if (stream_admission) |admission| {
+            if (rebind_session == null or stage_envelope != null or graph_envelope != null or optional_admission != null or envelope != null) return error.UnsupportedCapability;
+            self.owned_stream_stages = try allocator.create(OwnedStreamStages);
+            self.owned_stream_stages.?.* = .{ .admission = admission.admission, .direct_transition = admission.direct_transition, .selector_transition = admission.selector_transition, .scene_graph = admission.scene_graph, .bounded_scene_layers = admission.bounded_scene_layers, .scene_graph_v3 = admission.scene_graph_v3, .cue_exit_timing = admission.cue_exit_timing, .constant_bpm = admission.constant_bpm, .fixed_meter_6_8 = admission.fixed_meter_6_8 };
+        }
+        errdefer if (self.owned_stream_stages) |stages| allocator.destroy(stages);
+        if (stage_envelope) |capacity| {
+            if (rebind_session == null or optional_admission != null or envelope != null) return error.UnsupportedCapability;
+            const admission = control.voice_admission orelse return error.ProfileMismatch;
+            self.resident_stages = try ResidentStages.create(allocator, capacity, admission);
+        }
+        errdefer if (self.resident_stages) |stages| stages.destroy(allocator);
+        if (graph_envelope) |capacity| {
+            if (rebind_session == null or stage_envelope != null or optional_admission != null or envelope != null) return error.UnsupportedCapability;
+            const admission = control.voice_admission orelse return error.ProfileMismatch;
+            self.resident_graph_stages = try allocator.create(ResidentGraphStages);
+            self.resident_graph_stages.?.* = .{ .envelope = capacity, .admission = admission };
+        }
+        errdefer if (self.resident_graph_stages) |stages| allocator.destroy(stages);
+        self.resident_optional_admission = optional_admission;
+        self.policy_envelope = envelope;
+        if (config.policy_support != .disabled or envelope != null or graph_envelope != null) self.policy_storage_owner = try policy.Storage.create(allocator);
+        errdefer if (self.policy_storage_owner) |storage| allocator.destroy(storage);
+        if (envelope == null and graph_envelope == null) self.policy_storage = self.policy_storage_owner;
+        self.active_policy_support.store(config.policy_support, .release);
         self.layer_config = try layer_owner.OwnedConfig.init(allocator, config.layer_gain);
         errdefer self.layer_config.?.deinit();
         self.crossfade_config = try @import("sme-runtime-crossfade-contract").OwnedConfig.init(allocator, config.crossfade);
@@ -976,6 +2905,84 @@ pub const MusicRuntime = struct {
         }
         self.attach();
         return self;
+    }
+
+    /// Explicit one-time startup only. Host excludes unregistered direct Render,
+    /// Worker and other producers until this returns. Checks/clock setup finish
+    /// before mutating any profiling owner. No live reset or hidden rebind.
+    pub fn configureProfilingStartupV1(self: *MusicRuntime, config: api.StressProfilingV1.Config) !void {
+        try config.validate();
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.worker_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentWorker;
+        defer self.worker_guard.store(false, .release);
+        if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control.control_active.store(false, .release);
+        const token = try self.renderer.acquireDeviceQuiescence();
+        defer self.renderer.releaseDeviceQuiescence(token) catch unreachable;
+        try self.renderer.validateDeviceQuiescence(token);
+        if (!self.usesIntegratedTickV1() or self.control.music_runtime != self or self.renderer.runtime != self.control or
+            self.state != .uninitialized or self.shutdown_requested.load(.acquire) or self.control_torn_down or
+            self.worker_thread != null or self.generation != null or self.load.state.load(.acquire) != .idle or
+            self.load_ticket != null or self.load.candidate != null or self.next_load != 1 or
+            self.tick != 0 or self.tick_scope != null or self.tick_entry != .idle or self.active_producers.load(.acquire) != 0 or
+            self.renderer.callObservation().sequence != 0 or self.renderer.renderFrame() != 0 or self.control.stream_control_tick != 0 or
+            self.profiling_control.configured or self.profiling_planner.configured or self.renderer.profiling.configured) return error.InvalidState;
+        // Unsupported clock leaves profiling unsupported, not playback failed.
+        var clock_failed = false;
+        const clock_value: ?trace.metrics.Clock = if (config.enabled) trace.metrics.Clock.init() catch |err| failed: {
+            clock_failed = err != error.ClockUnsupported;
+            break :failed null;
+        } else null;
+        self.profiling_control.configureOwned(config, .control, clock_value, clock_failed);
+        self.profiling_planner.configureOwned(config, .planner, clock_value, clock_failed);
+        self.renderer.profiling.configureOwned(config, .render, clock_value, clock_failed);
+    }
+    /// Caller exclusively owns `out` for this call. It MUST NOT overlap any
+    /// MusicRuntime, ControlRuntime, RuntimeRenderer or profiling owner storage.
+    /// This typed API does not accept fabricated aliases into live owner memory.
+    /// Sole consumer is the original Control thread, between ticks. No borrowed
+    /// profiler pointers escape. Render may run: returned counters are atomic
+    /// observational values, not a coherent final accounting transaction.
+    pub fn drainProfilingV1(self: *MusicRuntime, out: []api.StressProfilingV1.Sample) !api.StressProfilingV1.Drain {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.tick_scope != null or self.tick_entry != .idle or self.control.control_active.load(.acquire)) return error.InvalidState;
+        // Immutable startup metadata must describe this same three-scope run.
+        // Reject partial/foreign binding before consuming any ring prefix.
+        const render_profile = &self.renderer.profiling;
+        const control_profile = &self.profiling_control;
+        const planner_profile = &self.profiling_planner;
+        const default_off = !render_profile.configured and !control_profile.configured and !planner_profile.configured and
+            !render_profile.enabled and !control_profile.enabled and !planner_profile.enabled and
+            render_profile.run_id == 0 and control_profile.run_id == 0 and planner_profile.run_id == 0;
+        const same_run = render_profile.configured and control_profile.configured and planner_profile.configured and
+            render_profile.enabled == control_profile.enabled and render_profile.enabled == planner_profile.enabled and
+            render_profile.run_id == control_profile.run_id and render_profile.run_id == planner_profile.run_id and
+            (!render_profile.enabled or render_profile.run_id != 0) and
+            render_profile.scope == .render and control_profile.scope == .control and planner_profile.scope == .planner;
+        if (!default_off and !same_run) return error.InvalidState;
+        var written: usize = 0;
+        var empty: u8 = 0;
+        // Round-robin preserves progress even with a one-sample caller buffer.
+        while (written < out.len and empty < 3) {
+            const owner = switch (self.profiling_drain_next) {
+                0 => &self.renderer.profiling,
+                1 => &self.profiling_control,
+                else => &self.profiling_planner,
+            };
+            const count = owner.drainOwned(out[written..][0..1]);
+            self.profiling_drain_next = (self.profiling_drain_next + 1) % 3;
+            written += count;
+            empty = if (count == 0) empty + 1 else 0;
+        }
+        return .{ .written = written, .render = self.renderer.profiling.readOwned(), .control = self.profiling_control.readOwned(), .planner = self.profiling_planner.readOwned() };
+    }
+    /// Fixed profiling payload (not enclosing ABI padding/stack), including the
+    /// one-byte round-robin consumer state. Default-disabled owners pay it too. Construction
+    /// already zeroes MusicRuntime; that extra initialization cost is not free.
+    pub fn profilingStorageBytesV1(_: *const MusicRuntime) usize {
+        return 3 * @sizeOf(api.StressProfilingV1.Owner) + @sizeOf(u8);
     }
 
     pub const SemanticOutputSinkV1 = SemanticOutputSink;
@@ -1008,6 +3015,8 @@ pub const MusicRuntime = struct {
         self.semantic_output_sink = null;
     }
     fn requireSemanticOutputStartupV1(self: *const MusicRuntime) !void {
+        if (self.control.hasBoundOfflineRoute()) return error.UnsupportedCapability;
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         if (!self.usesIntegratedTickV1() or (self.config_v1.kind != .authoring and self.config_v1.kind != .offline) or
             self.config_v1.streaming_reservation != .initial_bank_only) return error.InvalidMode;
         if (self.control.control_active.load(.acquire)) return error.ConcurrentControl;
@@ -1045,6 +3054,8 @@ pub const MusicRuntime = struct {
         return self.attachLiveSemanticOwnedV1(hooks);
     }
     fn attachLiveSemanticOwnedV1(self: *MusicRuntime, hooks: rt.streaming.stream.LiveSemanticHooks) !void {
+        if (self.control.hasBoundOfflineRoute()) return error.UnsupportedCapability;
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         try self.checkControlV1();
         if (self.control_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
         defer self.control_guard.store(false, .release);
@@ -1094,13 +3105,55 @@ pub const MusicRuntime = struct {
     fn publishLoadReady(self: *MusicRuntime) void {
         const generation = self.generation.?;
         generation.transport.device_epoch = self.device_accepted_epoch.load(.acquire);
-        self.state = .ready;
+        if (self.resident_rebind_session != null) {
+            self.resident_binding_serial = 1;
+            self.resident_explicit_ready = true;
+        }
+        self.state = self.residentReadyState();
         self.admission_generation.store(generation.runtime_generation, .release);
-        self.admission_handle.store(self.handle_incarnation, .release);
+        self.publishResidentAdmissionHandle();
         self.load_status = .{ .ready = .{ .bank = self.bankRef(), .content_hash = generation.loaded.content_hash } };
         self.policy_render_permitted.store(true, .release);
     }
+    /// Current selected binding capability, not reserved constructor capacity.
+    pub fn activePolicySupportV1(self: *const MusicRuntime) v1.PolicySupportV1 {
+        return if (self.policy_envelope == null and self.resident_graph_stages == null) self.config_v1.policy_support else self.active_policy_support.load(.acquire);
+    }
+    fn selectInitialPolicyBindingOwned(self: *MusicRuntime, candidate: *Generation) !void {
+        if (self.policy_envelope == null) return;
+        const ticket = self.load_ticket orelse return error.InvalidState;
+        if (self.policy_selection_ticket) |selected| {
+            if (selected != ticket.sequence) return error.InvalidState;
+            return;
+        }
+        if (candidate.sources.len != 0 or candidate.service != null or candidate.layer_owner != null) return error.UnsupportedCapability;
+        const actual: v1.PolicySupportV1 = if (candidate.loaded.bus_graph != null and s.policyEnabled(candidate.loaded.metadata)) .resident_stinger_v1 else .disabled;
+        if ((candidate.loaded.bus_graph != null) != s.policyEnabled(candidate.loaded.metadata) or actual != self.load.requested_policy_support) return error.UnsupportedCapability;
+        if (actual == .disabled and candidate.policies != null) return error.UnsupportedCapability;
+        if (actual == .resident_stinger_v1 and candidate.policies == null) return error.UnsupportedCapability;
+        const storage = self.policy_storage_owner orelse return error.InvalidState;
+        if (storage.graph != null or storage.bootstrap != null or storage.graph_installed or storage.retainedCount() != 0) return error.InvalidState;
+        self.policy_storage = if (actual == .disabled) null else storage;
+        self.policy_selection_ticket = ticket.sequence;
+        self.active_policy_support.store(actual, .release);
+    }
+    fn clearUnadoptedPolicySelectionOwned(self: *MusicRuntime) void {
+        if (self.policy_envelope == null) return;
+        std.debug.assert(self.generation == null);
+        const storage = self.policy_storage_owner.?;
+        std.debug.assert(storage.graph == null and storage.bootstrap == null and !storage.graph_installed and storage.retainedCount() == 0);
+        self.policy_storage = null;
+        self.policy_selection_ticket = null;
+        self.active_policy_support.store(.disabled, .release);
+    }
     fn preparePolicyGraphLoad(self: *MusicRuntime) !void {
+        if (self.policy_envelope != null) {
+            const stage = self.load.state.load(.acquire);
+            if (stage == .completed or stage == .sources_completed) if (self.load.candidate) |candidate| {
+                if (!self.load.cancelled.load(.acquire) and candidate.preparation_failure == null)
+                    self.selectInitialPolicyBindingOwned(candidate) catch |err| return self.rollbackLoad(candidate, failureV1(err));
+            };
+        }
         const storage = self.policy_storage orelse return;
         const state = self.load.state.load(.acquire);
         if ((state != .completed and state != .sources_completed) or self.generation != null or storage.graph != null) return;
@@ -1118,6 +3171,253 @@ pub const MusicRuntime = struct {
         const desc = graph.adapter;
         const handle = scope.prepareBusGraph(self.allocator, graph.desc, graph.profile, .{ .music_bus = desc.music_bus, .sfx_bus = desc.sfx_bus, .legacy_music_bus = desc.legacy_music_bus, .legacy_master_bus = desc.legacy_master_bus, .reverb_bus = desc.reverb_bus }) catch |err| return self.rollbackLoad(candidate, failureV1(err));
         storage.graph = .{ .handle = handle, .generation = candidate.runtime_generation, .authored_generation = candidate.loaded.metadata.generation, .build_id = buildId(candidate.loaded.content_hash), .bank_content_hash = candidate.loaded.content_hash };
+        if (self.observer_current_requested) {
+            // Fresh embedded cell: no allocation and no new music-load failure.
+            // Diagnostic failure remains unavailable; it never rejects the bank.
+            const token = scope.enableBusDebugTargets(handle) catch return;
+            self.observer_current_binding = .{ .graph = handle, .token = token };
+        }
+    }
+    fn sceneSidechainGroupsDrained(self: *const MusicRuntime) bool {
+        if (self.active_group != null or self.pending != null or self.preparing != null or self.in_flight != null) return false;
+        for (self.retired_groups) |group| if (group != null) return false;
+        if (self.scene_overlay) |overlay| if (overlay.slot) |slot| if (!slot.result.physical_drained) return false;
+        return true;
+    }
+    fn failSceneSidechain(self: *MusicRuntime, err: anyerror) void {
+        const graph = &self.scene_sidechain.?;
+        graph.failure = failureV1(err);
+        self.last_error = graph.failure;
+        self.load_status = .{ .failed = graph.failure.? };
+        self.unloading = self.generation != null;
+    }
+    fn prepareSceneSidechain(self: *MusicRuntime) !void {
+        const graph = if (self.scene_sidechain) |*value| value else return;
+        if (graph.buffer.len == 0 or self.shutdown_requested.load(.acquire)) return;
+        const generation = self.generation orelse return;
+        const scope = self.tick_scope orelse return error.InvalidMode;
+        if (graph.plan) |*plan| {
+            try self.submitPolicyPlan(plan);
+            return;
+        }
+        if (self.unloading or graph.failure != null) {
+            if (graph.installed and !graph.retire_failed and self.sceneSidechainGroupsDrained()) {
+                const identity = try self.policyCommandFor(generation);
+                graph.plan = try self.preparePolicyPlan(.{ .identity = identity, .payload = .{ .graph_retire = .{ .graph = graph.graph.? } } });
+                graph.retiring = true;
+                try self.submitPolicyPlan(&graph.plan.?);
+            }
+            return;
+        }
+        if (graph.installed) return;
+        // This private owner must be the sole allocator of the bus manager.
+        // Foreign managers are never adopted, reset or freed by this profile.
+        if (graph.graph == null) {
+            if (self.control.bus_manager != null) {
+                self.failSceneSidechain(error.InvalidState);
+                return;
+            }
+            if (@import("builtin").is_test) if (graph.test_exhaust == .before_graph) {
+                _ = try graph.arena.allocator().alloc(u8, graph.buffer.len - graph.arena.end_index);
+                graph.test_exhaust = null;
+            };
+            var description = try fixed_scene_sidechain.Description.init(graph.config);
+            graph.graph = scope.prepareBusGraph(graph.arena.allocator(), description.desc(), fixed_scene_sidechain.profile, .{ .music_bus = fixed_scene_sidechain.music_bus }) catch |err| {
+                // prepareBusGraph may have created its empty manager first.
+                graph.manager_owned = self.control.bus_manager != null;
+                self.failSceneSidechain(err);
+                return;
+            };
+            graph.manager_owned = true;
+        }
+        if (graph.route == null) {
+            if (@import("builtin").is_test) if (graph.test_exhaust == .before_route) {
+                _ = try graph.arena.allocator().alloc(u8, graph.buffer.len - graph.arena.end_index);
+                graph.test_exhaust = null;
+            };
+            graph.route = scope.prepareBusRoutes(graph.graph.?, rt.channel_layout.mono, &.{.{ .bus = fixed_scene_sidechain.stinger_bus, .matrix = try rt.channel_layout.Matrix.compile(rt.channel_layout.mono, rt.channel_layout.stereo) }}) catch |err| {
+                self.failSceneSidechain(err);
+                return;
+            };
+        }
+        const identity = try self.policyCommandFor(generation);
+        graph.plan = self.preparePolicyPlan(.{ .identity = identity, .payload = .{ .graph_install = .{ .graph = graph.graph.? } } }) catch |err| {
+            self.failSceneSidechain(err);
+            return;
+        };
+        try self.submitPolicyPlan(&graph.plan.?);
+    }
+    fn collectSceneSidechain(self: *MusicRuntime) !void {
+        const graph = if (self.scene_sidechain) |*value| value else return;
+        if (graph.plan) |*plan| if (try self.collectPolicyPlan(plan)) {
+            const phase = plan.phase;
+            const executed = phase != null and phase.?.outcome == .executed;
+            const failure = plan.failure orelse .cancelled;
+            if (!try self.releasePolicyPlan(&graph.plan)) return;
+            if (graph.retiring) {
+                if (executed) {
+                    graph.retire_phase = phase;
+                    graph.installed = false;
+                } else {
+                    // Keep actual custody and surface the failed retirement.
+                    // No unbounded automatic replacement plans. Shutdown can
+                    // still retire the graph through its original Render path.
+                    graph.failure = failure;
+                    graph.retire_failed = true;
+                    self.last_error = failure;
+                }
+                graph.retiring = false;
+            } else if (executed) {
+                graph.install_phase = phase;
+                graph.installed = true;
+                if (!self.unloading and !self.shutdown_requested.load(.acquire)) self.publishLoadReady();
+            } else {
+                graph.failure = failure;
+                self.last_error = failure;
+                self.load_status = .{ .failed = failure };
+                self.unloading = self.generation != null;
+            }
+        };
+        const closing = self.unloading or self.shutdown_requested.load(.acquire) or graph.failure != null;
+        if (!closing or graph.plan != null or !self.sceneSidechainGroupsDrained()) return;
+        if (graph.graph) |handle| {
+            const active = if (self.tick_scope) |scope| try scope.graphActive(handle) else (try self.control.bus_manager.?.get(handle)).active.load(.acquire);
+            if (active) return; // normal unload schedules retire; shutdown renderer retires
+            const retired_frame = (try self.control.bus_manager.?.get(handle)).retired_frame.load(.acquire);
+            if (retired_frame != std.math.maxInt(u64)) graph.retirement = .{ .frame = retired_frame, .kind = if (graph.retire_phase != null) .scheduled else .render_shutdown };
+            graph.installed = false;
+            if (graph.route) |route| {
+                if (self.tick_scope) |scope| try scope.releaseBusRoutes(route) else try self.control.releaseBusRoutes(route);
+                graph.route = null;
+            }
+            if (self.tick_scope) |scope| try scope.releaseBusGraph(handle) else try self.control.releaseBusGraph(handle);
+            graph.graph = null;
+        }
+        if (graph.manager_owned) {
+            if (self.tick_scope) |scope| try scope.releaseEmptyBusManager() else try self.control.releaseEmptyBusManager();
+            graph.manager_owned = false;
+        }
+        // The manager's allocator points inside this record. Free only after
+        // every resource and the manager itself has really returned custody.
+        if (graph.buffer.len != 0) {
+            self.allocator.free(graph.buffer);
+            graph.buffer = graph.buffer[0..0];
+        }
+    }
+    fn prepareOverlayBegin(self: *MusicRuntime, identity: rt.scheduler.CommandIdentity, group: rt.GroupHandle) !policy.Plan {
+        if (self.scene_sidechain) |graph| {
+            if (!graph.installed or graph.route == null) return error.StreamNotReady;
+            var route_identity = identity;
+            route_identity.command_id = 2;
+            const block = try self.prepareSchedule(identity.execute_frame, try std.math.add(u64, identity.execute_frame, 1), &.{
+                .{ .identity = identity, .payload = .{ .group_start = .{ .group = group } } },
+                .{ .identity = route_identity, .payload = .{ .group_bus_route = .{ .group = group, .layer = 0, .route = graph.route.?, .ramp_frames = 0 } } },
+            });
+            return .{ .block = block, .plan = try self.schedulePlan(block), .token = identity.token };
+        }
+        return self.preparePolicyPlan(.{ .identity = identity, .payload = .{ .group_start = .{ .group = group } } });
+    }
+    // One explicit offline overlay lane. It shares the owner's real clock,
+    // scheduler, group manager and renderer; no PCM is mixed by this facade.
+    fn prepareSceneOverlay(self: *MusicRuntime) !void {
+        const overlay = if (self.scene_overlay) |*value| value else return;
+        const slot = if (overlay.slot) |*value| value else return;
+        if (slot.result.physical_drained) return;
+        const generation = slot.lease.?.payload;
+        if (self.unloading or self.shutdown_requested.load(.acquire) or
+            generation.transport.transport_epoch != slot.result.ticket.transport_epoch or
+            generation.transport.device_epoch != slot.result.ticket.device_epoch)
+            slot.stop_requested = true;
+        if (slot.begin) |*plan| {
+            if (slot.stop_requested and slot.result.start_phase == null) {
+                if (plan.cancellation == null) plan.cancellation = try self.cancelSchedule(.{ .target = plan.block, .requested_frame = self.control_frame });
+                plan.submitted = true;
+            } else try self.submitPolicyPlan(plan);
+            return;
+        }
+        if (slot.stop_requested) {
+            if (slot.group == null) return;
+            if (slot.result.start_phase != null and slot.result.terminal == null and slot.end == null) {
+                const identity = try self.policyCommandFor(generation);
+                slot.end = try self.preparePolicyPlan(.{ .identity = identity, .payload = .{ .group_stop = .{ .group = slot.group.?, .release_frames = rt.scheduler.default_profile.emergency_ramp_frames } } });
+            }
+            if (slot.end) |*plan| try self.submitPolicyPlan(plan);
+            return;
+        }
+        if (slot.group != null or slot.result.preparation_failure != null) return;
+        // Acceptance is observed in the real integrated Control tick, not from
+        // wall time, render-call count, sample count or a predicted BPM.
+        if (slot.result.accepted == null) slot.result.accepted = self.position();
+        const accepted = slot.result.accepted.?.accepted_control_frame;
+        var identity = try self.policyCommandFor(generation);
+        if (self.owned_stream_stages.?.authored_timing_config != null and slot.first_prepare == null)
+            slot.first_prepare = .{ .position = slot.result.accepted.?, .minimum_frame = identity.execute_frame };
+        identity.execute_frame = switch (slot.sync) {
+            .immediate => @max(accepted, identity.execute_frame),
+            .next_beat => (try generation.transport.strictNext(.beat, accepted, .{ .earliest_submit_frame = identity.execute_frame })).frame,
+            .next_bar => (try generation.transport.strictNext(.bar, accepted, .{ .earliest_submit_frame = identity.execute_frame })).frame,
+        };
+        const layer: rt.MusicGroupLayer = .{ .owner = overlay.owner, .layout = rt.channel_layout.mono, .generation = generation.runtime_generation, .required = true, .authored = .{ .layer_id = overlay.id, .protection = .stinger } };
+        // Retain the real group even if schedule preparation/publication fails.
+        // collectSceneOverlay owns its only release edge.
+        slot.group = try self.prepareMusicGroup(.{ .segment = overlay.id, .generation = generation.runtime_generation, .layout = rt.channel_layout.mono, .layers = &.{layer}, .segment_frames = overlay.frames }, self.renderer.mixer.output_layout, 48_000);
+        slot.begin = self.prepareOverlayBegin(identity, slot.group.?) catch |err| {
+            slot.result.preparation_failure = failureV1(err);
+            slot.stop_requested = true;
+            return err;
+        };
+        try self.submitPolicyPlan(&slot.begin.?);
+    }
+    fn collectSceneOverlay(self: *MusicRuntime) !void {
+        const overlay = if (self.scene_overlay) |*value| value else return;
+        if (overlay.slot == null or overlay.slot.?.result.physical_drained) {
+            if (overlay.music_stop_ticket) |ticket| {
+                const phase = overlay.music_stop_phase.?;
+                self.finishTicketV1(ticket, .{ .executed = phase });
+            }
+            return;
+        }
+        const slot = &overlay.slot.?;
+        if (self.shutdown_requested.load(.acquire)) slot.stop_requested = true;
+        if (slot.begin) |*plan| {
+            const complete = try self.collectPolicyPlanWithOverlayResult(plan, &slot.result);
+            if (plan.phase) |phase| if (phase.outcome == .executed) {
+                slot.result.start_phase = phase;
+            };
+            if (complete) {
+                if (slot.result.start_phase == null) {
+                    slot.result.preparation_failure = plan.failure orelse .cancelled;
+                    slot.stop_requested = true;
+                }
+                _ = try self.releasePolicyPlan(&slot.begin);
+            }
+        }
+        if (slot.end) |*plan| if (try self.collectPolicyPlan(plan)) {
+            _ = try self.releasePolicyPlan(&slot.end);
+        };
+        if (slot.group) |group| {
+            const terminal = if (self.tick_scope) |scope| try scope.musicGroupTerminal(group) else try self.control.musicGroupTerminal(group);
+            if (terminal) |actual| slot.result.terminal = .{ .reason = @enumFromInt(@intFromEnum(actual.reason)), .boundary_frame = actual.boundary_frame, .last_sample_frame = actual.last_sample_frame };
+            if (slot.begin == null and slot.end == null and (terminal != null or slot.result.start_phase == null)) {
+                self.releaseMusicGroup(group) catch |err| switch (err) {
+                    error.DrainPending, error.InvalidState => return,
+                    else => return err,
+                };
+                slot.group = null;
+            }
+        }
+        if (slot.group == null and slot.begin == null and slot.end == null and
+            (slot.stop_requested or slot.result.terminal != null or slot.result.preparation_failure != null))
+        {
+            if (slot.result.start_phase == null and slot.result.preparation_failure == null) slot.result.preparation_failure = if (self.shutdown_requested.load(.acquire)) .runtime_stopped else .cancelled;
+            // The pinned generation cannot unload while any plan or group can
+            // still reference its transport/epoch. Result acknowledgment holds
+            // only copied values, never a generation or PCM pointer.
+            const lease = slot.lease.?;
+            try lease.payload.releasePolicy(lease);
+            slot.lease = null;
+            slot.result.physical_drained = true;
+        }
     }
     fn policyCommand(self: *MusicRuntime) !rt.scheduler.CommandIdentity {
         return self.policyCommandFor(self.generation orelse return error.InvalidState);
@@ -1147,12 +3447,21 @@ pub const MusicRuntime = struct {
     /// Return only an acquired actual scheduler phase. Rejected plans have no
     /// synthetic executed phase; their copied request terminal uses rejection.
     fn collectPolicyPlan(self: *MusicRuntime, plan: *policy.Plan) !bool {
+        return self.collectPolicyPlanWithOverlayResult(plan, null);
+    }
+    fn collectPolicyPlanWithOverlayResult(self: *MusicRuntime, plan: *policy.Plan, overlay_result: ?*OwnedStreamStageSessionV1.OverlayLifetime) !bool {
         const terminal = try self.scheduleResult(plan.block);
+        if (overlay_result) |result| if (terminal) |actual| {
+            result.scheduler_terminal = actual.disposition;
+            if (actual.cancellation) |record| result.block_cancellation = OwnedStreamStageSessionV1.OverlayCancellation.from(record);
+        };
         if (!plan.admission_seen) if (try self.scheduleAdmission(plan.block)) |admission| {
+            if (overlay_result) |result| result.scheduler_admission = .{ .disposition = admission.disposition, .frame = admission.frame, .commit_horizon = admission.commit_horizon };
             self.input(.{ .position = self.position(), .payload = .{ .admission = admission } });
             plan.admission_seen = true;
         };
         if (plan.cancellation) |handle| if (try self.cancellationResult(handle)) |result| {
+            if (overlay_result) |value| value.cancellation_receipt = .{ .admission = .{ .disposition = result.admission.disposition, .frame = result.admission.frame, .commit_horizon = result.admission.commit_horizon }, .receipt = OwnedStreamStageSessionV1.OverlayCancellation.from(result.receipt) };
             self.input(.{ .position = self.position(), .payload = .{ .admission = result.admission } });
             self.observe(.{ .event = result.receipt });
             plan.cancellation = null;
@@ -1273,7 +3582,7 @@ pub const MusicRuntime = struct {
         if (slot.data.duck.result.physical_drained and slot.action_ticket != null) self.finishTicketV1(item.ticket, .unchanged);
     }
     fn acceptStinger(self: *MusicRuntime, item: ingress.Item) !void {
-        if (self.config_v1.policy_support != .resident_stinger_v1) return error.UnsupportedOperation;
+        if (self.activePolicySupportV1() != .resident_stinger_v1) return error.UnsupportedOperation;
         const storage = self.policy_storage orelse return error.UnsupportedOperation;
         const generation = self.generation orelse return error.InvalidState;
         const owned = generation.policies orelse return error.UnsupportedOperation;
@@ -1520,6 +3829,9 @@ pub const MusicRuntime = struct {
         self.requestPolicyStopAt(null);
     }
     fn requestPolicyStopAt(self: *MusicRuntime, accepted: ?trace.schema.Position) void {
+        if (self.scene_overlay) |*overlay| if (overlay.slot) |*slot| {
+            slot.stop_requested = true;
+        };
         const storage = self.policy_storage orelse return;
         storage.lifecycle_stop = true;
         if (storage.cleanup_accepted == null) storage.cleanup_accepted = accepted;
@@ -1540,7 +3852,7 @@ pub const MusicRuntime = struct {
         const storage = self.policy_storage orelse return;
         defer self.collectPolicyCredits();
         if (self.unloading or storage.lifecycle_stop) self.requestPolicyStopAt(storage.cleanup_accepted);
-        if (storage.graph) |graph| if (!storage.graph_installed and !self.unloading) {
+        if (self.resident_graph_stages == null) if (storage.graph) |graph| if (!storage.graph_installed and !self.unloading) {
             // Graph reservation precedes actual startup adoption by one Control
             // collection. Only that adopted identity may publish the bootstrap;
             // waiting here grants neither Render permission nor load success.
@@ -1701,7 +4013,7 @@ pub const MusicRuntime = struct {
             self.finishTicketV1(ticket, if (phase) |actual| .{ .executed = actual } else .unchanged);
             var groups_remain = self.active_group != null or self.pending != null;
             for (self.retired_groups) |group| groups_remain = groups_remain or group != null;
-            if (!groups_remain and !self.shutdown_requested.load(.acquire) and !self.unloading) self.state = .ready;
+            if (!groups_remain and !self.shutdown_requested.load(.acquire) and !self.unloading) self.state = self.residentReadyState();
         };
         if (storage.physicalCount() == 0) {
             storage.lifecycle_stop = false;
@@ -1709,10 +4021,13 @@ pub const MusicRuntime = struct {
         }
         // The renderer performs final context graph retirement on shutdown.
         // Keep an active graph lease across music-only unload and foreign SFX.
-        if (storage.graph) |graph| if (storage.bootstrap == null and storage.physicalCount() == 0 and (self.shutdown_requested.load(.acquire) or (self.unloading and !storage.graph_installed))) {
+        if (self.resident_graph_stages == null) if (storage.graph) |graph| if (storage.bootstrap == null and storage.physicalCount() == 0 and (self.shutdown_requested.load(.acquire) or (self.unloading and !storage.graph_installed))) {
             const active = if (self.tick_scope) |scope| try scope.graphActive(graph.handle) else (try self.control.bus_manager.?.get(graph.handle)).active.load(.acquire);
             if (!active) {
                 if (self.tick_scope) |scope| try scope.releaseBusGraph(graph.handle) else try self.control.releaseBusGraph(graph.handle);
+                if (self.observer_current_binding) |binding| if (binding.graph.eql(graph.handle)) {
+                    self.observer_current_binding = null;
+                };
                 storage.graph = null;
                 storage.graph_installed = false;
             }
@@ -1795,6 +4110,12 @@ pub const MusicRuntime = struct {
                 leases += 1;
             };
         }
+        if (self.owned_stream_stages != null) if (self.resident_rebind.candidate) |candidate| {
+            if (candidate.registry == null and candidate.service_custody != null) {
+                std.debug.assert(candidate.service_custody.? == &self.service_custody.?);
+                leases += 1;
+            }
+        };
         if (self.service_custody) |custody| {
             std.debug.assert(self.owned_streaming == custody.service and leases == custody.generation_leases);
         } else std.debug.assert(self.owned_streaming == null and leases == 0);
@@ -1977,10 +4298,14 @@ pub const MusicRuntime = struct {
         self.assertSnapshotCredits();
     }
     fn sharedStorageBytes(self: *const MusicRuntime) u64 {
-        var bytes: u64 = @sizeOf(MusicRuntime) + @sizeOf(borrowed_sound.Anchor) + (if (self.policy_storage != null) @as(u64, @sizeOf(policy.Storage)) else 0);
+        var bytes: u64 = @sizeOf(MusicRuntime) + @sizeOf(borrowed_sound.Anchor) + (if (self.policy_storage_owner != null) @as(u64, @sizeOf(policy.Storage)) else 0);
         // Both are separate allocations made with this owner's allocator.
         // Their inline descriptors/Control fields are not charged a second time.
+        if (self.scene_sidechain) |graph| bytes += graph.buffer.len;
         if (self.layer_config) |value| bytes += value.ownedBytes();
+        if (self.resident_stages) |stages| bytes += stages.bytes();
+        if (self.resident_graph_stages != null) bytes += @sizeOf(ResidentGraphStages);
+        if (self.owned_stream_stages != null) bytes += @sizeOf(OwnedStreamStages);
         if (self.crossfade_config) |value| bytes += value.ownedBytes();
         if (self.control.source_continuity_manager != null) bytes += @sizeOf(rt.source_continuity.Manager);
         return bytes;
@@ -1988,21 +4313,252 @@ pub const MusicRuntime = struct {
     /// Host allocates storage separately and retains it through publisher and
     /// reader release. The observer never owns a bank, receipt or Render hook.
     pub fn subscribeObserverV1(self: *MusicRuntime, storage: *observer.Storage) !observer.Handle {
+        return self.subscribeObserverOwnedMode(storage, false);
+    }
+    /// Explicit opt-in separate owned sidecar; original observer Frame is unchanged.
+    pub fn subscribeObserverV2(self: *MusicRuntime, storage: *observer.Storage) !observer.Handle {
+        _ = self;
+        _ = storage;
+        return error.UnsupportedVersion;
+    }
+    pub fn subscribeObserverV3(self: *MusicRuntime, storage: *observer.Storage) !observer.Handle {
+        return self.subscribeObserverOwnedMode(storage, true);
+    }
+    fn subscribeObserverOwnedMode(self: *MusicRuntime, storage: *observer.Storage, enabled: bool) !observer.Handle {
         try self.claimControlV1();
         defer self.control_guard.store(false, .release);
         if (self.shutdown_requested.load(.acquire)) return error.RuntimeStopped;
         if (self.observer_storage != null) return error.ObserverAlreadyAttached;
-        const handle = try storage.attach(self.config.context, self.input_base + self.input_count, self.observation_base + self.observation_count);
+        var handle: observer.Handle = undefined;
+        if (enabled) {
+            if (!rt.bus_runtime.debug_targets.supported_target) return error.UnsupportedCapability;
+            if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+            defer self.control.control_active.store(false, .release);
+            var planned: @TypeOf(self.observer_current_binding) = null;
+            if (self.policy_storage) |policies| if (policies.graph) |graph| {
+                const manager = self.control.bus_manager orelse return error.StaleGraph;
+                const slot = try manager.get(graph.handle);
+                planned = .{ .graph = graph.handle, .token = try slot.debug_current.nextToken() };
+            };
+            // Last fallible operation. A rejected storage attach has not enabled
+            // a graph or changed this runtime's subscription/old token.
+            handle = try storage.attachWithDetails(self.config.context, self.input_base + self.input_count, self.observation_base + self.observation_count);
+            if (planned) |binding| {
+                const token = self.control.bus_manager.?.enableDebugTargets(binding.graph) catch unreachable;
+                std.debug.assert(token == binding.token);
+                self.observer_current_binding = binding;
+            }
+            self.observer_current_requested = true;
+        } else handle = try storage.attach(self.config.context, self.input_base + self.input_count, self.observation_base + self.observation_count);
+        // The lower guard above is released before sampleDebugDetails acquires
+        // it again; subscription never infers another caller's Control custody.
         self.observer_storage = storage;
         self.observer_handle = handle;
-        storage.publish(self.controlStatusV1(), .subscribed, null);
+        storage.publishWithDetails(self.controlStatusV1(), .subscribed, null, .{ .context = self, .sample = sampleDebugDetails });
         return handle;
     }
+    fn sampleDebugDetails(raw: *anyopaque, output: *observer_details.Details) observer_details.SampleState {
+        const self: *MusicRuntime = @ptrCast(@alignCast(raw));
+        if (!self.control_guard.load(.monotonic) or self.control_torn_down) return .not_sampled;
+        if (self.tick_scope) |scope| {
+            // Active Tick ownership is proven by capability, not inferred from
+            // another owner's control_active flag. This is readonly diagnostic
+            // acquisition, never the work-phase scheduler observer wrapper.
+            if (self.tick_entry != .publishing or scope.runtime != self.control) return .not_sampled;
+            scope.requirePhase(.publish) catch return .not_sampled;
+            self.fillDebugDetailsOwned(output);
+            return .sampled;
+        }
+        if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return .owner_busy;
+        defer self.control.control_active.store(false, .release);
+        self.fillDebugDetailsOwned(output);
+        return .sampled;
+    }
+    /// Control-thread-only, nonblocking copied debug facts. No subscription,
+    /// ownership change, readiness query, canonical input, or replay authority.
+    /// Call outside an integrated Tick. Output is unchanged on guard failure.
+    pub fn debugDetailsV3(self: *MusicRuntime, output: *observer_details.Details) !void {
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+        defer self.control.control_active.store(false, .release);
+        self.fillDebugDetailsOwned(output);
+    }
+    fn fillDebugDetailsOwned(self: *MusicRuntime, output: *observer_details.Details) void {
+        comptime {
+            if (observer_details.group_capacity != rt.music_group.max_groups or observer_details.layer_capacity != rt.music_group.max_layers or observer_details.stream_capacity != planner.max_bindings or observer_details.generation_capacity != generation_registry.capacity or observer_details.selector_capacity != s.Limits.selection_selectors or observer_details.selector_history_capacity != s.Limits.selector_history or observer_details.current_target_capacity != rt.bus_runtime.debug_targets.capacity or observer_details.layer_route_capacity != rt.bus_runtime.layer_lane_capacity) @compileError("debug detail capacities must match their actual bounded owners");
+        }
+        std.debug.assert(self.control_guard.load(.monotonic) and self.control.control_active.load(.monotonic));
+        // Reset in-place; no large stack temporary or publication buffer change.
+        @memset(std.mem.asBytes(output), 0);
+        output.version = observer_details.version;
+        output.context = self.config.context;
+        output.control_tick = self.tick;
+        output.runtime_state = @intFromEnum(self.state);
+        output.sampled_render_frame = self.control.scheduled.render_frame.load(.acquire);
+        output.groups.availability = .available;
+        for (&self.control.prepared_groups, 0..) |*slot, index| {
+            if (!slot.occupied) continue;
+            const credit = slot.generation_credit orelse continue;
+            if (credit.context != self.config.context) continue;
+            const value = self.control.musicVoiceObservation(.{ .index = @intCast(index), .generation = slot.generation }) catch {
+                output.groups.unavailable_count += 1;
+                output.groups.availability = .partial;
+                continue;
+            };
+            const target = &output.group_values[output.groups.count];
+            target.* = .{ .index = value.group.index, .incarnation = value.group.generation, .generation = value.generation, .source_incarnation = value.source_incarnation, .graph_generation = value.graph_generation, .frame = value.frame, .mutation_epoch = value.mutation_epoch, .transport_epoch = value.transport_epoch, .cursor = value.cursor, .loop_epoch = value.loop_epoch, .paused = value.paused, .state = @intFromEnum(value.state), .gain_bits = @bitCast(value.gain), .bus_gain_bits = @bitCast(value.bus_gain), .virtualized = value.virtualized, .realized = value.realized, .dropped = value.dropped, .stolen = value.stolen, .layer_count = value.layer_count };
+            for (value.layers[0..value.layer_count], 0..) |layer, i| target.*.?.layers[i] = .{ .state = @intFromEnum(layer.state), .gain_bits = @bitCast(layer.gain), .stream_generation = layer.stream_generation, .last_change_frame = layer.last_change_frame, .sample_reads = layer.sample_reads, .route_bound_bits = @bitCast(layer.route_bound), .detector_dependency = layer.detector_dependency, .automation_generation = layer.automation_generation, .automation_revision = layer.automation_revision, .automation_elapsed = layer.automation_elapsed, .automation_next_span = layer.automation_next_span, .automation_gain_upper_bound_bits = @bitCast(layer.automation_gain_upper_bound), .automation_suspended = layer.automation_suspended };
+            output.groups.count += 1;
+        }
+        output.generations.availability = .available;
+        for (self.generations.entries, 0..) |entry, index| if (entry) |value| {
+            output.generation_values[output.generations.count] = .{ .index = @intCast(index), .incarnation = self.generations.incarnations[index], .generation = value.generation.value(), .build_id = value.identity.build_id, .content_hash = value.identity.content_hash, .active = if (self.generations.active) |active| active.index == index and active.incarnation == self.generations.incarnations[index] else false, .candidate = value.candidate, .control_plan_leases = value.control_plan_leases, .borrowed_resident_pcm = value.borrowed_resident_pcm, .prepared_music_groups = value.prepared_music_groups, .snapshot_slots = value.snapshot_slots, .play_envelopes = value.play_envelopes, .borrowed_acquisition_open = value.borrowed_acquisition_open, .retained_bytes = value.observation.retained_bytes, .coverage = @intFromEnum(value.observation.coverage) };
+            output.generations.count += 1;
+        };
+        if (self.generation) |generation| {
+            self.fillDebugTransportOwned(output, generation);
+            if (generation.director) |value| {
+                var registry_matches = false;
+                for (output.generation_values[0..output.generations.count]) |entry| if (entry.?.active and entry.?.generation != 0 and entry.?.generation == generation.runtime_generation) {
+                    registry_matches = true;
+                };
+                // Only publish the active generation's actual matching owner.
+                // Incoherent lifecycle identities remain explicitly unavailable.
+                if (registry_matches and value.context == self.config.context and value.asset_generation == generation.runtime_generation and value.transport_epoch == generation.transport.transport_epoch and value.tables.selectors.len <= observer_details.selector_capacity) {
+                    output.selectors.availability = .available;
+                    for (value.tables.selectors, 0..) |definition, index| {
+                        const state = &value.selectors[index];
+                        if (state.stable_id != definition.key.id or state.kind != definition.kind or state.capacity != definition.history_capacity or state.history_len > state.capacity or state.capacity > observer_details.selector_history_capacity) {
+                            output.selectors.availability = .partial;
+                            output.selectors.unavailable_count += 1;
+                            continue;
+                        }
+                        const row = &output.selector_values[output.selectors.count];
+                        row.* = .{ .stable_id = state.stable_id, .kind = @intFromEnum(state.kind), .capacity = state.capacity, .candidate_count = @intCast(definition.candidates.count), .epoch = state.epoch, .revision = state.revision, .sequence_cursor = state.sequence_cursor, .history_len = state.history_len, .generation = value.asset_generation, .transport_epoch = value.transport_epoch, .control_tick = self.tick };
+                        for (state.history[0..state.history_len], 0..) |id, h| row.*.?.history[h] = id;
+                        output.selectors.count += 1;
+                    }
+                }
+            }
+            if (generation.readiness) |ready| {
+                output.streams.availability = if (ready.complete) .available else .partial;
+                for (ready.observations[0..ready.count]) |readiness_input| {
+                    if (readiness_input.payload != .readiness_snapshot) {
+                        output.streams.availability = .partial;
+                        output.streams.unavailable_count += 1;
+                        continue;
+                    }
+                    output.stream_values[output.streams.count] = .{ .position = readiness_input.position, .observation = readiness_input.payload.readiness_snapshot };
+                    output.streams.count += 1;
+                }
+            }
+            const policy_values = self.policy_storage orelse return;
+            const graph = policy_values.graph orelse return;
+            const loaded = generation.loaded.bus_graph orelse return;
+            const manager = self.control.bus_manager orelse return;
+            // The policy graph lease and both Control guards retain the catalog.
+            if (graph.generation != generation.runtime_generation) return;
+            self.fillDebugGraphCurrentOwned(output, manager, graph.handle, graph.generation);
+            output.buses.availability = .available;
+            for (loaded.desc.buses) |bus| {
+                if (output.buses.count == observer_details.bus_capacity) {
+                    output.buses.availability = .partial;
+                    output.buses.unavailable_count += 1;
+                    continue;
+                }
+                const value = manager.observe(graph.handle, bus.id) catch {
+                    output.buses.availability = .partial;
+                    output.buses.unavailable_count += 1;
+                    continue;
+                };
+                output.bus_values[output.buses.count] = .{ .graph_index = graph.handle.index, .graph_incarnation = graph.handle.generation, .runtime_generation = graph.generation, .bus_id = value.bus_id, .frame = value.frame, .origin = value.origin, .graph_rendered_frames = value.graph_rendered_frames, .invalid_samples = value.invalid_samples, .input_latency = value.input_latency, .output_latency = value.output_latency, .partial = observer_details.Meter.copy(value.partial), .completed = observer_details.Meter.copy(value.completed), .automation_db_bits = @bitCast(value.automation_db), .detector = if (value.compressor) |compressor| .{ .rms_bits = @bitCast(compressor.detector.rms), .peak_bits = @bitCast(compressor.detector.peak), .envelope_bits = @bitCast(compressor.detector.envelope), .invalid_samples = compressor.detector.invalid_samples, .partial = observer_details.Meter.copy(compressor.detector.meter), .completed = observer_details.Meter.copy(compressor.detector.completed_meter), .applied_gain_bits = @bitCast(compressor.applied_gain), .combined_reduction_db_bits = @bitCast(compressor.combined_reduction_db) } else null, .skipped_windows = value.skipped_windows, .skipped_compressor_windows = value.skipped_compressor_windows, .skipped_detector_windows = value.skipped_detector_windows };
+                output.buses.count += 1;
+            }
+        }
+    }
+    fn fillDebugGraphCurrentOwned(self: *MusicRuntime, output: *observer_details.Details, manager: *rt.bus_runtime.Manager, handle: rt.bus_runtime.Handle, generation: u64) void {
+        // Only immutable Catalog/Control lane ownership and atomic publications.
+        // Existing policy graph ownership and both Control guards retain storage.
+        // Match the already copied registry identity before making either section
+        // available; an incomplete lifecycle transition is not a new graph sample.
+        var registry_matches = false;
+        for (output.generation_values[0..output.generations.count]) |entry| if (entry.?.active and entry.?.generation == generation and generation != 0) {
+            registry_matches = true;
+        };
+        if (!registry_matches) return;
+        const slot = manager.get(handle) catch return;
+        output.layer_routes.availability = if (slot.layer_lane_count == 0) .unavailable else .available;
+        for (slot.layer_lanes[0..slot.layer_lane_count]) |lane| {
+            const group = for (output.group_values[0..output.groups.count]) |row| {
+                const value = row.?;
+                if (value.index == lane.source.group_index and value.incarnation == lane.source.group_generation and value.source_incarnation == lane.source.source_incarnation and value.graph_generation == handle.generation and value.generation == generation and lane.source.layer < value.layer_count) break value;
+            } else null;
+            if (group == null or lane.route.context != handle.context) {
+                output.layer_routes.availability = .partial;
+                output.layer_routes.unavailable_count += 1;
+                continue;
+            }
+            output.layer_route_values[output.layer_routes.count] = .{ .graph_context = handle.context, .graph_index = handle.index, .graph_incarnation = handle.generation, .runtime_generation = generation, .group_index = group.?.index, .group_incarnation = group.?.incarnation, .group_observed_frame = group.?.frame, .source_incarnation = group.?.source_incarnation, .layer = lane.source.layer, .bus_id = lane.bus, .route_index = lane.route.index, .route_incarnation = lane.route.generation };
+            output.layer_routes.count += 1;
+        }
+        const binding = self.observer_current_binding orelse return;
+        if (!self.observer_current_requested or !binding.graph.eql(handle)) return;
+        var current_sample: rt.bus_runtime.debug_targets.Snapshot = undefined;
+        manager.observeDebugTargets(handle, binding.token, &current_sample) catch {
+            output.current_targets.availability = .partial;
+            output.current_targets.unavailable_count = slot.catalog.debug_target_count;
+            return;
+        };
+        output.current_targets.availability = .available;
+        for (slot.catalog.debug_resolved[0..current_sample.count], current_sample.values[0..current_sample.count]) |metadata, value| {
+            const current: u32 = @truncate(value);
+            const secondary: u32 = @truncate(value >> 32);
+            output.target_values[output.current_targets.count] = .{ .graph_context = handle.context, .graph_index = handle.index, .graph_incarnation = handle.generation, .runtime_generation = generation, .request_token = current_sample.token, .frame = current_sample.frame, .kind = @enumFromInt(@intFromEnum(metadata.kind)), .target_id = metadata.target_id, .source_bus = metadata.owner_bus, .destination_bus = if (metadata.kind == .send_gain) slot.catalog.buses[metadata.destination_index].id else null, .raw_current_bits = current, .route_gain_bits = if (metadata.kind == .send_gain) secondary else null, .wet_bits = if (metadata.kind == .lowpass_hz) secondary else null };
+            output.current_targets.count += 1;
+        }
+    }
+    fn fillDebugTransportOwned(_: *MusicRuntime, output: *observer_details.Details, generation: *Generation) void {
+        const transport = generation.transport;
+        const coordinate = transport.position(output.sampled_render_frame) catch return;
+        const meter = transport.map.meterAtTick(coordinate.tick) catch return;
+        // Bounded binary searches on validated immutable authored tables.
+        var lo: usize = 0;
+        var hi = transport.map.spans.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (transport.map.spans[mid].start_tick <= coordinate.tick) lo = mid + 1 else hi = mid;
+        }
+        if (lo == 0) return;
+        const span = transport.map.spans[lo - 1];
+        if (coordinate.tick >= span.end_tick) return;
+        var cue: ?u64 = null;
+        lo = 0;
+        hi = transport.map.cues.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (transport.map.cues[mid].tick < coordinate.tick) lo = mid + 1 else hi = mid;
+        }
+        if (lo < transport.map.cues.len and transport.map.cues[lo].tick == coordinate.tick) cue = transport.map.cues[lo].key.id;
+        output.transport = .{ .frame = output.sampled_render_frame, .generation = generation.runtime_generation, .transport_epoch = transport.transport_epoch, .device_epoch = transport.device_epoch, .tick = coordinate.tick, .bar = coordinate.bar, .beat = coordinate.beat, .subdivision = coordinate.subdivision, .loop_epoch = coordinate.loop_epoch, .paused = transport.paused, .meter_numerator = meter.numerator, .meter_denominator = meter.denominator, .tempo_start_tick = span.start_tick, .tempo_end_tick = span.end_tick, .start_milli_bpm = span.start_milli_bpm, .end_milli_bpm = span.end_milli_bpm, .curve = @intFromEnum(span.curve), .cue_at_tick = cue };
+    }
+
     pub fn detachObserverV1(self: *MusicRuntime, handle: observer.Handle) !void {
         try self.claimControlV1();
         defer self.control_guard.store(false, .release);
         const current = self.observer_handle orelse return error.StaleObserver;
         if (!std.meta.eql(current, handle)) return error.StaleObserver;
+        if (self.observer_current_requested and !self.control_torn_down) {
+            if (self.control.control_active.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentControl;
+            defer self.control.control_active.store(false, .release);
+            if (self.observer_current_binding) |binding| {
+                const manager = self.control.bus_manager orelse return error.StaleGraph;
+                manager.disableDebugTargets(binding.graph, binding.token) catch |err| switch (err) {
+                    error.StaleGraph => {}, // Original graph already retired/reclaimed.
+                    else => return err,
+                };
+            }
+        }
         self.closeObserver(.detached);
     }
     fn closeObserver(self: *MusicRuntime, reason: observer.CloseReason) void {
@@ -2010,6 +4566,10 @@ pub const MusicRuntime = struct {
         storage.close(self.controlStatusV1(), reason);
         self.observer_storage = null;
         self.observer_handle = null;
+        // Final runtime destruction calls this after Control/Manager teardown.
+        // Never dereference a graph here; explicit detach disabled it above.
+        self.observer_current_binding = null;
+        self.observer_current_requested = false;
     }
 
     fn bankRef(self: *const MusicRuntime) v1.BankRefV1 {
@@ -2073,15 +4633,28 @@ pub const MusicRuntime = struct {
         if (!self.usesIntegratedTickV1()) return error.InvalidMode;
         return self.loadWithSources(compiled, .{ .v2 = provider });
     }
+    /// Explicit preparation intent; active capability follows complete bank validation.
+    pub fn loadBankWithPolicyProfileV1(self: *MusicRuntime, compiled: []const u8, requested: v1.PolicySupportV1) !v1.LoadTicketV1 {
+        if (self.policy_envelope == null) return error.UnsupportedCapability;
+        return self.loadWithRequestedPolicy(compiled, null, requested);
+    }
     fn loadWithSources(self: *MusicRuntime, compiled: []const u8, provider: ?assets.AnySourceProvider) !v1.LoadTicketV1 {
+        return self.loadWithRequestedPolicy(compiled, provider, self.config_v1.policy_support);
+    }
+    fn loadWithRequestedPolicy(self: *MusicRuntime, compiled: []const u8, provider: ?assets.AnySourceProvider, requested: v1.PolicySupportV1) !v1.LoadTicketV1 {
         try self.claimControlV1();
         defer self.control_guard.store(false, .release);
         if (self.shutdown_requested.load(.acquire)) return error.RuntimeStopped;
         if (self.generation != null) return error.UnsupportedOperation;
+        if (self.policy_envelope != null and (provider != null or (requested != .disabled and requested != .resident_stinger_v1))) return error.UnsupportedCapability;
         if (provider) |value| if (value == .v2 and self.service_custody == null) return error.UnsupportedOperation;
         if (self.load_ticket != null or self.loadStateReadSemantic(.control) != .idle) return error.LoadPending;
         // Future rebind/reload needs an execution-fenced asset epoch operation.
         if (self.handle_incarnation != 0 or self.renderer.callObservation().sequence != 0) return error.UnsupportedOperation;
+        const direct_profile = if (self.owned_stream_stages) |stages| stages.direct_transition != null else false;
+        if (direct_profile) {
+            if (provider == null or provider.? != .v2 or requested != .disabled) return error.UnsupportedCapability;
+        } else if ((self.resident_rebind_session != null or self.resident_optional_admission != null) and (provider != null or requested != .disabled)) return error.UnsupportedCapability;
         if (compiled.len == 0 or compiled.len > self.config_v1.capacity.max_bank_bytes) return error.ResourceLimitExceeded;
         if (self.next_load == std.math.maxInt(u64)) return error.TicketExhausted;
         if (@import("builtin").is_test) if (self.test_live_bootstrap) |session| {
@@ -2097,6 +4670,7 @@ pub const MusicRuntime = struct {
         self.load.input_bytes.store(bytes.len, .release);
         self.load.candidate = null;
         self.load.provider = provider;
+        self.load.requested_policy_support = requested;
         std.debug.assert(self.load.initial_identity == null);
         self.load.shared_preparation = self.service_custody != null;
         self.load.failure = null;
@@ -2130,6 +4704,38 @@ pub const MusicRuntime = struct {
         const worked = try self.workerOneOwnedV1(&deferred);
         return .{ .worked = worked, .deferred = deferred };
     }
+    /// Narrow scene-profile Worker claim-defer seam, not scene playback or a
+    /// concurrent Control admission. The opaque Host validates original bank
+    /// bytes and freezes all recording/reload/rebind/observer configuration
+    /// before publishing this owner. Such setup must remain Worker-quiescent.
+    /// Only immutable construction fields are inspected here. Never inspect
+    /// generation/state/pending/Control-owned readiness from the Worker.
+    pub fn workerOneSceneV1(self: *MusicRuntime) !LiveWorkerOutcomeV1 {
+        const config = self.config_v1;
+        if (self.scene_edge_id != 0) return error.InvalidMode;
+        if (self.mode != .versioned or config.kind != .authoring or
+            config.control_driver != .integrated or config.quantum_frames != 256 or
+            config.streaming_reservation != .release_profile or
+            config.policy_support != .disabled or config.snapshot_profile != .resident_v1 or
+            config.sfx_generation_custody != .untracked or config.streamed_fill_mode != .full_span or
+            config.preview_seek != null or config.boundary_stop != null or
+            config.layer_gain.bindings.len != 0 or config.crossfade.bindings.len != 4 or
+            self.policy_envelope != null or self.resident_rebind_session != null or
+            self.resident_optional_admission != null) return error.InvalidMode;
+        // OwnedConfig already validated and copied distinct nonzero identities.
+        for (config.crossfade.bindings) |binding| if (binding.curve != .linear) return error.InvalidMode;
+        var deferred: ?rt.streaming.stream.ServiceClaimAttempt = null;
+        const worked = try self.workerOneOwnedV1(&deferred);
+        return .{ .worked = worked, .deferred = deferred };
+    }
+    pub fn workerOneSceneEdgeV1(self: *MusicRuntime) !LiveWorkerOutcomeV1 {
+        if (self.scene_edge_id == 0 or self.mode != .versioned or self.policy_envelope != null or
+            self.resident_rebind_session != null or self.resident_optional_admission != null) return error.InvalidMode;
+        scene_edge.validateConfig(self.config_v1) catch return error.InvalidMode;
+        var deferred: ?rt.streaming.stream.ServiceClaimAttempt = null;
+        const worked = try self.workerOneOwnedV1(&deferred);
+        return .{ .worked = worked, .deferred = deferred };
+    }
     fn workerOneOwnedV1(self: *MusicRuntime, deferred: ?*?rt.streaming.stream.ServiceClaimAttempt) !bool {
         try self.requireFinalizationOpen();
         try self.requireCausalRoleV1(.worker);
@@ -2144,6 +4750,7 @@ pub const MusicRuntime = struct {
         errdefer |err| self.worker_failure.store(@as(u8, @intFromEnum(failureV1(err))) + 1, .release);
         if (self.worker_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ConcurrentWorker;
         defer self.worker_guard.store(false, .release);
+        self.residentRebindHook(.worker_claimed);
         const thread = std.Thread.getCurrentId();
         if (self.worker_thread) |owner| {
             if (owner != thread) return error.WrongThread;
@@ -2202,14 +4809,16 @@ pub const MusicRuntime = struct {
         }
         if (self.loadStateClaimSemantic(.queued, .preparing) == null) {
             self.loadHook(.claimed);
-            self.load.candidate = (if (self.load.shared_preparation)
-                Generation.prepareContentCrossfade(self.allocator, self.load.bytes, self.load.provider != null, self.config_v1.policy_support, self.config_v1.layer_gain, self.fillPcmMode(), self.config_v1.streaming_reservation == .release_profile, self.config_v1.crossfade)
+            self.load.candidate = (if (self.resident_optional_admission) |admission|
+                Generation.prepareResidentOptionalLayers(self.allocator, self.load.bytes, self.config_v1.layer_gain, admission)
+            else if (self.load.shared_preparation)
+                Generation.prepareContentCrossfade(self.allocator, self.load.bytes, self.load.provider != null, self.load.requested_policy_support, self.config_v1.layer_gain, self.fillPcmMode(), self.config_v1.streaming_reservation == .release_profile, self.config_v1.crossfade)
             else if (@import("builtin").is_test and self.test_live_bootstrap != null)
-                Generation.BootstrapTests.prepare(self.allocator, self.load.bytes, if (self.load.provider) |value| value.v1 else null, self.config_v1.policy_support, self.config_v1.layer_gain, self.fillPcmMode(), self.config_v1.streaming_reservation == .release_profile, self.config_v1.crossfade, self.test_live_bootstrap.?, self.load_ticket orelse return error.InvalidState)
+                Generation.BootstrapTests.prepare(self.allocator, self.load.bytes, if (self.load.provider) |value| value.v1 else null, self.load.requested_policy_support, self.config_v1.layer_gain, self.fillPcmMode(), self.config_v1.streaming_reservation == .release_profile, self.config_v1.crossfade, self.test_live_bootstrap.?, self.load_ticket orelse return error.InvalidState)
             else if (self.live_semantic_service_hooks) |hooks|
-                Generation.prepareSemanticCrossfade(self.allocator, self.load.bytes, if (self.load.provider) |value| value.v1 else null, self.config_v1.policy_support, self.config_v1.layer_gain, self.fillPcmMode(), self.config_v1.streaming_reservation == .release_profile, self.config_v1.crossfade, hooks)
+                Generation.prepareSemanticCrossfade(self.allocator, self.load.bytes, if (self.load.provider) |value| value.v1 else null, self.load.requested_policy_support, self.config_v1.layer_gain, self.fillPcmMode(), self.config_v1.streaming_reservation == .release_profile, self.config_v1.crossfade, hooks)
             else
-                Generation.prepareProfileCrossfade(self.allocator, self.load.bytes, if (self.load.provider) |value| value.v1 else null, self.config_v1.policy_support, self.config_v1.layer_gain, self.fillPcmMode(), self.config_v1.streaming_reservation == .release_profile, self.config_v1.crossfade)) catch |err| blk: {
+                Generation.prepareProfileCrossfade(self.allocator, self.load.bytes, if (self.load.provider) |value| value.v1 else null, self.load.requested_policy_support, self.config_v1.layer_gain, self.fillPcmMode(), self.config_v1.streaming_reservation == .release_profile, self.config_v1.crossfade)) catch |err| blk: {
                 self.load.failure = failureV1(err);
                 break :blk null;
             };
@@ -2228,6 +4837,7 @@ pub const MusicRuntime = struct {
             self.loadStatePublishSemantic(.worker, .completed);
             return true;
         }
+        if (try self.workerOwnedStreamStage()) return true;
         if (try self.prepareReloadWorker()) return true;
         if (self.outgoing_generation.load(.acquire)) |generation| {
             if (try generation.workerRetireOne()) return true;
@@ -2254,6 +4864,9 @@ pub const MusicRuntime = struct {
         if (self.generation != candidate) if (self.policy_storage) |storage| if (storage.graph) |graph| {
             std.debug.assert(storage.bootstrap == null and !storage.graph_installed);
             if (self.tick_scope) |scope| try scope.releaseBusGraph(graph.handle) else try self.control.releaseBusGraph(graph.handle);
+            if (self.observer_current_binding) |binding| if (binding.graph.eql(graph.handle)) {
+                self.observer_current_binding = null;
+            };
             storage.graph = null;
         };
         self.load.failure = failure;
@@ -2264,6 +4877,7 @@ pub const MusicRuntime = struct {
         }
         candidate.destroy();
         self.load.candidate = null;
+        self.clearUnadoptedPolicySelectionOwned();
         self.cancelInitialIdentity();
         self.load_status = .{ .failed = failure };
         self.loadStatePublishSemantic(.control, .idle);
@@ -2279,6 +4893,7 @@ pub const MusicRuntime = struct {
             std.debug.assert(retired.retirementAcknowledged());
             self.load.candidate = null;
             retired.destroy();
+            self.clearUnadoptedPolicySelectionOwned();
             self.cancelInitialIdentity();
             self.assertServiceCredits();
             self.load_status = .{ .failed = if (self.load.cancelled.load(.acquire) or self.shutdown_requested.load(.acquire)) .cancelled else self.load.failure orelse .internal_failure };
@@ -2308,6 +4923,12 @@ pub const MusicRuntime = struct {
                 // and is retired by genuine shutdown/cancellation.
                 try session.validateTransfer(ticket, value);
             };
+            if (self.owned_stream_stages) |stages| if (stages.direct_transition != null) {
+                if (value.preparation_failure) |err| return self.rollbackLoad(value, failureV1(err));
+                // Authenticate shape and actual admitted pool/voice budget
+                // before provider bind/open, and again before final adoption.
+                self.validateOwnedStreamContent(value, true) catch |err| return self.rollbackLoad(value, failureV1(err));
+            };
             if (self.load.shared_preparation and load_state == .completed and self.load.initial_identity == null) {
                 // Real initial content was acquired first. Authenticate initial
                 // registry identity before any provider receives it; no bank
@@ -2323,6 +4944,8 @@ pub const MusicRuntime = struct {
                 }
             }
             if (value.preparation_failure) |err| return self.rollbackLoad(value, failureV1(err));
+            if (self.resident_rebind_session != null) self.validateResidentStageCandidate(value, .plain) catch |err| return self.rollbackLoad(value, failureV1(err));
+            self.selectInitialPolicyBindingOwned(value) catch |err| return self.rollbackLoad(value, failureV1(err));
             // Graph reservation is prepare-phase Control work. Keep the real
             // candidate in its owned load slot until that reservation succeeds.
             if (value.loaded.bus_graph != null and self.policy_storage.?.graph == null) return;
@@ -2366,13 +4989,17 @@ pub const MusicRuntime = struct {
             value.bindPlayCustody(self.config.context);
             self.assertServiceCredits();
             self.generation = value;
+            if (self.owned_stream_stages) |stages| if (stages.direct_transition != null) {
+                stages.current_stream = true;
+            };
             self.device_stream_origin = null;
+            self.scene_edge_origin = null;
             self.load.candidate = null;
             self.handle_incarnation += 1;
             if (value.layer_owner) |owner| owner.adopt(self.bankRef(), value.runtime_generation) catch unreachable;
             self.control.scheduled.asset_generation = value.runtime_generation;
             self.worker_generation.store(value, .release);
-            if (value.loaded.bus_graph == null) self.publishLoadReady() else self.state = .loading_bank;
+            if (value.loaded.bus_graph == null and self.scene_sidechain == null) self.publishLoadReady() else self.state = .loading_bank;
         } else {
             self.last_error = self.load.failure orelse .internal_failure;
             self.load_status = .{ .failed = self.last_error.? };
@@ -2400,6 +5027,7 @@ pub const MusicRuntime = struct {
         return self.beginReloadWithProvider(source, compiled, .{ .v2 = provider });
     }
     fn beginReloadWithProvider(self: *MusicRuntime, source: v1.BankRefV1, compiled: []const u8, provider: ?assets.AnySourceProvider) !reload_staging.Ticket {
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         try self.claimControlV1();
         defer self.control_guard.store(false, .release);
         if (self.shutdown_requested.load(.acquire)) return error.RuntimeStopped;
@@ -2971,6 +5599,7 @@ pub const MusicRuntime = struct {
         return self.beginLiveReload(reference, retained.retained_compiled, provider, map, rules, options, true);
     }
     fn beginLiveReload(self: *MusicRuntime, reference: v1.BankRefV1, compiled: []const u8, provider: ?assets.SourceProviderV2, map: *const migration.MigrationMapV1, rules: *const epoch_policy.RuntimeMigrationPolicyV1, options: live_reload_contract.Options, rollback: bool) !v1.RequestTicketV1 {
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         try options.validate();
         if (self.preview_seek != null or self.live_reload != null or self.resident_state != null or self.reload.state.load(.acquire) != .idle) return error.ResidentTransactionBusy;
         try self.liveReloadProfileMode(reference, false, provider != null);
@@ -3025,6 +5654,7 @@ pub const MusicRuntime = struct {
         return self.liveReloadProfileMode(reference, preparing, false);
     }
     fn liveReloadProfileMode(self: *MusicRuntime, reference: v1.BankRefV1, preparing: bool, streamed: bool) !void {
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         if (self.config_v1.crossfade.bindings.len != 0) return error.UnsupportedCapability;
         try self.checkBank(reference);
         if (self.shutdown_requested.load(.acquire) or self.unloading) return error.RuntimeStopped;
@@ -3540,6 +6170,7 @@ pub const MusicRuntime = struct {
         }
         self.generation = candidate;
         self.device_stream_origin = null;
+        self.scene_edge_origin = null;
         self.device_stream_entry_seen = true;
         self.worker_generation.store(candidate, .release);
         self.active_group = state.replacement;
@@ -3551,7 +6182,7 @@ pub const MusicRuntime = struct {
         self.bar_offset = state.bar_offset;
         self.handle_incarnation += 1;
         self.admission_generation.store(candidate.runtime_generation, .release);
-        self.admission_handle.store(self.handle_incarnation, .release);
+        self.publishResidentAdmissionHandle();
         self.bank_resource_size = state.resource_size;
         self.bank_resource_hash = state.resource_hash;
         self.latest_request_position = state.position;
@@ -3679,12 +6310,13 @@ pub const MusicRuntime = struct {
     }
 
     fn residentProfile(self: *MusicRuntime, reference: v1.BankRefV1) !void {
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         try self.checkBank(reference);
         if (self.preview_seek != null) return error.ResidentTransactionBusy;
         if (self.config_v1.boundary_stop != null) return error.UnsupportedCapability;
         const generation = self.generation.?;
         if (self.shutdown_requested.load(.acquire) or self.unloading) return error.RuntimeStopped;
-        if (generation.loaded.bus_graph != null or self.policy_storage != null or self.config_v1.layer_gain.bindings.len != 0 or self.reload.ownsResources() or self.active_source_incarnation > 1 or self.activeSourceSwitchV1() != null or self.preparing != null or self.resuming_request != null or self.action != null or self.interruption != null) return error.UnsupportedCapability;
+        if (generation.loaded.bus_graph != null or self.policy_storage != null or self.activeLayerConfig().bindings.len != 0 or self.reload.ownsResources() or self.active_source_incarnation > 1 or self.activeSourceSwitchV1() != null or self.preparing != null or self.resuming_request != null or self.action != null or self.interruption != null) return error.UnsupportedCapability;
         if (generation.transport.device_epoch != 1 or self.deviceRecoveryActive()) return error.UnsupportedCapability;
         switch (self.config_v1.snapshot_profile) {
             .resident_v1 => {
@@ -4621,6 +7253,7 @@ pub const MusicRuntime = struct {
         // Any failure here is an invariant violation, never a recoverable partial install.
         const imported = state.generation.director.?.importResident(&state.staging, state.anchor, install) catch unreachable;
         self.device_stream_origin = null;
+        self.scene_edge_origin = null;
         self.device_stream_entry_seen = true;
         self.active_group = state.replacement;
         if (state.request_windows_owned) {
@@ -4643,7 +7276,7 @@ pub const MusicRuntime = struct {
             break :coordinate .{ .source_incarnation = physical.source_incarnation, .frame = result.frame, .cursor = physical.cursor, .loop_epoch = physical.loop_epoch, .mutation_epoch = physical.mutation_epoch, .transport_epoch = result.transport_epoch, .paused = physical.paused };
         } else null;
         self.has_executed = self.active_group != null;
-        self.state = if (self.active_group == null) .ready else if (header.mode == .paused) .paused else .playing;
+        self.state = if (self.active_group == null) self.residentReadyState() else if (header.mode == .paused) .paused else .playing;
         // All clock arithmetic and additional credits were validated before
         // publication. No fallible computation follows logical installation.
         state.generation.transport = state.restored_clock;
@@ -4690,13 +7323,15 @@ pub const MusicRuntime = struct {
         // consistent order, including producers paused before their gate read.
         _ = self.context_raw_callers.fetchAdd(1, .seq_cst);
         defer _ = self.context_raw_callers.fetchSub(1, .seq_cst);
-        return self.submitActualV1(reference, payload, false);
+        return self.submitActualV1(reference, payload, false, .ordinary);
     }
-    fn submitActualV1(self: *MusicRuntime, reference: v1.BankRefV1, payload: api.MusicRequestPayload, recorded_context_call: bool) !v1.RequestTicketV1 {
+    fn submitActualV1(self: *MusicRuntime, reference: v1.BankRefV1, payload: api.MusicRequestPayload, recorded_context_call: bool, origin: enum { ordinary, initial_start, scene_edge }) !v1.RequestTicketV1 {
         try self.requireFinalizationOpen();
         if (!recorded_context_call) try self.requireRawContextCallV1();
         try self.requireCausalRoleV1(.control);
         if (self.mode != .versioned) return error.InvalidMode;
+        try self.enterResidentRebindProducer();
+        defer self.leaveResidentRebindProducer();
         _ = self.active_producers.fetchAdd(1, .acq_rel);
         defer _ = self.active_producers.fetchSub(1, .release);
         if (self.shutdown_requested.load(.acquire) or !self.control.accepting.load(.acquire)) return error.RuntimeStopped;
@@ -4704,10 +7339,35 @@ pub const MusicRuntime = struct {
         const incarnation = self.admission_handle.load(.acquire);
         if (incarnation == 0 or reference.handle.index != 0 or reference.handle.generation != incarnation or reference.asset_generation != self.admission_generation.load(.acquire)) return error.StaleAssetGeneration;
         try (api.MusicRequest{ .request_id = 1, .payload = payload }).validate(self.config_v1.kind);
-        // Bounded crossfades compose only with explicitly bound layer gains.
-        // Continuity/policy requests still reject before ingress ownership.
+        if (self.scene_edge_id != 0) switch (payload) {
+            .set_state => if (origin != .initial_start and origin != .scene_edge) return error.UnsupportedCapability,
+            .stop => |mode| if (mode != .emergency_ramp) return error.UnsupportedCapability,
+            else => return error.UnsupportedCapability,
+        };
+        if (self.scene_initial_enabled) switch (payload) {
+            .set_state => if (origin != .initial_start) return error.UnsupportedCapability,
+            .stop => |mode| if (mode != .emergency_ramp) return error.UnsupportedCapability,
+            else => return error.UnsupportedCapability,
+        };
+        if (self.resident_optional_admission != null) {
+            switch (payload) {
+                .set_state => if (origin != .initial_start) return error.UnsupportedCapability,
+                .set_parameter => |value| {
+                    const bound = for (self.activeLayerConfig().bindings) |binding| {
+                        if (binding.parameter == value.parameter) break true;
+                    } else false;
+                    if (!bound) return error.UnsupportedCapability;
+                },
+                .stop => {},
+                else => return error.UnsupportedCapability,
+            }
+        }
+        // Generic crossfades compose only with explicitly bound layer gains.
+        // The private owned-selector tag alone adds the boolean context seam;
+        // continuity/policy requests still reject before ingress ownership.
         if (self.config_v1.crossfade.bindings.len != 0) switch (payload) {
             .set_state, .set_parameter, .stop => {},
+            .set_context => if (!self.ownedSelectorCrossfadeProfile()) return error.UnsupportedOperation,
             else => return error.UnsupportedOperation,
         };
         const state_recording = self.direct_state_recording.load(.acquire);
@@ -4722,10 +7382,10 @@ pub const MusicRuntime = struct {
         switch (payload) {
             .set_state, .pause, .@"resume" => {},
             .set_context => if (!self.usesIntegratedTickV1()) return error.UnsupportedOperation,
-            .seek_preview => if (self.config_v1.preview_seek != .stream_same_segment_v1 or !self.usesIntegratedTickV1()) return error.UnsupportedOperation,
-            .set_parameter => if (self.config_v1.layer_gain.bindings.len == 0 or !self.usesIntegratedTickV1()) return error.UnsupportedOperation,
-            .begin_duck, .end_duck => if (self.config_v1.policy_support == .disabled or !self.usesIntegratedTickV1()) return error.UnsupportedOperation,
-            .trigger_stinger => if (self.config_v1.policy_support != .resident_stinger_v1 or !self.usesIntegratedTickV1()) return error.UnsupportedOperation,
+            .seek_preview => if (self.policy_envelope != null or self.config_v1.preview_seek != .stream_same_segment_v1 or !self.usesIntegratedTickV1()) return error.UnsupportedOperation,
+            .set_parameter => if (self.activeLayerConfig().bindings.len == 0 or !self.usesIntegratedTickV1()) return error.UnsupportedOperation,
+            .begin_duck, .end_duck => if (self.activePolicySupportV1() == .disabled or !self.usesIntegratedTickV1()) return error.UnsupportedOperation,
+            .trigger_stinger => if (self.activePolicySupportV1() != .resident_stinger_v1 or !self.usesIntegratedTickV1()) return error.UnsupportedOperation,
             .stop => |mode| if (mode == .next_boundary and self.config_v1.boundary_stop == null) return error.UnsupportedOperation,
         }
         return self.ingress.push(reference, payload);
@@ -4770,7 +7430,7 @@ pub const MusicRuntime = struct {
         const generation = self.generation orelse return error.InvalidState;
         const group = self.active_group orelse return error.InvalidState;
         if (self.state != .playing or generation.transport.paused or generation.transport.device_epoch != 1) return error.InvalidState;
-        if (self.config_v1.crossfade.bindings.len != 0 or self.config_v1.layer_gain.bindings.len != 0 or self.policy_storage != null or
+        if (self.config_v1.crossfade.bindings.len != 0 or self.activeLayerConfig().bindings.len != 0 or self.policy_storage != null or
             generation.layer_owner != null or generation.loaded.bus_graph != null or self.event_adapter != null or
             self.control.source_continuity_manager != null or self.public_recording.phase != .disabled or self.causal_sink != null or
             self.causal_driver_pin != null or self.config_v1.streamed_fill_mode != .full_span or self.active_source_incarnation != 1 or
@@ -4875,6 +7535,10 @@ pub const MusicRuntime = struct {
     /// Fresh-window failures are adjudicated only by the request preparation
     /// path. Independent background supply keeps the old audible rings fed.
     fn prefetchMusicWindowsForTick(self: *MusicRuntime, generation: *Generation, frame: u64, live: ?*LiveTickAttempt) !void {
+        // The new scene mode already supplied its receipt-authenticated audible
+        // group before target preparation. Unpublished targets keep their own
+        // exact-cut readiness; outgoing fade PCM was proved in full at publish.
+        if (self.scene_edge_driving) return;
         if (live) |attempt| {
             const excluded: ?assets.WindowKey = if (self.device_stream_candidate) |candidate|
                 (if (!candidate.committed and candidate.generation == generation) .{ .scope = .device_recovery, .request_id = candidate.window_id } else null)
@@ -5076,6 +7740,7 @@ pub const MusicRuntime = struct {
         state.drain_group = state.old_group;
         generation.bindExecutedRequestWindows(state.ticket.request_id, state.replacement.?);
         self.device_stream_origin = null;
+        self.scene_edge_origin = null;
         self.device_stream_entry_seen = true;
         self.active_group = state.replacement;
         state.replacement = null;
@@ -5112,10 +7777,96 @@ pub const MusicRuntime = struct {
         defer self.control_guard.store(false, .release);
         try self.checkBank(reference);
         if (self.state != .ready or self.unloading or self.pending != null or self.in_flight != null or self.layer_in_flight != null or self.interruption != null or self.ingress.occupied.load(.acquire) != 0) return error.InvalidState;
+        if (self.resident_optional_admission != null and (self.optional_change != null or self.optional_loss_stopped)) return error.InvalidState;
         _ = try find(self.generation.?.loaded.tables.states, initial_state.value());
-        return self.submitActualV1(reference, .{ .set_state = .{ .state = initial_state } }, recorded_context_call);
+        if (self.scene_initial_enabled) {
+            const generation = self.generation.?;
+            if (self.scene_initial_generation != generation.runtime_generation or self.scene_initial_start_submitted or
+                initial_state.value() != generation.loaded.tables.states[generation.loaded.metadata.initial_state].key.id)
+                return error.UnsupportedCapability;
+        }
+        if (self.scene_edge_id != 0 and (self.scene_edge_generation != self.generation.?.runtime_generation or
+            self.scene_edge_initial_submitted or initial_state != self.scene_edge_source_state)) return error.UnsupportedCapability;
+        const ticket = try self.submitActualV1(reference, .{ .set_state = .{ .state = initial_state } }, recorded_context_call, .initial_start);
+        if (self.scene_initial_enabled) self.scene_initial_start_submitted = true;
+        if (self.scene_edge_id != 0) self.scene_edge_initial_submitted = true;
+        return ticket;
     }
 
+    /// One explicitly selected authored edge, once. Arbitrary raw set_state
+    /// producers remain rejected by immutable profile admission.
+    pub fn transitionSceneEdgeV1(self: *MusicRuntime, reference: v1.BankRefV1) !v1.RequestTicketV1 {
+        try self.checkControlV1();
+        try self.requireFinalizationOpen();
+        _ = self.context_raw_callers.fetchAdd(1, .seq_cst);
+        defer _ = self.context_raw_callers.fetchSub(1, .seq_cst);
+        try self.requireRawContextCallV1();
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        try self.checkBank(reference);
+        if (self.scene_edge_ticket != null) return error.UnsupportedCapability;
+        try self.requireLiveSceneEdgeStable();
+        const generation = self.generation.?;
+        if (generation.loaded.tables.states[generation.director.?.committed_state].key.id != self.scene_edge_source_state.value()) return error.InvalidState;
+        const ticket = try self.submitActualV1(reference, .{ .set_state = .{ .state = self.scene_edge_target_state } }, false, .scene_edge);
+        self.scene_edge_ticket = ticket;
+        if (live_diag.enabled) live_diag.recordCritical(.{ .kind = "ticket_submitted", .render = self.renderer.renderFrame(), .control = self.control_frame, .tick = self.tick, .data = .{ ticket.request_id, self.scene_edge_id, 0, 0, 0, 0, 0, 0 } });
+        return ticket;
+    }
+    pub fn sceneEdgeSettledV1(self: *MusicRuntime) !bool {
+        try self.checkControlV1();
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.scene_edge_ticket == null) return false;
+        self.requireLiveSceneEdgeStable() catch |err| switch (err) {
+            error.RequestInProgress, error.InvalidState => return false,
+            else => return err,
+        };
+        const generation = self.generation.?;
+        return generation.loaded.tables.states[generation.director.?.committed_state].key.id == self.scene_edge_target_state.value();
+    }
+    fn liveSceneEdgeRequestEligible(self: *const MusicRuntime, ticket: v1.RequestTicketV1) bool {
+        const owned = self.scene_edge_ticket orelse return false;
+        const generation = self.generation orelse return false;
+        const origin = self.scene_edge_origin orelse return false;
+        const group = self.active_group orelse return false;
+        return self.scene_edge_driving and self.scene_edge_generation == generation.runtime_generation and
+            std.meta.eql(owned, ticket) and self.state == .playing and origin.group.eql(group) and
+            self.pending == null and self.preparing == null and self.action == null and self.crossfade_outgoing == null;
+    }
+    fn requireLiveSceneEdgeStable(self: *MusicRuntime) !void {
+        try self.validateSceneEdgeProfileV1();
+        if (self.scene_edge_generation == null or self.device_event != null or self.deviceRecoveryActive()) return error.InvalidState;
+        if (self.load_ticket != null or self.resident_rebind.ticket != null or self.state != .playing or self.active_group == null or self.active_source_incarnation != 1 or self.activeSourceSwitchV1() != null) return error.InvalidState;
+        if (self.ingress.occupied.load(.acquire) != 0 or self.pending != null or self.preparing != null or self.in_flight != null or
+            self.layer_in_flight != null or self.interruption != null or self.action != null or self.queue_count != 0 or
+            self.cleanup_stop_pending or self.crossfade_outgoing != null or self.streamFaultRetirementPending() or self.sourceSwitchRetirementPending()) return error.RequestInProgress;
+        for (self.retired_groups) |group| if (group != null) return error.RequestInProgress;
+        const generation = self.generation.?;
+        const logical = generation.director orelse return error.InvalidState;
+        if (logical.desired != null) return error.RequestInProgress;
+        const origin = self.scene_edge_origin orelse return error.InvalidState;
+        const group = self.active_group.?;
+        if (origin.generation != generation.runtime_generation or !origin.group.eql(group) or origin.segment != self.rendering_segment or origin.receipt.outcome != .executed) return error.InvalidState;
+        const tables = generation.loaded.tables;
+        const selector = tables.selectors[tables.states[logical.committed_state].selector];
+        const segment = tables.segments[tables.candidates[selector.candidates.first].segment];
+        if (segment.key.id != self.rendering_segment or !self.sceneEntryTrackCountAllowed(segment.layers.count)) return error.InvalidState;
+        if (!generation.exclusivelyOwnsGroupWindows(group, segment.layers.count)) return error.RequestInProgress;
+        const slot = &self.control.prepared_groups[group.index];
+        if (!slot.occupied or slot.generation != group.generation or slot.prepared.generation != generation.runtime_generation or
+            slot.prepared.segment != segment.key.id or slot.prepared.layer_count != segment.layers.count or slot.prepared.voice_count != segment.layers.count) return error.InvalidState;
+    }
+    fn prefetchLiveSceneEdgeSource(self: *MusicRuntime, generation: *Generation, frame: u64, live: *LiveTickAttempt) !void {
+        const origin = self.scene_edge_origin orelse return;
+        const group = self.active_group orelse return;
+        if (self.scene_edge_generation != generation.runtime_generation or origin.generation != generation.runtime_generation or
+            !origin.group.eql(group) or origin.segment != self.rendering_segment or self.active_source_incarnation != 1 or
+            origin.receipt.outcome != .executed or origin.receipt.token.context.value() != self.config.context or
+            origin.receipt.token.asset_generation.value() != generation.runtime_generation) return error.InvalidState;
+        if (try generation.prefetchExecutedSceneGroupCountedLiveV1(frame, group, self.rendering_segment)) |observation|
+            return self.deferLiveTick(live, .background_supply, observation);
+    }
     pub fn pollReceiptV1(self: *MusicRuntime) !?v1.ReceiptV1 {
         try self.requireFinalizationOpen();
         _ = self.context_raw_callers.fetchAdd(1, .seq_cst);
@@ -5129,6 +7880,7 @@ pub const MusicRuntime = struct {
         return self.ingress.poll();
     }
     fn acceptV1(self: *MusicRuntime, item: ingress.Item) void {
+        self.clearOwnedSceneTicket(item.ticket);
         self.in_flight = item.ticket;
         self.ingress.emit(.{ .ticket = item.ticket, .event = .{ .accepted = .{ .control_tick = if (self.tick_scope != null) self.tick else self.tick + 1, .render_frame = if (self.tick_scope != null) self.control_frame else self.control.scheduled.render_frame.load(.acquire) } } });
     }
@@ -5151,6 +7903,10 @@ pub const MusicRuntime = struct {
             storage.music_stop_phase = null;
             storage.cleanup_phase = null;
         };
+        if (self.scene_overlay) |*overlay| if (overlay.music_stop_ticket) |bound| if (std.meta.eql(bound, ticket)) {
+            overlay.music_stop_ticket = null;
+            overlay.music_stop_phase = null;
+        };
         if (self.action_ticket) |action_ticket| if (std.meta.eql(action_ticket, ticket)) {
             self.action = null;
             self.action_ticket = null;
@@ -5170,6 +7926,7 @@ pub const MusicRuntime = struct {
         return null;
     }
     fn policyStopOwnsV1(self: *const MusicRuntime, ticket: v1.RequestTicketV1) bool {
+        if (self.scene_overlay) |overlay| if (overlay.music_stop_ticket) |bound| return std.meta.eql(bound, ticket);
         if (self.policy_storage) |storage| if (storage.music_stop_ticket) |bound| return std.meta.eql(bound, ticket);
         return false;
     }
@@ -5410,8 +8167,8 @@ pub const MusicRuntime = struct {
             self.shutdown_requested.load(.acquire) or self.cleanup_stop_pending) return false;
         if (self.config_v1.streamed_fill_mode != .rolling_high_watermark or
             self.config_v1.streaming_reservation != .release_profile or
-            self.config_v1.layer_gain.bindings.len == 0 or
-            self.config_v1.layer_gain.parameter_sampling != .accepted_only) return false;
+            self.activeLayerConfig().bindings.len == 0 or
+            self.activeLayerConfig().parameter_sampling != .accepted_only) return false;
         const pending = self.pending orelse return false;
         const execution = pending.transition orelse return false;
         if (pending.invalidation != null or pending.effective or pending.request_ticket == null or
@@ -5442,8 +8199,8 @@ pub const MusicRuntime = struct {
             self.fill_continuation != null or self.confirmed_fill != null or self.action != null or self.interruption != null or
             self.resident_state != null or self.live_reload != null or self.preview_seek != null or self.unloading or self.crossfade_outgoing != null or
             self.shutdown_requested.load(.acquire) or self.cleanup_stop_pending) return null;
-        if (self.config_v1.crossfade.bindings.len == 0 or self.config_v1.layer_gain.bindings.len == 0 or
-            self.config_v1.layer_gain.parameter_sampling != .accepted_only or
+        if (self.config_v1.crossfade.bindings.len == 0 or self.activeLayerConfig().bindings.len == 0 or
+            self.activeLayerConfig().parameter_sampling != .accepted_only or
             self.config_v1.streaming_reservation != .release_profile) return null;
         const generation = self.generation orelse return null;
         const pending = self.pending orelse return null;
@@ -5488,8 +8245,8 @@ pub const MusicRuntime = struct {
             self.fill_continuation != null or self.confirmed_fill != null or self.action != null or self.interruption != null or
             self.resident_state != null or self.live_reload != null or self.preview_seek != null or self.unloading or self.in_flight != null or
             self.shutdown_requested.load(.acquire) or self.cleanup_stop_pending) return false;
-        if (self.config_v1.crossfade.bindings.len == 0 or self.config_v1.layer_gain.bindings.len == 0 or
-            self.config_v1.layer_gain.parameter_sampling != .accepted_only or
+        if (self.config_v1.crossfade.bindings.len == 0 or self.activeLayerConfig().bindings.len == 0 or
+            self.activeLayerConfig().parameter_sampling != .accepted_only or
             self.config_v1.streaming_reservation != .release_profile) return false;
         const generation = self.generation orelse return false;
         const pending = self.pending orelse return false;
@@ -5551,6 +8308,7 @@ pub const MusicRuntime = struct {
             item.ticket.request_id + 1 == self.ingress.next_control;
     }
     fn rejectItemV1(self: *MusicRuntime, item: ingress.Item, reason: v1.FailureV1) void {
+        self.clearOwnedSceneTicket(item.ticket);
         // Older profiles have no rejected-ingress host proof. Profile 7 permits
         // only known, journal-bound no-tick-error Busy/state rejection paths.
         if (self.public_recording.phase == .active and !self.recordedContextRejectionV1(item, reason)) self.failRecordingV1();
@@ -5563,6 +8321,7 @@ pub const MusicRuntime = struct {
         // ticket later; no later ticket is skipped or silently discarded.
         for (0..512) |_| {
             const item = self.ingress.pop() orelse break;
+            self.clearOwnedSceneTicket(item.ticket);
             self.ingress.emit(.{ .ticket = item.ticket, .event = .{ .accepted = .{ .control_tick = self.tick, .render_frame = self.control.scheduled.render_frame.load(.acquire) } } });
             self.ingress.emit(.{ .ticket = item.ticket, .event = .{ .terminal = .{ .rejected = if (self.unloading) .stale_bank else .runtime_stopped } } });
             if (item.command == .reload) if (self.live_reload) |state| {
@@ -5687,6 +8446,16 @@ pub const MusicRuntime = struct {
             try self.progressDeviceRecovery(live);
             return;
         }
+        // Closed business admission must not bypass the genuine unload drain
+        // below. That branch rejects queued work and retains every custody gate.
+        if (self.owned_stream_stages != null and !self.resident_explicit_ready and !self.unloading) {
+            self.rejectQueuedV1();
+            return;
+        }
+        if (self.resident_graph_stages) |stages| if (stages.kind == .graph_resident_stinger and !self.resident_explicit_ready and !self.unloading) {
+            self.rejectQueuedV1();
+            return;
+        };
         if (self.live_reload) |state| if (state.accepted and state.result == .pending) {
             // The split driver normally enters this ownership scope through
             // updateResident. Reload's exclusive early path must hold it too.
@@ -5724,7 +8493,7 @@ pub const MusicRuntime = struct {
                 const item = self.ingress.pop() orelse break;
                 if (live != null) {
                     const supported = item.command == .music and switch (item.command.music) {
-                        .set_state => self.liveInitialEntryV1(),
+                        .set_state => self.liveInitialEntryV1() or self.liveSceneEdgeRequestEligible(item.ticket),
                         .stop => |mode| mode == .emergency_ramp,
                         else => false,
                     };
@@ -5762,10 +8531,12 @@ pub const MusicRuntime = struct {
                     }
                     if (self.state == .stopping or (self.cleanup_stop_pending and item.command.music != .stop)) break :validation .invalid_state;
                     if (item.command.music == .set_parameter and self.config_v1.streamed_fill_mode == .rolling_high_watermark and
-                        self.config_v1.layer_gain.bindings.len != 0 and (self.fill_continuation != null or self.resuming_request != null))
+                        self.activeLayerConfig().bindings.len != 0 and (self.fill_continuation != null or self.resuming_request != null))
                         break :validation .request_in_progress;
                     if (item.command.music == .pause and self.state == .paused and (self.pending == null or self.pending.?.operation != .resume_music)) break :validation .invalid_state;
                     if (item.command.music == .set_state) {
+                        if (self.ownedSceneCrossfadeProfile())
+                            self.acceptOwnedSceneSource(item) catch |err| break :validation failureV1(err);
                         if (integrated) if (self.active_group) |group| {
                             _ = self.collectSourceSwitchHistoryV1(group, self.generation.?) catch |err| break :validation failureV1(err);
                         };
@@ -5774,6 +8545,8 @@ pub const MusicRuntime = struct {
                         _ = find(self.generation.?.loaded.tables.states, item.command.music.set_state.state.value()) catch break :validation .invalid_state;
                     }
                     if (item.command.music == .set_context) {
+                        if (self.ownedSelectorCrossfadeProfile())
+                            self.requireOwnedSelectorContextPlaying(item.ticket.bank) catch |err| break :validation failureV1(err);
                         // A failed profile-7 capture must not disable genuine
                         // context control or cleanup. Older profiles still reject.
                         const context_profile = self.public_recording.mode == .chunks and
@@ -5814,6 +8587,13 @@ pub const MusicRuntime = struct {
                 if (invalid == null and (item.command.music == .begin_duck or item.command.music == .end_duck)) {
                     self.acceptPolicy(item) catch |err| self.rejectItemV1(item, failureV1(err));
                     continue;
+                }
+                if (self.resident_optional_admission != null and self.optional_change != null and item.command.music == .set_parameter) {
+                    self.rejectItemV1(item, .request_in_progress);
+                    continue;
+                }
+                if (self.resident_optional_admission != null and item.command.music == .stop) {
+                    if (self.optional_change) |*change| change.cancel_requested = true;
                 }
                 const busy = self.pending != null or self.in_flight != null or self.layer_in_flight != null or self.interruption != null;
                 const can_layer = integrated and item.command.music == .set_parameter and
@@ -5910,6 +8690,7 @@ pub const MusicRuntime = struct {
     /// Exact owned scheduler ledgers, including between-block owners. A matching
     /// context/generation number alone is never authority to cancel SFX work.
     pub fn ownsDevicePlanV1(self: *const MusicRuntime, handle: rt.scheduler.Handle) bool {
+        if (self.resident_graph_stages) |stages| if (stages.transition) |transaction| if (transaction.plan) |plan| if (std.meta.eql(plan.plan, handle)) return true;
         if (self.preview_seek) |value| if (value.plan) |plan| if (std.meta.eql(plan, handle)) return true;
         if (self.pending) |value| if (std.meta.eql(value.plan, handle)) return true;
         if (self.live_reload) |value| if (value.plan) |plan| if (std.meta.eql(plan, handle)) return true;
@@ -5934,6 +8715,10 @@ pub const MusicRuntime = struct {
     }
     fn acceptDeviceLossOwned(self: *MusicRuntime) !void {
         const event = self.device_event orelse return;
+        if (self.resident_optional_admission != null) {
+            self.optional_loss_stopped = true;
+            if (self.optional_change) |*change| change.cancel_requested = true;
+        }
         // All pre-loss receipts were collected first. If activation won, the
         // now-current generation supplies the source; if not, its real suffix
         // is cancelled below and retains its own ticket and candidate leases.
@@ -5943,7 +8728,7 @@ pub const MusicRuntime = struct {
             recovery.segment = generation.director.?.committed_segment;
             recovery.clock = generation.transport;
             recovery.source_bar_offset = self.bar_offset;
-            recovery.compatible = generation.service == null and generation.layer_owner == null and generation.loaded.bus_graph == null and self.policy_storage == null and self.active_source_incarnation == 1 and self.confirmed_fill == null and self.fill_continuation == null;
+            recovery.compatible = self.owned_stream_stages == null and self.resident_optional_admission == null and self.policy_envelope == null and generation.service == null and generation.layer_owner == null and generation.loaded.bus_graph == null and self.policy_storage == null and self.active_source_incarnation == 1 and self.confirmed_fill == null and self.fill_continuation == null;
             for (generation.loaded.tables.sounds) |sound| if (sound.storage != .resident) {
                 recovery.compatible = false;
             };
@@ -6015,6 +8800,22 @@ pub const MusicRuntime = struct {
         if (first_failure != null) self.device_status.failure = .invalid_state;
         self.input(.{ .position = self.position(), .payload = .{ .device = .{ .kind = .lost, .device_epoch = event.loss.flush.old_device_epoch.value(), .next_device_epoch = event.loss.flush.new_device_epoch.value(), .render_frontier = event.loss.render_frame, .submitted_frontier = event.loss.submitted_frames, .delivered = 0, .delivery_quality = .unavailable, .delivery_error = 0, .flush_start = event.loss.flush.discarded.start, .flush_end = event.loss.flush.discarded.end, .hardware_tail_known = false, .hardware_tail_start = 0, .hardware_tail_end = 0, .recovery = if (event.loss.policy == .restart_at_bar) .restart_at_bar else .resume_phase, .result = .observed } } });
         self.device_accepted_epoch.store(self.device_status.device_epoch, .release);
+        if (self.owned_stream_stages) |stages| {
+            stages.loss_stopped = true;
+            self.resident_explicit_ready = false;
+            _ = self.resident_rebind_gate.fetchOr(resident_gate_closed, .acq_rel);
+        }
+        if (self.resident_graph_stages) |stages| if (stages.kind == .graph_resident_stinger and self.generation != null) {
+            stages.loss_stopped = true;
+            stages.last_loss_binding = self.currentResidentBinding();
+            self.resident_explicit_ready = false;
+            _ = self.resident_rebind_gate.fetchOr(resident_gate_closed, .acq_rel);
+        };
+        if (self.resident_stages) |stages| if (self.resident_optional_admission != null and self.generation != null) {
+            // Actual fence and epoch acknowledgement have completed. Only
+            // pointer-free identity survives; later bindings cannot erase it.
+            stages.last_optional_loss_binding = .{ .bank = self.bankRef(), .binding_serial = self.resident_binding_serial };
+        };
         self.markAuthoritativeTraceIncompleteV1(); // Device lifecycle is not yet replay-complete.
         self.state = .stopping;
         self.device_event = null;
@@ -6023,6 +8824,7 @@ pub const MusicRuntime = struct {
     /// Called only under the backend's genuine quiescence token, before fence.
     /// Inspect the real all-stem source, not an incarnation-number shortcut.
     fn streamDeviceRestartCompatible(self: *MusicRuntime, generation: *Generation) bool {
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return false;
         // Keep initial DIRECT admission conservative after seek/restore/reload.
         // Device restarts preserve this epoch and still require every live check.
         if (generation.transport.transport_epoch != 1) return false;
@@ -6033,7 +8835,7 @@ pub const MusicRuntime = struct {
             self.confirmed_fill != null or self.crossfade_outgoing != null or self.cleanup_stop_pending or self.unloading or
             self.shutdown_requested.load(.acquire) or self.outgoing_generation.load(.acquire) != null or
             self.policy_storage != null or generation.layer_owner != null or generation.loaded.bus_graph != null or
-            self.config_v1.crossfade.bindings.len != 0 or self.config_v1.layer_gain.bindings.len != 0 or
+            self.config_v1.crossfade.bindings.len != 0 or self.activeLayerConfig().bindings.len != 0 or
             self.active_source_incarnation != 1 or self.activeSourceSwitchV1() != null) return false;
         const service = generation.service orelse return false;
         if (service != self.owned_streaming or service.replay_mode or generation.readiness == null) return false;
@@ -6127,11 +8929,18 @@ pub const MusicRuntime = struct {
         if (self.in_flight) |ticket| if (!self.policyStopOwnsV1(ticket) and !self.layerTicketOwnsV1(ticket)) self.finishTicketV1(ticket, .{ .rejected = .cancelled });
         if (self.interruption) |value| if (!self.policyStopOwnsV1(value.ticket)) self.finishTicketV1(value.ticket, .{ .rejected = .cancelled });
         if (self.generation != null) try self.collect();
-        self.state = .ready;
+        self.state = self.residentReadyState();
+        if (self.resident_optional_admission != null or self.owned_stream_stages != null) {
+            self.device_recovery_state.?.source_pending = false;
+            self.device_status.stage = .stopped;
+            self.device_status.failure = .unsupported_profile;
+            self.admission_handle.store(0, .release);
+            return;
+        }
         if (self.shutdown_requested.load(.acquire) or self.unloading or self.generation == null or !self.has_executed or self.device_recovery_state.?.physical == null) {
             self.device_recovery_state.?.source_pending = false;
             self.device_status.stage = .stopped;
-            if (!self.shutdown_requested.load(.acquire) and !self.unloading and self.generation != null) self.admission_handle.store(self.handle_incarnation, .release);
+            if (!self.shutdown_requested.load(.acquire) and !self.unloading and self.generation != null) self.publishResidentAdmissionHandle();
             return;
         }
         if (self.device_status.stage == .policy_required) return;
@@ -6457,7 +9266,7 @@ pub const MusicRuntime = struct {
                 } else {
                     self.state = .playing;
                     self.device_status.stage = .recovered;
-                    self.admission_handle.store(self.handle_incarnation, .release);
+                    self.publishResidentAdmissionHandle();
                 }
             };
             if (terminal == null or candidate.invalidation != null) return;
@@ -6547,7 +9356,7 @@ pub const MusicRuntime = struct {
             recovery.source_pending = false;
             self.device_status.stage = .recovered;
             self.device_status.phase = phase;
-            self.admission_handle.store(self.handle_incarnation, .release);
+            self.publishResidentAdmissionHandle();
         }
         const terminal = (try self.scheduleResult(block)) orelse return;
         if (terminal.disposition == .cancelled or terminal.disposition == .superseded_after_partial) {
@@ -6684,6 +9493,7 @@ pub const MusicRuntime = struct {
     /// Reuse every profile/state restriction inside an already-validated Tick
     /// without pretending its new stream_control_tick has returned yet.
     fn validateLiveTickProfileStateV1(self: *const MusicRuntime, comptime joined: bool, comptime host: bool) !void {
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         if (@import("builtin").is_test) if (!host and (self.renderer.test_render_admission_hook != null or self.renderer.test_owned_render_facts != null or self.control.test_owned_control_facts != null)) return error.InvalidMode;
         if (!self.usesIntegratedTickV1() or self.config_v1.kind != .authoring or
             self.public_recording.phase != .disabled or self.causal_sink != null or self.causal_driver_pin != null or
@@ -6691,7 +9501,7 @@ pub const MusicRuntime = struct {
             self.control.readiness_binding != null or self.control.offline_causal_replay != null or
             (!host and self.control.prerequisite_order != null) or self.renderer.render_causal_binding != null or
             self.config_v1.policy_support != .disabled or self.config_v1.crossfade.bindings.len != 0 or
-            self.config_v1.layer_gain.bindings.len != 0 or self.config_v1.preview_seek != null or self.config_v1.boundary_stop != null or
+            self.activeLayerConfig().bindings.len != 0 or self.config_v1.preview_seek != null or self.config_v1.boundary_stop != null or
             self.config_v1.snapshot_profile != .resident_v1 or self.config_v1.sfx_generation_custody != .untracked or
             self.config_v1.streaming_reservation != .initial_bank_only or self.config_v1.streamed_fill_mode != .full_span or
             self.resident_state != null or self.live_reload != null or self.reload.ownsResources() or self.preview_seek != null or
@@ -6721,6 +9531,174 @@ pub const MusicRuntime = struct {
             service.public_causal_consumed_sink != null or service.offline_causal_replay != null or (!joined and service.prerequisite_order != null))
             return error.InvalidMode;
     }
+    /// Startup-only admission after actual load Ready, under real renderer Q.
+    /// Caller owns the sole Control thread and has parked its fixed Worker.
+    pub fn admitSceneInitialV1(self: *MusicRuntime, token: rt.RuntimeRenderer.DeviceQuiescence) !void {
+        try self.checkControlV1();
+        try self.renderer.validateDeviceQuiescence(token);
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.scene_initial_generation != null or self.live_chronology_frontier != null or
+            self.live_tick_control_stamp != null or !self.liveInitialEntryV1() or self.worker_guard.load(.acquire) or
+            self.renderer.callObservation().sequence != 0 or self.renderer.device_callbacks_active.load(.acquire)) return error.InvalidMode;
+        try self.validateSceneInitialProfileV1();
+        self.scene_initial_generation = self.generation.?.runtime_generation;
+    }
+    pub fn validateSceneInitialTickV1(self: *const MusicRuntime) !void {
+        if (!self.scene_initial_enabled or self.scene_initial_generation == null or !self.scene_initial_driving) return error.InvalidMode;
+        if (self.live_tick_control_stamp) |stamp| {
+            if (stamp != self.control.stream_control_tick) return error.InvalidMode;
+        } else if (!self.liveInitialEntryV1()) return error.InvalidMode;
+        try self.validateSceneInitialProfileV1();
+    }
+    pub fn validateSceneInitialCleanupV1(self: *const MusicRuntime) !void {
+        if (!self.scene_initial_enabled or self.scene_initial_generation == null or !self.scene_initial_driving) return error.InvalidMode;
+        if (self.live_chronology_frontier == null) {
+            if (self.live_tick_control_stamp != null or self.has_executed or !self.shutdown_requested.load(.acquire)) return error.InvalidMode;
+        } else try self.validateChronologyCleanupV1();
+    }
+    pub fn controlTickSceneInitialV1(self: *MusicRuntime, limit: usize) !LiveControlTickOutcomeV1 {
+        try self.checkControlV1();
+        try self.claimControlV1();
+        self.scene_initial_driving = true;
+        defer {
+            self.scene_initial_driving = false;
+            self.tick_scope = null;
+            self.tick_entry = .idle;
+            self.control_guard.store(false, .release);
+        }
+        const cleanup = self.shutdown_requested.load(.acquire) or self.unloading;
+        const before = self.control.stream_control_tick;
+        defer if (self.control.stream_control_tick != before) {
+            self.live_tick_control_stamp = self.control.stream_control_tick;
+        };
+        return self.control.withMusicTickSceneInitialV1(self, limit, cleanup);
+    }
+    fn validateSceneInitialProfileV1(self: *const MusicRuntime) !void {
+        if (!self.scene_initial_enabled) return error.InvalidMode;
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
+        if (@import("builtin").is_test) if (self.renderer.test_render_admission_hook != null or self.renderer.test_owned_render_facts != null or self.control.test_owned_control_facts != null) return error.InvalidMode;
+        if (!self.usesIntegratedTickV1() or self.config_v1.kind != .authoring or
+            self.public_recording.phase != .disabled or self.causal_sink != null or self.causal_driver_pin != null or
+            self.control.control_frontier_binding != null or self.control.stream_acceptance_binding != null or
+            self.control.readiness_binding != null or self.control.offline_causal_replay != null or
+            self.control.prerequisite_order != null or self.renderer.render_causal_binding != null or
+            self.config_v1.policy_support != .disabled or self.config_v1.crossfade.bindings.len != 4 or
+            self.activeLayerConfig().bindings.len != 0 or self.config_v1.preview_seek != null or self.config_v1.boundary_stop != null or
+            self.config_v1.snapshot_profile != .resident_v1 or self.config_v1.sfx_generation_custody != .untracked or
+            self.config_v1.streaming_reservation != .release_profile or self.config_v1.streamed_fill_mode != .full_span or
+            self.resident_state != null or self.live_reload != null or self.reload.ownsResources() or self.preview_seek != null or
+            self.event_adapter != null or self.control.source_continuity_manager != null or self.fill_continuation != null or self.confirmed_fill != null or
+            self.state == .paused or self.resuming_request != null or self.crossfade_outgoing != null or self.active_source_incarnation > 1 or
+            self.layer_in_flight != null or self.action_boundary_stop != null or self.outgoing_generation.load(.acquire) != null or
+            self.shutdown_requested.load(.acquire) or self.unloading)
+            return error.InvalidMode;
+        const generation = self.generation orelse return error.InvalidMode;
+        if (generation.loaded.bus_graph != null or generation.layer_owner != null) return error.InvalidMode;
+        if (self.action) |action| if (action != .stop) return error.InvalidMode;
+        if (self.pending) |pending| if ((pending.operation != .transition and pending.operation != .stop) or pending.boundary_stop != null or pending.source_fill != null or pending.continuity != null) return error.InvalidMode;
+        if (self.scene_initial_generation) |expected| {
+            if (generation.runtime_generation != expected) return error.InvalidMode;
+        } else try scene_initial.validateBank(generation, self.config_v1);
+        const service = self.owned_streaming orelse return error.InvalidMode;
+        if (!std.meta.eql(service.profile, rt.streaming.release_profile)) return error.UnsupportedCapability;
+        if (generation.service != service or service.replay_mode or service.readiness_attached or
+            (service.readiness_supply_sink != null or service.readiness_lifecycle_sink != null or service.public_causal_worker_sink != null) or
+            service.public_causal_consumed_sink != null or service.offline_causal_replay != null or service.prerequisite_order != null)
+            return error.InvalidMode;
+    }
+    /// Startup-only admission after actual load Ready, under real renderer Q.
+    /// Caller owns the sole Control thread and has parked its fixed Worker.
+    pub fn admitSceneEdgeV1(self: *MusicRuntime, token: rt.RuntimeRenderer.DeviceQuiescence) !void {
+        try self.checkControlV1();
+        try self.renderer.validateDeviceQuiescence(token);
+        try self.claimControlV1();
+        defer self.control_guard.store(false, .release);
+        if (self.scene_edge_generation != null or self.live_chronology_frontier != null or
+            self.live_tick_control_stamp != null or !self.liveInitialEntryV1() or self.worker_guard.load(.acquire) or
+            self.renderer.callObservation().sequence != 0 or self.renderer.device_callbacks_active.load(.acquire)) return error.InvalidMode;
+        try self.validateSceneEdgeProfileV1();
+        const selected = try scene_edge.selectedEdgeProfile(self.generation.?, self.scene_edge_id, self.scene_edge_variable_tracks);
+        self.scene_edge_source_state = @enumFromInt(selected.source_state);
+        self.scene_edge_target_state = @enumFromInt(selected.target_state);
+        self.scene_edge_generation = self.generation.?.runtime_generation;
+    }
+    pub fn validateSceneEdgeTickV1(self: *const MusicRuntime) !void {
+        if (self.scene_edge_id == 0 or self.scene_edge_generation == null or !self.scene_edge_driving) return error.InvalidMode;
+        if (self.live_tick_control_stamp) |stamp| {
+            if (stamp != self.control.stream_control_tick) return error.InvalidMode;
+        } else if (!self.liveInitialEntryV1()) return error.InvalidMode;
+        try self.validateSceneEdgeProfileV1();
+    }
+    pub fn validateSceneEdgeCleanupV1(self: *const MusicRuntime) !void {
+        if (self.scene_edge_id == 0 or self.scene_edge_generation == null or !self.scene_edge_driving) return error.InvalidMode;
+        if (self.live_chronology_frontier == null) {
+            if (self.live_tick_control_stamp != null or self.has_executed or !self.shutdown_requested.load(.acquire)) return error.InvalidMode;
+        } else try self.validateChronologyCleanupV1();
+    }
+    pub fn controlTickSceneEdgeV1(self: *MusicRuntime, limit: usize) !SceneEdgeTickOutcomeV1 {
+        try self.checkControlV1();
+        try self.claimControlV1();
+        self.scene_edge_driving = true;
+        defer {
+            self.scene_edge_driving = false;
+            self.tick_scope = null;
+            self.tick_entry = .idle;
+            self.control_guard.store(false, .release);
+        }
+        const cleanup = self.shutdown_requested.load(.acquire) or self.unloading;
+        const before = self.control.stream_control_tick;
+        defer if (self.control.stream_control_tick != before) {
+            self.live_tick_control_stamp = self.control.stream_control_tick;
+        };
+        self.scene_edge_late = null;
+        const base = try self.control.withMusicTickSceneEdgeV1(self, limit, cleanup);
+        return .{ .base = base, .deferred = self.scene_edge_late };
+    }
+    fn recordSceneEdgeProjectionAttempt(self: *MusicRuntime, reason: u8) void {
+        if (!@import("builtin").is_test) return;
+        if (!self.scene_edge_driving) return;
+        const diagnostic = &self.test_scene_edge_projection;
+        if (diagnostic.attempts_frozen) return;
+        if (diagnostic.first_planned == 0) diagnostic.first_planned = diagnostic.planned_frame;
+        if (diagnostic.planned_frame != diagnostic.first_planned) diagnostic.attempts_frozen = true;
+        const tail = self.generation.?.test_tail_proof;
+        diagnostic.attempts[diagnostic.attempt_count % diagnostic.attempts.len] = .{ .accepted = diagnostic.accepted_frame, .observed = diagnostic.observed_frame, .planned = diagnostic.planned_frame, .reason = reason, .tail = @intFromEnum(tail.last_reason), .consumed = tail.consumed, .visible = tail.visible };
+        diagnostic.attempt_count += 1;
+    }
+    fn validateSceneEdgeProfileV1(self: *const MusicRuntime) !void {
+        if (self.scene_edge_id == 0) return error.InvalidMode;
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
+        if (@import("builtin").is_test) if (self.renderer.test_render_admission_hook != null or self.renderer.test_owned_render_facts != null or self.control.test_owned_control_facts != null) return error.InvalidMode;
+        if (!self.usesIntegratedTickV1() or self.config_v1.kind != .authoring or
+            self.public_recording.phase != .disabled or self.causal_sink != null or self.causal_driver_pin != null or
+            self.control.control_frontier_binding != null or self.control.stream_acceptance_binding != null or
+            self.control.readiness_binding != null or self.control.offline_causal_replay != null or
+            self.control.prerequisite_order != null or self.renderer.render_causal_binding != null or
+            self.config_v1.policy_support != .disabled or (self.config_v1.crossfade.bindings.len < 1 or self.config_v1.crossfade.bindings.len > 8) or
+            self.activeLayerConfig().bindings.len != 0 or self.config_v1.preview_seek != null or self.config_v1.boundary_stop != null or
+            self.config_v1.snapshot_profile != .resident_v1 or self.config_v1.sfx_generation_custody != .untracked or
+            self.config_v1.streaming_reservation != .release_profile or self.config_v1.streamed_fill_mode != .full_span or
+            self.resident_state != null or self.live_reload != null or self.reload.ownsResources() or self.preview_seek != null or
+            self.event_adapter != null or self.control.source_continuity_manager != null or self.fill_continuation != null or self.confirmed_fill != null or
+            self.state == .paused or self.resuming_request != null or self.active_source_incarnation > 1 or
+            self.layer_in_flight != null or self.action_boundary_stop != null or self.outgoing_generation.load(.acquire) != null or
+            self.shutdown_requested.load(.acquire) or self.unloading)
+            return error.InvalidMode;
+        const generation = self.generation orelse return error.InvalidMode;
+        if (generation.loaded.bus_graph != null or generation.layer_owner != null) return error.InvalidMode;
+        if (self.action) |action| if (action != .stop) return error.InvalidMode;
+        if (self.pending) |pending| if ((pending.operation != .transition and pending.operation != .stop) or pending.boundary_stop != null or pending.source_fill != null or pending.continuity != null) return error.InvalidMode;
+        if (self.scene_edge_generation) |expected| {
+            if (generation.runtime_generation != expected) return error.InvalidMode;
+        } else try scene_edge.validateBank(generation, self.config_v1);
+        const service = self.owned_streaming orelse return error.InvalidMode;
+        if (!std.meta.eql(service.profile, try ownedDirectStreamCapacity(self.config_v1.quantum_frames))) return error.UnsupportedCapability;
+        if (generation.service != service or service.replay_mode or service.readiness_attached or
+            (service.readiness_supply_sink != null or service.readiness_lifecycle_sink != null or service.public_causal_worker_sink != null) or
+            service.public_causal_consumed_sink != null or service.offline_causal_replay != null or service.prerequisite_order != null)
+            return error.InvalidMode;
+    }
     /// Checked internal seam; the public driver above owns the guard lifetime.
     pub fn validateControlTickV1(self: *MusicRuntime, control: *rt.ControlRuntime) !void {
         try self.checkControlV1();
@@ -6728,6 +9706,8 @@ pub const MusicRuntime = struct {
             self.failRecordingV1();
             return error.InvalidMode;
         }
+        if (self.scene_initial_generation != null and !self.scene_initial_driving) return error.InvalidMode;
+        if (self.scene_edge_generation != null and !self.scene_edge_driving) return error.InvalidMode;
         if (!self.usesIntegratedTickV1() or control != self.control or !self.control_guard.load(.acquire) or self.tick_scope != null or self.tick_entry != .idle) return error.InvalidState;
     }
     pub fn collectControlTickV1(self: *MusicRuntime, scope: rt.ControlRuntime.TickV1) !void {
@@ -6750,7 +9730,12 @@ pub const MusicRuntime = struct {
         try scope.observeLiveFrontierV1(observed_collect_frame, self.control_frame);
         self.input_order = 0;
         try self.collectLoad();
+        try self.collectOwnedStreamStage();
+        try self.collectSceneOverlay();
+        try self.collectSceneSidechain();
         try self.collectPolicies();
+        try self.collectResidentGraph(scope);
+        try self.collectOptionalChanges(scope);
         if (self.shutdown_requested.load(.acquire)) {
             try self.collectShutdownV1();
         } else if (self.generation != null) {
@@ -6814,12 +9799,14 @@ pub const MusicRuntime = struct {
             if (err == error.LiveStreamAvailabilityDeferred and live.deferred != null) return live;
             if (err == error.LiveStopPrepareDeferred and live.stop_deferred != null) return live;
             if (err == error.LiveColdStartPrepareDeferred and live.cold_start_deferred != null) return live;
+            if (err == error.LiveSceneScheduleDeferred and self.scene_edge_driving and self.scene_edge_late != null and self.scene_edge_late.?.control_tick == self.tick) return live;
             return err;
         };
         return .{};
     }
     fn deferLiveTick(self: *const MusicRuntime, live: *LiveTickAttempt, stage: @FieldType(LiveTickDeferV1, "stage"), observation: rt.streaming.stream.LiveObservationDeferV1) error{LiveStreamAvailabilityDeferred} {
         live.deferred = .{ .stage = stage, .control_tick = self.tick, .accepted_control_frame = self.control_frame, .observation = observation };
+        self.edgeDiagnostic("stream_defer", .{ observation.requested_frame orelse 0, observation.observed_frame orelse 0, observation.sequence_before orelse 0, observation.sequence_after orelse 0, @intFromEnum(observation.reason), @intFromEnum(observation.operation), 0, 0 }, @tagName(stage));
         return error.LiveStreamAvailabilityDeferred;
     }
     fn prepareControlTickOwnedV1(self: *MusicRuntime, scope: rt.ControlRuntime.TickV1, frame: u64, live: ?*LiveTickAttempt) !void {
@@ -6828,18 +9815,38 @@ pub const MusicRuntime = struct {
         self.tick_entry = .preparing;
         errdefer self.tick_entry = .failed;
         self.control_frame = frame;
+        try self.prepareOptionalCancellation(scope);
         try self.preparePolicyGraphLoad();
+        try self.prepareResidentGraph(scope);
         // Collection continues through stop/unload/shutdown for original
         // generation owners. It never substitutes the current generation.
         try self.collectLayerControllers(scope);
         try self.cancelFaultedSuffixV1();
         try self.retireSwitchedSourcesV1();
         if (self.deviceRecoveryActive()) try self.progressDeviceRecovery(live);
+        try self.prepareSceneSidechain();
         if (self.shutdown_requested.load(.acquire)) {
             self.rejectQueuedV1();
         } else {
+            // Supply the actually audible group before a target can defer.
+            // A source failure/defer must still let queued emergency Stop and
+            // request retirement run, just like the legacy after-step supply.
+            var scene_supply_error: ?anyerror = null;
+            if (self.scene_edge_driving) if (live) |attempt| if (self.generation) |generation| {
+                self.prefetchLiveSceneEdgeSource(generation, frame, attempt) catch |err| {
+                    scene_supply_error = err;
+                };
+            };
+            self.prepareSceneOverlay() catch |err| {
+                if (self.scene_overlay) |*overlay| if (overlay.slot) |*slot| {
+                    slot.result.preparation_failure = failureV1(err);
+                    slot.stop_requested = true;
+                };
+                self.last_error = failureV1(err);
+            };
             try self.preparePolicies();
             try self.stepResidentV1(true, live);
+            if (scene_supply_error) |err| return err;
         }
         try self.prepareLayerDrivers();
         // Accepted requests and retirement must progress before background
@@ -6869,6 +9876,7 @@ pub const MusicRuntime = struct {
                 return err;
             };
         };
+        try self.planOptionalChange(scope);
         self.tick_entry = .prepared;
         self.tickHook(.after_prepare);
     }
@@ -6881,6 +9889,7 @@ pub const MusicRuntime = struct {
         }
         self.tick_entry = .publishing;
         if (self.policy_storage) |storage| if (storage.bootstrap) |bootstrap| if (bootstrap.submitted) self.policy_render_permitted.store(true, .release);
+        if (self.scene_sidechain) |graph| if (graph.plan) |plan| if (plan.submitted and !graph.retiring) self.policy_render_permitted.store(true, .release);
         self.tickHook(.before_music_publish);
         self.publishSnapshot();
         self.tick_entry = .published;
@@ -6898,11 +9907,22 @@ pub const MusicRuntime = struct {
         defer self.control_guard.store(false, .release);
         try self.checkBank(reference);
         if (self.shutdown_requested.load(.acquire)) return error.RuntimeStopped;
+        // A graph stage must remain able to issue its typed retirement while
+        // actual graph/result custody exists. Reject before closing admission
+        // or setting unloading; collectUnload alone would strand that route.
+        if (self.resident_graph_stages) |stages| {
+            if (stages.transition != null) return error.DrainPending;
+            if (self.policy_storage_owner) |storage| if (storage.graph != null or storage.bootstrap != null or storage.graph_installed or storage.music_stop_ticket != null or storage.requestCount() != 0 or storage.retainedCount() != 0 or storage.resultCount() != 0 or storage.planCount() != 0 or storage.physicalCount() != 0) return error.DrainPending;
+        }
         // Keep the actual cancellation owner before closing admission/supply.
         // Queue pressure leaves all unload flags unchanged and can be retried.
         try self.cancelFutureBoundaryStopV1();
+        if (self.resident_rebind_session != null) _ = self.resident_rebind_gate.fetchOr(resident_gate_closed, .acq_rel);
         self.admission_handle.store(0, .release);
         self.unloading = true;
+        if (self.scene_overlay) |*overlay| if (overlay.slot) |*slot| {
+            slot.stop_requested = true;
+        };
         self.generations.closeBorrowed(self.generation.?.registry_handle.?) catch unreachable;
         self.generation.?.closePlayCustody();
         self.collectBorrowedSounds();
@@ -6912,6 +9932,12 @@ pub const MusicRuntime = struct {
         return error.DrainPending;
     }
     fn collectUnload(self: *MusicRuntime) !void {
+        if (self.scene_sidechain) |graph| if (graph.graph != null or graph.plan != null) return;
+        if (self.resident_graph_stages) |stages| {
+            if (stages.transition != null) return;
+            if (self.policy_storage_owner) |storage| if (storage.graph != null or storage.bootstrap != null or storage.graph_installed or storage.music_stop_ticket != null or storage.requestCount() != 0 or storage.retainedCount() != 0 or storage.resultCount() != 0 or storage.planCount() != 0 or storage.physicalCount() != 0) return;
+        }
+        if (self.resident_rebind_session != null and self.resident_rebind_gate.load(.acquire) != resident_gate_closed) return;
         if (self.layer_in_flight != null) return;
         if (self.pending != null or self.active_group != null or self.active_producers.load(.acquire) != 0 or self.ingress.occupied.load(.acquire) != 0) return;
         for (self.retired_groups) |group| if (group != null) return;
@@ -6933,10 +9959,25 @@ pub const MusicRuntime = struct {
         self.worker_generation.store(null, .release);
         if (self.worker_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return;
         defer self.worker_guard.store(false, .release);
+        if (self.resident_rebind_session != null) if (self.device_recovery_state) |recovery| {
+            // Existing collectDeviceRecovery transfers/returns the real group;
+            // no metadata clearing here may substitute for that retirement.
+            if (recovery.block != null or recovery.plan != null or recovery.group != null or recovery.generation_owner != null or recovery.source_pending) return;
+            if (recovery.generation != 0 and recovery.generation != generation.runtime_generation) return;
+        };
+        const last_binding: ?ResidentBindingIdentityV1 = if (self.resident_rebind_session != null) .{
+            .bank = self.bankRef(),
+            .binding_serial = self.resident_binding_serial,
+            .registry = .{ .handle = generation.registry_handle.?, .identity = .{ .build_id = buildId(generation.loaded.content_hash), .content_hash = generation.loaded.content_hash }, .generation = @enumFromInt(generation.runtime_generation) },
+            .transport_epoch = generation.transport.transport_epoch,
+        } else null;
         self.generation = null;
         self.device_stream_origin = null;
+        self.scene_edge_origin = null;
         generation.withdraw();
+        if (self.resident_rebind_session != null) self.archiveResidentRecoveryMetadata();
         generation.destroy();
+        if (last_binding) |value| self.resident_last_binding = value;
         self.assertServiceCredits();
         self.admission_generation.store(0, .release);
         self.action = null;
@@ -7161,6 +10202,11 @@ pub const MusicRuntime = struct {
                         if (phase.outcome == .cancelled and pending.operation == .transition and self.interruption != null) self.interruption.?.cancelled_before_entry = phase;
                         if (pending.request_ticket) |ticket| {
                             if (phase.outcome == .executed and pending.operation == .stop) {
+                                if (self.scene_overlay) |*overlay| if (overlay.slot) |slot| if (!slot.result.physical_drained) {
+                                    overlay.music_stop_ticket = ticket;
+                                    overlay.music_stop_phase = phase;
+                                    return;
+                                };
                                 if (self.policy_storage) |storage| if (storage.physicalCount() != 0) {
                                     // Keep whichever real owner issued this stop:
                                     // primary or interruption, never an internal end.
@@ -7655,12 +10701,13 @@ pub const MusicRuntime = struct {
                 }
                 if (self.pending == null and self.active_group == null) {
                     self.generation.?.director.?.paused = false;
-                    self.state = .ready;
+                    self.state = self.residentReadyState();
                     self.finishInterruptionV1(.unchanged);
                     self.input(accepted);
                     continue;
                 }
             };
+            if (live_diag.enabled) if (self.scene_edge_ticket) |ticket| if (ticket.request_id == request.request_id) live_diag.recordCritical(.{ .kind = "request_admitted", .render = self.renderer.renderFrame(), .control = at.accepted_control_frame, .tick = at.control_tick, .data = .{ request.request_id, at.input_order, self.scene_edge_id, 0, 0, 0, 0, 0 } });
             self.latest_request_position = at;
             self.input(accepted);
             self.receipt(.{ .request_accepted = .{ .context = @enumFromInt(self.config.context), .accepted_control_frame = at.accepted_control_frame, .control_tick = at.control_tick, .input_order = at.input_order, .request = request } });
@@ -7721,7 +10768,7 @@ pub const MusicRuntime = struct {
             if (self.mode == .versioned and self.active_group == null) {
                 if (self.interruption) |interrupt| if (interrupt.cancelled_before_entry) |phase| {
                     self.generation.?.director.?.paused = false;
-                    self.state = .ready;
+                    self.state = self.residentReadyState();
                     self.finishInterruptionV1(.{ .cancelled_before_entry = phase });
                     return;
                 };
@@ -7733,7 +10780,7 @@ pub const MusicRuntime = struct {
                 return;
             }
             self.scheduleOperation(operation, action_ticket, boundary, live) catch |raw_err| {
-                if (live != null and raw_err == error.LiveStopPrepareDeferred and live.?.stop_deferred != null) {
+                if (live != null and ((raw_err == error.LiveStopPrepareDeferred and live.?.stop_deferred != null) or (raw_err == error.LiveSceneScheduleDeferred and self.scene_edge_driving and self.scene_edge_late != null))) {
                     // No block was created. Preserve the already accepted Stop
                     // action/ticket; the next tick gets a fresh actual frontier.
                     self.action = operation;
@@ -7802,8 +10849,9 @@ pub const MusicRuntime = struct {
             // windows. Return before the legacy destructive rejection path.
             if (live != null and err == error.LiveStreamAvailabilityDeferred and live.?.deferred != null) return err;
             if (live != null and err == error.LiveColdStartPrepareDeferred and live.?.cold_start_deferred != null) return err;
+            if (live != null and err == error.LiveSceneScheduleDeferred and self.scene_edge_driving and self.scene_edge_late != null) return err;
             if (err == error.StreamNotReady) return;
-            if (self.preparing) |prepared| if (prepared.cold_candidate != null) {
+            if (self.preparing) |prepared| if (prepared.cold_candidate != null or prepared.edge_candidate != null) {
                 self.abandonPreparing() catch |cleanup_err| {
                     // Physical window collection may fail after logical
                     // abandonment. Preserve the original request failure once;
@@ -7901,6 +10949,10 @@ pub const MusicRuntime = struct {
             // Preparing owns this group until the real retirement ledger accepts it.
             try self.retireResidentGroup(candidate.group);
             self.preparing.?.cold_candidate = null;
+        }
+        if (prepared.edge_candidate) |candidate| {
+            try self.retireResidentGroup(candidate.target.group);
+            self.preparing.?.edge_candidate = null;
         }
         try self.generation.?.director.?.abandonPrepared(prepared.intent);
         self.generation.?.retireEntryRequestWindows(prepared.intent.request_id);
@@ -8046,7 +11098,7 @@ pub const MusicRuntime = struct {
         for (generation.loaded.tables.layers[segment.layers.first..][0..segment.layers.count], 0..) |layer, i| {
             const sound = generation.loaded.tables.sounds[layer.sound];
             layout = try rt.channel_layout.ChannelLayout.init(sound.layout, sound.channels, sound.channel_mask);
-            layers[i] = .{ .owner = &generation.owners[layer.sound], .layout = layout, .generation = generation.runtime_generation, .gain = std.math.pow(f32, 10, layer.gain_db / 20), .authored = .{ .layer_id = layer.key.id, .drop_rank = layer.drop_rank }, .asset_frame_origin = layer.source_start, .stream = if (sound.storage == .streaming) (if (entry) |window| try generation.sourceForEntryScoped(window_scope, request_id, window, layer.key.id, try std.math.add(u64, layer.source_start, cursor)) else try generation.sourceForScoped(window_scope, request_id, layer.key.id)) else null };
+            layers[i] = .{ .owner = &generation.owners[layer.sound], .layout = layout, .generation = generation.runtime_generation, .gain = std.math.pow(f32, 10, layer.gain_db / 20), .required = if (generation.resident_optional_layers) layer.required != 0 else true, .authored = .{ .layer_id = layer.key.id, .drop_rank = layer.drop_rank }, .asset_frame_origin = layer.source_start, .stream = if (sound.storage == .streaming) (if (entry) |window| try generation.sourceForEntryScoped(window_scope, request_id, window, layer.key.id, try std.math.add(u64, layer.source_start, cursor)) else try generation.sourceForScoped(window_scope, request_id, layer.key.id)) else null };
         }
         var fallback_layers: [rt.music_group.max_layers]rt.MusicGroupLayer = undefined;
         var emergency: ?rt.ResidentEmergency = null;
@@ -8089,7 +11141,7 @@ pub const MusicRuntime = struct {
             !std.meta.eql(self.tick_scope.?, scope) or self.tick_entry != .preparing or
             self.mode != .versioned or self.has_executed or self.active_group != null or self.pending != null or
             self.interruption != null or self.layer_in_flight != null or self.action != null or self.deviceRecoveryActive()) return false;
-        self.validateLiveTickProfileStateV1(true, true) catch return false;
+        if (self.scene_edge_id != 0) self.validateSceneEdgeProfileV1() catch return false else if (self.scene_initial_enabled) self.validateSceneInitialProfileV1() catch return false else self.validateLiveTickProfileStateV1(true, true) catch return false;
         const generation = self.generation orelse return false;
         if (generation.transport.device_epoch != 1) return false;
         const prepared = self.preparing orelse return false;
@@ -8099,8 +11151,8 @@ pub const MusicRuntime = struct {
             primary.context != self.config.context or !std.meta.eql(primary.bank, self.bankRef()) or prepared.intent.request_epoch != generation.director.?.request_epoch) return false;
         if (prepared.cold_candidate) |candidate| {
             if (candidate.generation != generation or candidate.runtime_generation != generation.runtime_generation or
-                candidate.transport_epoch != generation.transport.transport_epoch or candidate.request_id != request_id) return false;
-            generation.validateRetainedColdStartBindings(request_id, candidate.entry, candidate.group, &candidate.bindings) catch return false;
+                candidate.transport_epoch != generation.transport.transport_epoch or candidate.request_id != request_id or !self.sceneEntryTrackCountAllowed(candidate.binding_count) or candidate.binding_count != generation.loaded.tables.segments[candidate.segment_index].layers.count) return false;
+            generation.validateRetainedColdStartBindingsCounted(request_id, candidate.entry, candidate.group, candidate.bindings[0..candidate.binding_count]) catch return false;
         }
         // Read-only validation: do not overwrite binding_scratch while Planner
         // holds its slice. Reject extra/retiring/foreign bound request windows.
@@ -8115,7 +11167,13 @@ pub const MusicRuntime = struct {
             selected[count] = window.binding;
             count += 1;
         };
-        if (count != 4) return false;
+        if (!self.sceneEntryTrackCountAllowed(count)) return false;
+        if (self.scene_edge_variable_tracks) {
+            const tables = generation.loaded.tables;
+            const selector = tables.selectors[tables.states[generation.loaded.metadata.initial_state].selector];
+            const target_segment = tables.segments[tables.candidates[selector.candidates.first].segment];
+            if (count != target_segment.layers.count) return false;
+        }
         const bindings = selected[0..count];
         const service = generation.service orelse return false;
         for (bindings, 0..) |binding, i| {
@@ -8153,7 +11211,7 @@ pub const MusicRuntime = struct {
         if (phase.kind != .target_entry or phase.source_cursor != 0) return error.InvalidState;
         const window = entryWindow(plan.phases.slice(), 0);
         const segment = generation.loaded.tables.segments[try find(generation.loaded.tables.segments, phase.segment)];
-        if (segment.layers.count != 4) return error.UnsupportedCapability;
+        if (!self.sceneEntryTrackCountAllowed(segment.layers.count)) return error.UnsupportedCapability;
         var all_ready = true;
         for (generation.loaded.tables.layers[segment.layers.first..][0..segment.layers.count]) |layer| {
             const sound = generation.loaded.tables.sounds[layer.sound];
@@ -8238,6 +11296,12 @@ pub const MusicRuntime = struct {
             if (!source.ready(layer.source_start, 0)) return false;
             const consumed = source.ring.consumed.load(.acquire);
             const produced = source.ring.renderProduced();
+            if (@import("builtin").is_test) if (self.scene_edge_driving) {
+                self.test_scene_edge_projection.target_layer = layer.key.id;
+                self.test_scene_edge_projection.target_consumed = consumed;
+                self.test_scene_edge_projection.target_visible = produced;
+            };
+            self.edgeDiagnostic("target_window", .{ layer.key.id, consumed, produced, projection.fade_frames, projection.onset_frame, 0, 0, 0 }, "");
             if (produced < consumed or produced - consumed < projection.fade_frames) return false;
         }
         return true;
@@ -8269,7 +11333,12 @@ pub const MusicRuntime = struct {
             (try self.control.earliestPlanFrame()) <= plan.execute_frame;
     }
 
+    fn edgeDiagnostic(self: *const MusicRuntime, kind: []const u8, data: [8]u64, reason: []const u8) void {
+        if (live_diag.enabled and self.scene_edge_ticket != null) live_diag.recordAttempt(.{ .kind = kind, .render = self.renderer.renderFrame(), .control = self.control_frame, .tick = self.tick, .data = data, .reason = reason });
+    }
     fn scheduleTransition(self: *MusicRuntime, intent: director.TransitionIntent, internal: bool, live: ?*LiveTickAttempt) !void {
+        self.edgeDiagnostic("prepare_enter", .{ intent.request_id, intent.rule_id, @intFromBool(self.preparing != null and self.preparing.?.edge_candidate != null), 0, 0, 0, 0, 0 }, "");
+        if (self.scene_sidechain) |graph| if (!graph.installed) return error.StreamNotReady;
         if (self.generation.?.loaded.bus_graph != null and !self.policy_storage.?.graph_installed) return error.StreamNotReady;
         if (self.pending != null) return error.InvalidState;
         if (self.crossfade_outgoing != null) return error.UnsupportedCapability;
@@ -8294,25 +11363,35 @@ pub const MusicRuntime = struct {
         var ready: ?*planner.ReadinessSnapshot = null;
         if (self.generation.?.service != null) {
             const scope = self.tick_scope orelse return error.InvalidMode;
-            if (self.preparing == null or self.preparing.?.cold_candidate == null) self.preparing = .{ .intent = intent, .plan_id = id };
+            if (self.preparing == null or (self.preparing.?.cold_candidate == null and self.preparing.?.edge_candidate == null)) self.preparing = .{ .intent = intent, .plan_id = id };
             if (self.preparing.?.cold_candidate) |candidate| {
                 if (live == null or self.has_executed or candidate.generation != generation or
                     candidate.runtime_generation != generation.runtime_generation or candidate.transport_epoch != generation.transport.transport_epoch or
-                    candidate.request_id != intent.request_id or self.active_group != null or self.deviceRecoveryActive()) return error.InvalidState;
-                try generation.validateRetainedColdStartBindings(candidate.request_id, candidate.entry, candidate.group, &candidate.bindings);
+                    candidate.request_id != intent.request_id or !self.sceneEntryTrackCountAllowed(candidate.binding_count) or candidate.binding_count != generation.loaded.tables.segments[candidate.segment_index].layers.count or self.active_group != null or self.deviceRecoveryActive()) return error.InvalidState;
+                try generation.validateRetainedColdStartBindingsCounted(candidate.request_id, candidate.entry, candidate.group, candidate.bindings[0..candidate.binding_count]);
+            } else if (self.preparing.?.edge_candidate) |edge| {
+                const candidate = edge.target;
+                if (live == null or !self.scene_edge_driving or candidate.generation != generation or
+                    candidate.runtime_generation != generation.runtime_generation or candidate.transport_epoch != generation.transport.transport_epoch or
+                    candidate.request_id != intent.request_id or !self.sceneEntryTrackCountAllowed(candidate.binding_count) or candidate.binding_count != generation.loaded.tables.segments[candidate.segment_index].layers.count or edge.rule_id != self.scene_edge_id or intent.rule_id != edge.rule_id or
+                    self.active_group == null or !self.active_group.?.eql(edge.source_group) or self.deviceRecoveryActive()) return error.InvalidState;
+                try generation.validateRetainedSceneEdgeBindingsCounted(candidate.request_id, candidate.entry, candidate.group, candidate.bindings[0..candidate.binding_count]);
+                self.edgeDiagnostic("retained_validated", .{ candidate.request_id, edge.source_group.generation, candidate.group.generation, candidate.runtime_generation, candidate.transport_epoch, candidate.binding_count, candidate.segment_index, candidate.entry.occurrence }, "");
             } else try self.generation.?.prepareEntryWindows(intent, if (self.active_group != null) self.rendering_segment else null, self.generation.?.transport.transport_epoch, try self.planningFrontier());
             self.tickHook(.before_stream_supply);
             const initial_entry = live != null and self.initialEntryEligibleV1(scope, intent.request_id);
             if (initial_entry) {
                 try generation.prefetchInitialEntryV1(scope, intent.request_id, frame);
             } else if (live) |attempt| {
-                if (try (if (self.preparing.?.cold_candidate != null) generation.prefetchRequestWindowsScopedLiveV1(.request, intent.request_id, frame) else generation.prefetchEntryWindowsLiveV1(intent.request_id, frame))) |observation|
+                if (try (if (self.preparing.?.cold_candidate != null or self.preparing.?.edge_candidate != null) generation.prefetchRequestWindowsScopedLiveV1(.request, intent.request_id, frame) else generation.prefetchEntryWindowsLiveV1(intent.request_id, frame))) |observation|
                     return self.deferLiveTick(attempt, .entry_supply, observation);
             } else try generation.prefetchEntryWindows(intent.request_id, frame);
             ready = self.generation.?.readiness.?;
             self.tickHook(.before_stream_readiness);
             defer self.tickHook(.after_stream_readiness);
-            const bindings = if (self.preparing.?.cold_candidate) |*candidate| &candidate.bindings else if (self.active_group != null and self.config_v1.crossfade.curveFor(intent.rule_id) != null)
+            const bindings = if (self.preparing.?.cold_candidate) |*candidate| candidate.bindings[0..candidate.binding_count] else if (self.preparing.?.edge_candidate) |*edge|
+                try generation.retainedSceneEdgeBindingsCounted(intent.request_id, intent.rule_id, edge.source_group, self.rendering_segment, edge.target.bindings[0..edge.target.binding_count])
+            else if (self.active_group != null and self.config_v1.crossfade.curveFor(intent.rule_id) != null)
                 try generation.linearCrossfadeEntryBindings(intent.request_id, intent.rule_id, self.active_group.?, self.rendering_segment)
             else
                 try generation.entryBindings(intent.request_id);
@@ -8342,10 +11421,16 @@ pub const MusicRuntime = struct {
             loop_observed = observed;
         }
         const q: planner.Query = .{ .source_tail_pcm_mode = if (loop_tail != null) .live_one_loop else .contiguous, .live_source_tail = if (loop_tail != null) &live_source_tail else null, .readiness = ready, .fill_pcm_mode = generation.fill_pcm_mode, .intent = intent, .source_segment = if (self.active_group != null) self.rendering_segment else self.generation.?.loaded.tables.segments[self.generation.?.director.?.committed_segment].key.id, .source_group = if (self.active_group) |group| group.generation else null, .source_clock = self.generation.?.transport, .request_position = self.latest_request_position, .position = .{ .accepted_control_frame = frame, .control_tick = self.tick, .input_order = self.input_order }, .frontier = .{ .earliest_submit_frame = try self.planningFrontier() }, .context = self.config.context, .asset_generation = self.generation.?.runtime_generation, .transport_epoch = self.generation.?.transport.transport_epoch, .plan_id = id, .plan_epoch = 1, .plan_id_floor = (try self.generation.?.director.?.nextPlanIdFloor()).value() };
+        self.edgeDiagnostic("planner_query", .{ id, intent.request_id, q.frontier.earliest_submit_frame, q.request_position.accepted_control_frame, @intFromBool(self.preparing.?.edge_candidate != null), 0, 0, 0 }, "");
         var issued = false;
         errdefer if (issued) self.generation.?.solver.?.forgetPlan(id, 1) catch {};
         if (self.active_group == null) {
-            self.generation.?.solver.?.planStart(q, self.generation.?.scratch_plan.?) catch |err| {
+            (timed: {
+                const timing = self.profiling_planner.begin(.planner_start, 0);
+                defer self.profiling_planner.end(timing);
+                break :timed self.generation.?.solver.?.planStart(q, self.generation.?.scratch_plan.?);
+            }) catch |err| {
+                self.edgeDiagnostic("planner_or_pcm_return", .{ id, intent.request_id, 0, 0, 0, 0, 0, 0 }, @errorName(err));
                 if (err == error.TargetNotResident and ready != null) return error.StreamNotReady;
                 return err;
             };
@@ -8357,15 +11442,36 @@ pub const MusicRuntime = struct {
                 for (rows[0..log.count]) |row| self.observe(row);
                 if (log.incomplete) self.markAuthoritativeTraceIncompleteV1();
             }
-            self.generation.?.solver.?.plan(q, self.generation.?.scratch_plan.?, &log) catch |err| {
+            (timed: {
+                const timing = self.profiling_planner.begin(.planner_transition, 0);
+                defer self.profiling_planner.end(timing);
+                break :timed self.generation.?.solver.?.plan(q, self.generation.?.scratch_plan.?, &log);
+            }) catch |err| {
+                self.edgeDiagnostic("planner_or_pcm_return", .{ id, intent.request_id, 0, 0, 0, 0, 0, 0 }, @errorName(err));
                 if (err == error.TargetNotResident and ready != null) {
+                    if (@import("builtin").is_test) if (self.preparing.?.edge_candidate != null) {
+                        self.test_scene_edge_projection.retained_candidate_waits += 1;
+                    };
+                    // A live late-preparation candidate already owns its target
+                    // group/windows. The exact retained lineage and each source
+                    // failure were validated above, before collecting readiness.
+                    // The legacy classifier below requires unbound windows and
+                    // must not reinterpret this valid retained candidate as bad
+                    // bank state. Keep it until a later real readiness decision.
+                    if (self.preparing.?.edge_candidate != null) return error.StreamNotReady;
                     if (try self.allAwaitingPathsFailed(intent)) return error.SourceReadFailed;
                     return error.StreamNotReady;
                 }
                 return err;
             };
             issued = true;
-            self.generation.?.solver.?.verifyPcm(q, self.generation.?.scratch_plan.?) catch |err| {
+            if (live_diag.enabled and self.scene_edge_ticket != null) live_diag.notePlan(self.generation.?.scratch_plan.?.execute_frame);
+            (timed: {
+                const timing = self.profiling_planner.begin(.planner_pcm, 0);
+                defer self.profiling_planner.end(timing);
+                break :timed self.generation.?.solver.?.verifyPcm(q, self.generation.?.scratch_plan.?);
+            }) catch |err| {
+                self.edgeDiagnostic("planner_or_pcm_return", .{ id, intent.request_id, 0, 0, 0, 0, 0, 0 }, @errorName(err));
                 if (err == error.TargetNotResident and ready != null) {
                     // The forecast plan really consumed its ID. A later actual
                     // PCM proof gets a fresh ID, preserving the Planner watermark.
@@ -8376,6 +11482,7 @@ pub const MusicRuntime = struct {
             };
         }
         const plan = self.generation.?.scratch_plan.?;
+        self.edgeDiagnostic("planned", .{ id, plan.execute_frame, plan.fade_frames, intent.request_id, 0, 0, 0, 0 }, "");
         var projected: ?crossfade_projection.Projection = null;
         if (plan.fade_frames != 0) {
             const group = self.active_group orelse return error.UnsupportedCapability;
@@ -8388,7 +11495,17 @@ pub const MusicRuntime = struct {
                 },
                 else => return err,
             });
+            if (@import("builtin").is_test) if (self.scene_edge_driving) {
+                self.test_scene_edge_projection.accepted_frame = self.control_frame;
+                self.test_scene_edge_projection.observed_frame = observed.frame;
+                self.test_scene_edge_projection.planned_frame = plan.execute_frame;
+            };
             if (observed.frame != self.control_frame or observed.source_incarnation != self.active_source_incarnation or plan.execute_frame < observed.frame) {
+                self.edgeDiagnostic("projection_mismatch", .{ id, plan.execute_frame, observed.frame, observed.source_incarnation, self.active_source_incarnation, 0, 0, 0 }, "");
+                if (@import("builtin").is_test) if (self.scene_edge_driving) {
+                    self.test_scene_edge_projection.frame_misses += 1;
+                    self.recordSceneEdgeProjectionAttempt(1);
+                };
                 self.preparing.?.plan_id = try self.takePlan();
                 return error.StreamNotReady;
             }
@@ -8407,12 +11524,23 @@ pub const MusicRuntime = struct {
                 .source_exit_cursor = coordinate.cursor,
                 .source_loop_epoch = coordinate.loop_epoch,
             });
-            if ((loop_tail == null and !try generation.linearCrossfadeSourceTailReady(group, self.rendering_segment, generation.transport.transport_epoch, self.active_source_incarnation, observed, projected.?.onset_frame, projected.?.fade_frames)) or
-                !try self.crossfadeTargetVisible(intent.request_id, projected.?))
-            {
+            const tail_ready = loop_tail != null or try generation.linearCrossfadeSourceTailReady(group, self.rendering_segment, generation.transport.transport_epoch, self.active_source_incarnation, observed, projected.?.onset_frame, projected.?.fade_frames);
+            // Preserve original short-circuit reads: no target query follows a
+            // failed source proof. The test counters are observations only.
+            const target_visible = tail_ready and try self.crossfadeTargetVisible(intent.request_id, projected.?);
+            if (!target_visible) {
+                self.edgeDiagnostic("projection_not_ready", .{ id, plan.execute_frame, observed.frame, @intFromBool(tail_ready), @intFromBool(target_visible), 0, 0, 0 }, "");
+                if (@import("builtin").is_test) if (self.scene_edge_driving) {
+                    if (!tail_ready) self.test_scene_edge_projection.tail_not_ready += 1 else self.test_scene_edge_projection.target_not_visible += 1;
+                    self.recordSceneEdgeProjectionAttempt(if (!tail_ready) 2 else 3);
+                };
                 self.preparing.?.plan_id = try self.takePlan();
                 return error.StreamNotReady;
             }
+            if (@import("builtin").is_test) if (self.scene_edge_driving) {
+                self.test_scene_edge_projection.schedule_ready += 1;
+                self.recordSceneEdgeProjectionAttempt(4);
+            };
         }
         const execution_phases = if (projected) |value| value.phases else plan.phases;
         if (execution_phases.count == 0 or execution_phases.count > assets.max_resident_fill_steps + 1) return error.UnsupportedCapability;
@@ -8424,10 +11552,19 @@ pub const MusicRuntime = struct {
         }
         const cold_start = live != null and !internal and request_ticket != null and !self.has_executed and
             self.active_group == null and generation.service != null and generation.transport.device_epoch == 1 and
-            !self.deviceRecoveryActive() and self.config_v1.streaming_reservation == .initial_bank_only and
+            !self.deviceRecoveryActive() and (self.config_v1.streaming_reservation == .initial_bank_only or
+            (self.scene_initial_enabled and self.scene_initial_generation != null) or self.scene_edge_generation != null) and
             projected == null and execution_phases.count == 1 and execution_phases.items[0].kind == .target_entry and
             execution_phases.items[0].source_cursor == 0;
-        if (self.preparing) |prepared| if (prepared.cold_candidate != null and !cold_start) return error.InvalidState;
+        const scene_crossfade = live != null and self.scene_edge_driving and request_ticket != null and
+            self.scene_edge_ticket != null and std.meta.eql(request_ticket.?, self.scene_edge_ticket.?) and
+            intent.rule_id == self.scene_edge_id and projected != null and projected.?.fade_frames == 6000 and
+            execution_phases.count == 1 and self.active_group != null and self.scene_edge_origin != null and
+            self.scene_edge_origin.?.group.eql(self.active_group.?);
+        if (self.preparing) |prepared| {
+            if (prepared.cold_candidate != null and !cold_start) return error.InvalidState;
+            if (prepared.edge_candidate != null and !scene_crossfade) return error.InvalidState;
+        }
         if (cold_start and self.live_chronology_frontier != null and
             !try self.initialChronologyHeadroomReady(intent.request_id, plan, ready orelse return error.InvalidState))
         {
@@ -8447,6 +11584,7 @@ pub const MusicRuntime = struct {
             for (execution.groups) |group| if (group) |handle| {
                 // A retained cold candidate is borrowed by this temporary cursor.
                 if (self.preparing) |prepared| if (prepared.cold_candidate) |candidate| if (candidate.group.eql(handle)) continue;
+                if (self.preparing) |prepared| if (prepared.edge_candidate) |candidate| if (candidate.target.group.eql(handle)) continue;
                 self.retireGroup(handle) catch {
                     self.last_error = .resource_limit;
                 };
@@ -8471,10 +11609,35 @@ pub const MusicRuntime = struct {
                         break :group candidate.group;
                     }
                     const bindings = try generation.entryBindings(intent.request_id);
-                    if (bindings.len != 4 or generation.loaded.tables.segments[segment_index].layers.count != 4) return error.UnsupportedCapability;
-                    const copied: [4]planner.StreamBinding = bindings[0..4].*;
+                    if (!self.sceneEntryTrackCountAllowed(bindings.len) or generation.loaded.tables.segments[segment_index].layers.count != bindings.len) return error.UnsupportedCapability;
+                    var copied: [4]planner.StreamBinding = undefined;
+                    @memcpy(copied[0..bindings.len], bindings);
                     const handle = try self.prepareGroupForEntryRamp(generation, segment_index, phase.source_cursor, 0, intent.request_id, window, 0);
-                    self.preparing.?.cold_candidate = .{ .generation = generation, .runtime_generation = generation.runtime_generation, .transport_epoch = generation.transport.transport_epoch, .request_id = intent.request_id, .segment_index = segment_index, .entry = window, .group = handle, .bindings = copied };
+                    self.preparing.?.cold_candidate = .{ .generation = generation, .runtime_generation = generation.runtime_generation, .transport_epoch = generation.transport.transport_epoch, .request_id = intent.request_id, .segment_index = segment_index, .entry = window, .group = handle, .bindings = copied, .binding_count = @intCast(bindings.len) };
+                    break :group handle;
+                }
+                if (scene_crossfade) {
+                    if (self.preparing.?.edge_candidate) |edge| {
+                        if (edge.target.segment_index != segment_index or !std.meta.eql(edge.target.entry, window)) return error.InvalidState;
+                        break :group edge.target.group;
+                    }
+                    const bindings = try generation.entryBindings(intent.request_id);
+                    if (!self.sceneEntryTrackCountAllowed(bindings.len) or generation.loaded.tables.segments[segment_index].layers.count != bindings.len) return error.UnsupportedCapability;
+                    var copied: [4]planner.StreamBinding = undefined;
+                    @memcpy(copied[0..bindings.len], bindings);
+                    const handle = try self.prepareGroupForEntryRamp(generation, segment_index, phase.source_cursor, 0, intent.request_id, window, 6000);
+                    self.preparing.?.edge_candidate = .{ .source_group = self.active_group.?, .rule_id = intent.rule_id, .target = .{
+                        .generation = generation,
+                        .runtime_generation = generation.runtime_generation,
+                        .transport_epoch = generation.transport.transport_epoch,
+                        .request_id = intent.request_id,
+                        .segment_index = segment_index,
+                        .entry = window,
+                        .group = handle,
+                        .bindings = copied,
+                        .binding_count = @intCast(bindings.len),
+                    } };
+                    if (live_diag.enabled) live_diag.recordCritical(.{ .kind = "candidate_bound", .render = self.renderer.renderFrame(), .control = frame, .tick = self.tick, .data = .{ intent.request_id, id, self.active_group.?.generation, handle.generation, generation.runtime_generation, generation.transport.transport_epoch, bindings.len, segment_index } });
                     break :group handle;
                 }
                 break :group try self.prepareGroupForEntryRamp(generation, segment_index, phase.source_cursor, 0, intent.request_id, window, if (projected) |value| value.fade_frames else 0);
@@ -8515,6 +11678,20 @@ pub const MusicRuntime = struct {
                 };
                 break :prepare handle;
             }
+            if (scene_crossfade) {
+                if (count != 2) return error.InvalidState;
+                var late: ?rt.scheduler.LivePrepareLateV1 = null;
+                const handle = (self.tick_scope orelse return error.InvalidMode).prepareLiveSceneCrossfadeV1(start_frame, end, commands[0..2], &late) catch |err| {
+                    if (err == error.LateCommand) if (late) |witness| {
+                        self.preparing.?.plan_id = try self.takePlan();
+                        if (live_diag.enabled) live_diag.recordCritical(.{ .kind = "prepare_late", .render = self.renderer.renderFrame(), .control = frame, .tick = self.tick, .data = .{ id, witness.start_frame, witness.end_frame, witness.observed_horizon, witness.minimum_frame, request_ticket.?.request_id, 0, 0 } });
+                        self.scene_edge_late = .{ .kind = .crossfade, .control_tick = self.tick, .accepted_control_frame = frame, .ticket = request_ticket.?, .groups = .{ self.active_group, target }, .plan_id = id, .prepare = witness };
+                        return error.LiveSceneScheduleDeferred;
+                    };
+                    return err;
+                };
+                break :prepare handle;
+            }
             break :prepare try self.prepareSchedule(start_frame, end, commands[0..count]);
         };
         const plan_handle = self.schedulePlan(block) catch |err| {
@@ -8545,6 +11722,7 @@ pub const MusicRuntime = struct {
             try self.releaseSchedule(block);
             return err;
         };
+        if (live_diag.enabled and self.scene_edge_ticket != null) live_diag.recordCritical(.{ .kind = "published", .render = self.renderer.renderFrame(), .control = frame, .tick = self.tick, .data = .{ id, start_frame, end, intent.request_id, 0, 0, 0, 0 } });
         generation.director.?.bindTargetEntry(intent, target_token) catch unreachable;
         self.pending = .{ .generation = generation, .block = block, .plan = plan_handle, .token = target_token, .operation = .transition, .intent = intent, .target_group = target, .transition = execution, .source_fill = self.confirmed_fill, .request_ticket = request_ticket };
         generation.retireUnboundRequestWindows(intent.request_id);
@@ -8743,6 +11921,20 @@ pub const MusicRuntime = struct {
                 };
                 break :prepare handle;
             };
+            if (live != null and self.scene_edge_driving and operation == .stop and request_ticket != null and boundary == null and continuation == null) {
+                const origin = self.scene_edge_origin orelse return error.InvalidState;
+                if (origin.generation != generation.runtime_generation or !origin.group.eql(group) or
+                    origin.receipt.outcome != .executed or source.source_incarnation != 1 or self.active_source_incarnation != 1) return error.InvalidState;
+                var late: ?rt.scheduler.LivePrepareLateV1 = null;
+                const handle = (self.tick_scope orelse return error.InvalidMode).prepareLiveSceneStopV1(execute, end, stop_commands[0..stop_count], &late) catch |err| {
+                    if (err == error.LateCommand) if (late) |witness| {
+                        self.scene_edge_late = .{ .kind = .stop, .control_tick = self.tick, .accepted_control_frame = self.control_frame, .ticket = request_ticket.?, .groups = .{ group, if (stop_count == 2) self.crossfade_outgoing else null }, .plan_id = id, .prepare = witness };
+                        return error.LiveSceneScheduleDeferred;
+                    };
+                    return err;
+                };
+                break :prepare handle;
+            }
             break :prepare try self.prepareSchedule(execute, end, stop_commands[0..stop_count]);
         };
         self.tickHook(.after_operation_schedule_prepare);
@@ -8953,6 +12145,10 @@ pub const MusicRuntime = struct {
             // later, retain this block until the next tick rather than mistaking
             // a phase not yet observed for a cancellation or dropping receipts.
             const terminal = try self.scheduleResult(p.block);
+            if (live_diag.enabled and self.scene_edge_ticket != null) if (terminal) |raw| {
+                live_diag.recordCritical(.{ .kind = "schedule_terminal", .render = self.renderer.renderFrame(), .control = self.control_frame, .tick = self.tick, .data = .{ @intFromEnum(raw.disposition), raw.count, 0, 0, 0, 0, 0, 0 } });
+                for (raw.receipts[0..raw.count]) |r| live_diag.recordCritical(.{ .kind = "schedule_receipt", .render = r.observed_render_frame, .control = r.accepted_control_frame, .tick = r.control_tick, .data = .{ r.request_id, r.plan_id, r.command_id, r.planned_frame, r.executed_frame, r.commit_horizon, @intFromEnum(r.result), @intFromEnum(r.kind) }, .reason = @tagName(r.reason) });
+            };
             self.collectHook(.after_schedule_result);
             if (!p.admission_seen) if (try self.scheduleAdmission(p.block)) |admission| {
                 admissions[admission_count] = admission;
@@ -9023,6 +12219,9 @@ pub const MusicRuntime = struct {
                             .{ .generation = p.generation.runtime_generation, .group = group }
                         else
                             null;
+                        if (self.scene_edge_generation == p.generation.runtime_generation) {
+                            self.scene_edge_origin = .{ .generation = p.generation.runtime_generation, .group = group, .segment = definition.segment, .receipt = phase };
+                        }
                         self.active_group = group;
                         self.confirmed_fill = if (definition.kind == .fill_entry) .{ .group = group, .entry = phase, .occurrence = execution.occurrences[index], .source_exit_cue = execution.source_exit_cue, .fill_route = execution.fill_route, .path_id = execution.path_id } else null;
                         execution.groups[index] = null; // Pending -> active custody.
@@ -9107,6 +12306,7 @@ pub const MusicRuntime = struct {
                         self.paused_coordinate = null;
                         try self.retireGroup(self.active_group.?);
                         self.device_stream_origin = null;
+                        self.scene_edge_origin = null;
                         self.active_group = null;
                         self.confirmed_fill = null;
                         self.active_source_incarnation = 0;
@@ -9209,7 +12409,7 @@ pub const MusicRuntime = struct {
                             try self.retireGroup(group);
                             entry.* = null;
                         };
-                        if (self.active_group == null) self.state = .ready;
+                        if (self.active_group == null) self.state = self.residentReadyState();
                     } else self.receipt(.{ .plan_complete = .{ .token = p.token, .state = .complete, .observed_render_frame = frame } });
                     std.debug.assert(execution.cursor.isTerminal());
                 } else if (!p.effective) {
@@ -9237,7 +12437,7 @@ pub const MusicRuntime = struct {
                         self.action = null;
                         self.action_ticket = null;
                     }
-                    if (self.active_group == null) self.state = .ready;
+                    if (self.active_group == null) self.state = self.residentReadyState();
                 } else self.receipt(.{ .plan_complete = .{ .token = p.token, .state = .complete, .observed_render_frame = frame } });
                 if (p.intent != null and (p.transition == null or p.transition.?.solver_owned)) try p.generation.solver.?.forgetPlan(p.token.plan_id.value(), p.token.plan_epoch.value());
                 try self.releaseSchedule(p.block);
@@ -9284,6 +12484,13 @@ pub const MusicRuntime = struct {
             }
         };
         for (&self.retired_groups) |*entry| if (entry.*) |group| {
+            // An optional schedule still owns a real reference to this exact
+            // group. Only its terminal collector may release that schedule.
+            // Once block is null, allow group release to produce the tracked
+            // return receipt; waiting for the entire ledger here would deadlock.
+            if (self.optional_change) |change| {
+                if (change.block != null and change.preparation.group.eql(group)) continue;
+            }
             const retired_generation = if (self.group_generation_credits[group.index]) |credit| (try self.generations.get(credit.registry)).payload else self.generation.?;
             self.releaseMusicGroup(group) catch |err| switch (err) {
                 error.DrainPending => continue,
@@ -9306,8 +12513,12 @@ pub const MusicRuntime = struct {
                 remaining = true;
             };
             if (self.policy_storage) |storage| remaining = remaining or storage.music_stop_ticket != null or storage.physicalCount() != 0;
+            if (self.scene_overlay) |overlay| {
+                remaining = remaining or overlay.music_stop_ticket != null;
+                if (overlay.slot) |slot| remaining = remaining or !slot.result.physical_drained;
+            }
             if (!remaining) {
-                self.state = .ready;
+                self.state = self.residentReadyState();
                 self.cleanup_stop_pending = false;
             }
         }
@@ -9330,7 +12541,7 @@ pub const MusicRuntime = struct {
         return .{ .state = self.state, .committed_state = @enumFromInt(self.generation.?.loaded.tables.states[self.generation.?.director.?.committed_state].key.id), .committed_segment = @enumFromInt(self.generation.?.loaded.tables.segments[self.generation.?.director.?.committed_segment].key.id), .render_frame = self.control.scheduled.render_frame.load(.acquire), .pending = self.pending != null or self.fill_continuation != null or self.cleanup_stop_pending or self.preview_seek != null, .asset_generation = self.generation.?.runtime_generation, .transport_epoch = self.generation.?.transport.transport_epoch, .outstanding_sample_leases = leases };
     }
     fn controlStatusV1(self: *const MusicRuntime) v1.StatusV1 {
-        const transaction_pending = self.preview_seek != null or (if (self.resident_state) |state| !state.terminal else false) or (if (self.live_reload) |state| state.result == .pending else false);
+        const transaction_pending = (self.resident_rebind.ticket != null and (self.resident_rebind.result == .preparing or self.resident_rebind.result == .prepared)) or self.preview_seek != null or (if (self.resident_state) |state| !state.terminal else false) or (if (self.live_reload) |state| state.result == .pending else false);
         const value = self.controlSnapshot();
         const switched = self.activeSourceSwitchV1();
         return .{ .context = self.config.context, .kind = self.config_v1.kind, .state = value.state, .bank = if (self.generation != null) self.bankRef() else null, .bank_content_hash = if (self.generation) |generation| generation.loaded.content_hash else @splat(0), .committed_state = if (self.has_executed) value.committed_state else @enumFromInt(0), .committed_segment = if (self.has_executed) value.committed_segment else @enumFromInt(0), .render_frame = value.render_frame, .transport_epoch = value.transport_epoch, .pending = value.pending or self.in_flight != null or self.layer_in_flight != null or self.interruption != null or transaction_pending, .resident_transaction_pending = transaction_pending, .outstanding_sample_leases = value.outstanding_sample_leases, .observation_sequence = self.observation_sequence, .complete = !transaction_pending and !self.legacyTraceIncomplete() and !self.group_events.incomplete.load(.acquire), .diagnostics_complete = !transaction_pending and !self.incomplete and !self.group_events.incomplete.load(.acquire) and self.dropped_observations == 0 and self.input_lost == 0 and self.observation_lost == 0 and !self.trace_counter_exhausted, .replay_unsupported = self.replay_unsupported, .trace_inputs_dropped = self.input_lost, .trace_schedule_dropped = self.observation_lost, .trace_counter_exhausted = self.trace_counter_exhausted, .dropped_observations = self.dropped_observations, .stream_fault = self.last_stream_fault, .stream_fault_count = self.stream_fault_count, .stream_fault_details_dropped = self.stream_fault_details_dropped, .stream_fault_group_retirement_pending = self.streamFaultRetirementPending(), .degraded = switched != null, .rendering_segment = if (switched) |fact| fact.fallback_segment else @enumFromInt(self.rendering_segment), .source_incarnation = if (switched) |fact| fact.source_incarnation else self.active_source_incarnation, .source_switch = self.last_source_switch, .source_switch_count = self.source_switch_count, .source_switch_retirement_pending = self.sourceSwitchRetirementPending() };
@@ -9358,7 +12569,7 @@ pub const MusicRuntime = struct {
         // actual status/frontier even when latest-value snapshot publication is busy.
         defer if (self.observer_storage) |storage| {
             const tick = self.tick_entry == .publishing and self.tick_scope != null;
-            storage.publish(self.controlStatusV1(), if (tick) .control_tick else .control_operation, if (tick) self.tick else null);
+            storage.publishWithDetails(self.controlStatusV1(), if (tick) .control_tick else .control_operation, if (tick) self.tick else null, .{ .context = self, .sample = sampleDebugDetails });
         };
         const current = self.published_snapshot.load(.acquire);
         for (&self.snapshots, 0..) |*slot, i| {
@@ -9539,6 +12750,7 @@ pub const MusicRuntime = struct {
         return failureV1(err);
     }
     fn checkRecordingBeginV1(self: *MusicRuntime, profile: public_replay.Profile) !void {
+        if (self.control.hasBoundOfflineRoute()) return error.UnsupportedCapability;
         if (profile != .resident_serial_v1 and !public_replay.isChunkStream(profile)) return error.UnsupportedCapability;
         if (self.public_recording.mode != .retained) return error.InvalidMode;
         if (self.public_recording.phase != .disabled or self.semantic_output_sink != null) return error.InvalidState;
@@ -9566,11 +12778,13 @@ pub const MusicRuntime = struct {
         }
     }
     fn checkRecordingProfileV1(self: *MusicRuntime, profile: public_replay.Profile) !void {
+        if (self.control.hasBoundOfflineRoute()) return error.UnsupportedCapability;
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         if (self.config_v1.crossfade.bindings.len != 0 or self.config_v1.boundary_stop != null or self.config_v1.preview_seek != null) return error.UnsupportedCapability;
         try self.checkControlV1();
         const generation = self.generation orelse return error.InvalidState;
         if (!self.usesIntegratedTickV1() or (profile == .resident_serial_v1 and self.config_v1.snapshot_profile != .resident_v1) or
-            self.config_v1.policy_support != .disabled or self.config_v1.layer_gain.bindings.len != 0 or
+            self.config_v1.policy_support != .disabled or self.activeLayerConfig().bindings.len != 0 or
             self.config_v1.sfx_generation_custody != .untracked or
             generation.layer_owner != null or generation.loaded.bus_graph != null or
             self.policy_storage != null or self.event_adapter != null or self.control.voice_admission != null or
@@ -10231,7 +13445,7 @@ pub const MusicRuntime = struct {
         const args = context_host.RequestPayload.fromPublic(payload) catch |err| return .{ .not_started = err };
         self.beginContextHostV1(.{ .submit = .{ .bank = context_host.BankRef.fromPublic(reference), .payload = args } });
         defer self.public_recording.driving = false;
-        const result = self.submitActualV1(reference, payload, true);
+        const result = self.submitActualV1(reference, payload, true, .ordinary);
         if (result) |ticket| {
             self.finishContextHostV1(.{ .submitted = context_host.Ticket.fromPublic(ticket) });
         } else |err| self.finishContextHostErrorV1(err);
@@ -11018,6 +14232,7 @@ pub const MusicRuntime = struct {
     /// Serializes a sealed capture directly as the existing ReplayInputV2.
     /// Caller owns the buffer; the borrowed payload lasts as long as that buffer.
     pub fn exportReplayV1(self: *const MusicRuntime, bytes: []u8) !api.ReplayInputV2 {
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         try self.checkControlV1();
         if (self.live_chronology_frontier != null) return error.LiveChronologyRequired;
         if (self.public_recording.mode != .retained) return error.InvalidMode;
@@ -11026,6 +14241,7 @@ pub const MusicRuntime = struct {
         return trace.inputEnvelope(header, try trace.encode(trace.Input, bytes, header, self.replayInputs()));
     }
     pub fn validateReplayHeader(self: *const MusicRuntime, header: trace.Header) !void {
+        if (self.policy_envelope != null or self.resident_rebind_session != null or self.resident_optional_admission != null) return error.UnsupportedCapability;
         try header.requireCompatible(self.recordingHeader());
     }
     fn historyRequirementsOwnedV1(self: *const MusicRuntime) v1.HistoryRequirementsV1 {
@@ -11204,6 +14420,13 @@ pub const MusicRuntime = struct {
         self.closeBorrowedSounds();
         if (self.service_custody) |*custody| custody.accepting = false;
         self.shutdown_requested.store(true, .release);
+        if (self.resident_rebind_session != null) {
+            _ = self.resident_rebind_gate.fetchOr(resident_gate_closed, .acq_rel);
+            if (self.resident_rebind.result == .prepared) {
+                self.discardResidentCandidate();
+                self.resident_rebind.result = .cancelled;
+            }
+        }
         self.collectBorrowedSounds();
         try self.discardFillContinuation();
         try self.control.submitShutdown();
@@ -11217,6 +14440,7 @@ pub const MusicRuntime = struct {
         self.closeBorrowedSounds();
         if (self.service_custody) |*custody| custody.accepting = false;
         self.shutdown_requested.store(true, .release);
+        if (self.owned_stream_stages != null) _ = self.resident_rebind_gate.fetchOr(resident_gate_closed, .acq_rel);
         self.collectBorrowedSounds();
         self.policy_render_permitted.store(true, .release);
         self.state = .shutting_down;
@@ -11245,6 +14469,8 @@ pub const MusicRuntime = struct {
         }
         _ = self.load.state.cmpxchgStrong(.sources_queued, .sources_completed, .acq_rel, .acquire);
         try self.collectLoad();
+        try self.collectSceneOverlay();
+        try self.collectSceneSidechain();
         try self.collectPolicies();
         try self.collectShutdownV1();
         self.rejectQueuedV1();
@@ -11284,7 +14510,15 @@ pub const MusicRuntime = struct {
     }
 
     fn collectShutdownV1(self: *MusicRuntime) !void {
+        try self.collectSceneSidechain();
         defer self.state = .shutting_down;
+        if (self.owned_stream_stages) |stages| {
+            if (self.resident_rebind.result == .preparing or self.resident_rebind.result == .prepared) stages.cancelled = true;
+            try self.collectOwnedStreamStage();
+            // Do not clear an unfenced event. The original integrated accept
+            // phase still owns its actual epoch/fence and token release.
+            if (self.device_event == null and self.deviceRecoveryActive()) try self.progressDeviceRecovery(null);
+        }
         if (self.device_stream_candidate != null or (if (self.device_recovery_state) |recovery| recovery.stream_restart_compatible else false)) {
             self.control.submitShutdown() catch |err| {
                 if (err != error.CommandQueueFull) return err;
@@ -11339,6 +14573,14 @@ pub const MusicRuntime = struct {
             if (self.in_flight) |ticket| if (!self.policyStopOwnsV1(ticket) and !self.layerTicketOwnsV1(ticket)) self.finishTicketV1(ticket, .{ .rejected = .runtime_stopped });
             if (self.interruption) |interrupt| if (!self.policyStopOwnsV1(interrupt.ticket)) self.finishTicketV1(interrupt.ticket, .{ .rejected = .runtime_stopped });
         }
+        if ((self.owned_stream_stages != null or self.scene_initial_generation != null or self.scene_edge_generation != null) and self.generation != null and self.device_event == null and !self.deviceRecoveryActive()) {
+            // The original unload collector checks every group/window/lease,
+            // requests real provider retirement, waits for Worker acknowledgment
+            // and excludes Worker before withdrawal. It leaves the permanent
+            // Service attached. Its .uninitialized write is masked by this
+            // function's existing defer .shutting_down, not published as ready.
+            try self.collectUnload();
+        }
     }
 
     pub fn memoryUsageV1(self: *MusicRuntime) !v1.MemoryUsageV1 {
@@ -11346,6 +14588,7 @@ pub const MusicRuntime = struct {
         defer self.control_guard.store(false, .release);
         const load_state = self.load.state.load(.acquire);
         const reload_state = self.reload.state.load(.acquire);
+        const stream_stage_phase = if (self.owned_stream_stages) |stages| stages.phase.load(.acquire) else OwnedStreamStages.Phase.idle;
         var result: v1.MemoryUsageV1 = .{
             .owner_storage_bytes = @sizeOf(MusicRuntime),
             .borrowed_sound_storage_bytes = @sizeOf(borrowed_sound.Anchor),
@@ -11353,13 +14596,13 @@ pub const MusicRuntime = struct {
             .request_ownership_storage_bytes = @sizeOf(?Pending) + @sizeOf(?Preparing) + @sizeOf(?FillContinuation) + 2 * @sizeOf(?v1.RequestTicketV1) + @sizeOf(?Interruption) + @as(u64, if (self.pending != null and self.pending.?.transition != null) @sizeOf(TransitionExecution) else 0),
             .control_tick_storage_bytes = @sizeOf(@TypeOf(self.control.tick_v1)),
             .snapshot_storage_bytes = @sizeOf(@TypeOf(self.snapshots)),
-            .observer_attachment_bytes = @sizeOf(@TypeOf(self.observer_storage)) + @sizeOf(@TypeOf(self.observer_handle)),
-            .observer_host_storage_bytes = if (self.observer_storage != null) observer.Storage.requiredBytes() else 0,
+            .observer_attachment_bytes = @sizeOf(@TypeOf(self.observer_storage)) + @sizeOf(@TypeOf(self.observer_handle)) + @sizeOf(@TypeOf(self.observer_current_requested)) + @sizeOf(@TypeOf(self.observer_current_binding)),
+            .observer_host_storage_bytes = if (self.observer_storage) |storage| storage.usage().host_storage_bytes else 0,
             .trace_storage_bytes = @sizeOf(@TypeOf(self.observations)) + @sizeOf(@TypeOf(self.inputs)) + @sizeOf(@TypeOf(self.decision_records)) + @sizeOf(@TypeOf(self.planner_records)) + @sizeOf(rt.MusicGroupTrace),
             .compiled_input_bytes = try std.math.add(u64, self.load.input_bytes.load(.acquire), self.reload.input_bytes.load(.acquire)),
             // Queued can become preparing while Control samples the byte count.
             // Mark the possible unobserved work even before the Worker claims it.
-            .worker_allocations_unobserved = load_state == .queued or load_state == .preparing or load_state == .sources_queued or load_state == .sources_preparing or load_state == .retiring or reload_state == .queued or reload_state == .preparing or reload_state == .sources_queued or reload_state == .sources_preparing or reload_state == .retiring,
+            .worker_allocations_unobserved = stream_stage_phase == .sources_queued or stream_stage_phase == .sources_preparing or stream_stage_phase == .retiring or load_state == .queued or load_state == .preparing or load_state == .sources_queued or load_state == .sources_preparing or load_state == .retiring or reload_state == .queued or reload_state == .preparing or reload_state == .sources_queued or reload_state == .sources_preparing or reload_state == .retiring,
         };
         if (self.preview_seek != null) {
             result.preview_seek_storage_bytes = @sizeOf(PreviewSeek);
@@ -11378,20 +14621,24 @@ pub const MusicRuntime = struct {
         if (self.pending) |pending| {
             if (pending.transition != null) result.owner_storage_bytes += @sizeOf(TransitionExecution);
         }
+        if (self.scene_sidechain) |graph| result.control_state_bytes += graph.buffer.len;
         if (self.layer_config) |value| result.control_state_bytes += value.ownedBytes();
+        if (self.resident_stages) |stages| result.control_state_bytes += stages.bytes();
+        if (self.resident_graph_stages != null) result.control_state_bytes += @sizeOf(ResidentGraphStages);
+        if (self.owned_stream_stages != null) result.control_state_bytes += @sizeOf(OwnedStreamStages);
         if (self.crossfade_config) |value| result.control_state_bytes += value.ownedBytes();
-        if (self.policy_storage != null) {
+        if (self.policy_storage_owner != null) {
             result.policy_owner_storage_bytes = @sizeOf(policy.Storage);
             result.owner_storage_bytes += result.policy_owner_storage_bytes;
         }
         const generation = self.generation orelse (if (load_state == .completed or load_state == .sources_completed or load_state == .retired) self.load.candidate else null);
-        var candidates: [generation_registry.capacity + 2]?*Generation = @splat(null);
+        var candidates: [generation_registry.capacity + 3]?*Generation = @splat(null);
         var candidate_count: usize = 0;
         for (self.generations.entries) |entry| if (entry) |value| {
             candidates[candidate_count] = value.payload;
             candidate_count += 1;
         };
-        for ([_]?*Generation{ generation, if (reload_state == .held or reload_state == .completed or reload_state == .sources_completed or reload_state == .retired) self.reload.candidate else null }) |extra| if (extra) |value| {
+        for ([_]?*Generation{ generation, if (reload_state == .held or reload_state == .completed or reload_state == .sources_completed or reload_state == .retired) self.reload.candidate else null, self.resident_rebind.candidate }) |extra| if (extra) |value| {
             var present = false;
             for (candidates[0..candidate_count]) |existing| present = present or existing == value;
             if (!present) {
@@ -11470,7 +14717,7 @@ pub const MusicRuntime = struct {
             play_envelopes = try std.math.add(u64, play_envelopes, value.play_envelopes);
             if (value.payload.play_custody_bound) play_producers = try std.math.add(u64, play_producers, value.payload.play_custody.?.producerCount());
         };
-        return .{ .preview_seek_transactions = @intFromBool(self.preview_seek != null), .resident_reload_transactions = @intFromBool(self.live_reload != null), .resident_state_transactions = @intFromBool(self.resident_state != null), .layer_controller_lifetimes = layer_lifetimes, .play_envelope_reservations = play_envelopes, .play_active_producers = play_producers, .borrowed_sound_leases = borrowed.outstanding, .borrowed_sound_returns_pending = borrowed.returned_uncollected, .policy_request_slots = if (self.policy_storage) |storage| storage.requestCount() else 0, .policy_occupied_slots = if (self.policy_storage) |storage| storage.retainedCount() else 0, .policy_retained_results = if (self.policy_storage) |storage| storage.resultCount() else 0, .policy_physical_lifetimes = if (self.policy_storage) |storage| storage.physicalCount() else 0, .policy_graph_retained = if (self.policy_storage) |storage| storage.graph != null else false, .source_continuity_descriptors = if (self.control.source_continuity_manager) |manager| @intCast(manager.retained()) else 0, .event_instances = if (self.event_adapter) |adapter| @intCast(adapter.active) else 0, .event_terminal_credits = if (self.event_adapter) |adapter| @intCast(adapter.completion_count) else 0, .prepared_stream_windows = if (self.generation) |value| value.windowCount() else 0, .provider_sources = if (self.generation) |value| @intCast(value.sources.len - value.closed_sources.load(.acquire)) else 0, .source_close_pending = if (self.generation) |value| value.retirement.load(.acquire) != .active and !value.retirementAcknowledged() else false, .shutting_down = self.shutdown_requested.load(.acquire), .unloading = self.unloading, .queued_requests = self.ingress.occupied.load(.acquire), .active_producers = self.active_producers.load(.acquire), .in_flight_requests = @as(u32, @intFromBool(self.in_flight != null)) + @intFromBool(self.layer_in_flight != null) + @intFromBool(self.interruption != null) + (if (self.policy_storage) |storage| storage.requestCount() else @as(u32, 0)), .load_transactions = @as(u32, @intFromBool(self.load.state.load(.acquire) != .idle)) + @intFromBool(self.reload.ownsResources()), .worker_active = self.worker_guard.load(.acquire), .pending_plans = @as(u32, @intFromBool(self.pending != null)) + (if (self.device_stream_candidate) |candidate| @as(u32, @intFromBool(candidate.block != null)) else 0) + (if (self.preview_seek) |seek| @as(u32, @intFromBool(seek.block != null)) else 0) + @intFromBool(self.fill_continuation != null) + (if (self.policy_storage) |storage| storage.planCount() else @as(u32, 0)), .active_music_groups = @intFromBool(self.active_group != null), .retired_music_groups = retired, .sample_leases = self.controlSnapshot().outstanding_sample_leases, .live_instances = self.control.telemetry().live_instances, .snapshot_readers = readers, .control_drained = control_drained, .last_error = self.last_error };
+        return .{ .preview_seek_transactions = @intFromBool(self.preview_seek != null), .resident_reload_transactions = @intFromBool(self.live_reload != null), .resident_state_transactions = @intFromBool(self.resident_state != null), .layer_controller_lifetimes = layer_lifetimes, .play_envelope_reservations = play_envelopes, .play_active_producers = play_producers, .borrowed_sound_leases = borrowed.outstanding, .borrowed_sound_returns_pending = borrowed.returned_uncollected, .policy_request_slots = if (self.policy_storage) |storage| storage.requestCount() else 0, .policy_occupied_slots = if (self.policy_storage) |storage| storage.retainedCount() else 0, .policy_retained_results = if (self.policy_storage) |storage| storage.resultCount() else 0, .policy_physical_lifetimes = if (self.policy_storage) |storage| storage.physicalCount() else 0, .policy_graph_retained = if (self.policy_storage) |storage| storage.graph != null else false, .source_continuity_descriptors = if (self.control.source_continuity_manager) |manager| @intCast(manager.retained()) else 0, .event_instances = if (self.event_adapter) |adapter| @intCast(adapter.active) else 0, .event_terminal_credits = if (self.event_adapter) |adapter| @intCast(adapter.completion_count) else 0, .prepared_stream_windows = if (self.generation) |value| value.windowCount() else 0, .provider_sources = if (self.generation) |value| @intCast(value.sources.len - value.closed_sources.load(.acquire)) else 0, .source_close_pending = if (self.generation) |value| value.retirement.load(.acquire) != .active and !value.retirementAcknowledged() else false, .shutting_down = self.shutdown_requested.load(.acquire), .unloading = self.unloading, .queued_requests = self.ingress.occupied.load(.acquire), .active_producers = self.active_producers.load(.acquire), .in_flight_requests = @as(u32, @intFromBool(self.in_flight != null)) + @intFromBool(self.layer_in_flight != null) + @intFromBool(self.interruption != null) + (if (self.policy_storage) |storage| storage.requestCount() else @as(u32, 0)), .load_transactions = @as(u32, @intFromBool(self.load.state.load(.acquire) != .idle)) + @intFromBool(self.reload.ownsResources()), .worker_active = self.worker_guard.load(.acquire), .pending_plans = @as(u32, @intFromBool(self.pending != null)) + (if (self.device_stream_candidate) |candidate| @as(u32, @intFromBool(candidate.block != null)) else 0) + (if (self.preview_seek) |seek| @as(u32, @intFromBool(seek.block != null)) else 0) + @intFromBool(self.fill_continuation != null) + (if (self.policy_storage) |storage| storage.planCount() else @as(u32, 0)) + (if (self.scene_sidechain) |graph| @as(u32, @intFromBool(graph.plan != null)) else 0), .active_music_groups = @intFromBool(self.active_group != null), .retired_music_groups = retired, .sample_leases = self.controlSnapshot().outstanding_sample_leases, .live_instances = self.control.telemetry().live_instances, .snapshot_readers = readers, .control_drained = control_drained, .last_error = self.last_error };
     }
     fn validateFinalizationBoundary(self: *MusicRuntime, session: if (@import("builtin").is_test) *TestFinalization.Session else void, service: *rt.streaming.Service) !void {
         try session.identity(self, &self.test_finalization);
@@ -11499,7 +14746,7 @@ pub const MusicRuntime = struct {
             (session.bootstrap == null and (service.prerequisite_order_mode != .prerequisite or service.live_slot_guard_points or service.live_availability_points)) or
             (session.bootstrap == null and (service.test_checkpoint_hook != null or service.test_worker_clock_hook != null or service.test_acceptance_hook != null)) or service.test_consumed_hook != null or
             service.test_readiness_hook != null or service.test_availability_hook != null or service.test_supply_hook != null or service.test_supply_return_hook != null or service.test_worker_clock_observer != null or service.test_frontier_hook != null or
-            service.test_worker_hook != null or service.test_worker_stage_hook != null or service.test_publication_hook != null) return error.DrainPending;
+            service.test_worker_hook != null or service.test_worker_stage_hook != null or service.test_publication_hook != null or service.test_visibility_attempt != null) return error.DrainPending;
         if (session.hasNativeBorrow()) try session.validateNativeFinal();
         if (session.bootstrap != null and session.phase.load(.acquire) != .borrow_ended) {
             if (custody.generation_leases != 0) return error.DrainPending;
@@ -11535,6 +14782,8 @@ pub const MusicRuntime = struct {
         }
         if (self.control_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.DrainPending;
         errdefer self.control_guard.store(false, .release);
+        if (self.resident_rebind.ticket != null or self.resident_rebind.candidate != null or self.resident_rebind.reservation != null or self.optional_change != null) return error.DrainPending;
+
         // A retained late capability has already completed these original
         // irreversible retirements. Retry only revalidates the final boundary.
         if (!(mode == .test_staged and request.session.blocked())) {
@@ -11545,15 +14794,21 @@ pub const MusicRuntime = struct {
             self.collectBorrowedSounds();
             if (self.mode == .versioned) {
                 if (mode == .test_staged) try self.checkControlIdentityV1() else try self.checkControlV1();
+                if (self.resident_graph_stages) |stages| if (stages.transition != null) return error.DrainPending;
                 if (self.worker_guard.load(.acquire) or self.active_producers.load(.acquire) != 0) return error.DrainPending;
                 if (!self.shutdown_requested.load(.acquire)) return error.InvalidState;
                 try self.collectLoad();
                 if (self.load.state.load(.acquire) != .idle or self.reload.ownsResources()) return error.DrainPending;
+                try self.collectSceneOverlay();
+                try self.collectSceneSidechain();
                 try self.collectPolicies();
                 if (!self.control_torn_down) try self.collectLayerControllers(self.control);
                 try self.collectShutdownV1();
                 self.rejectQueuedV1();
                 if (self.policy_storage) |storage| if (storage.physicalCount() != 0 or storage.bootstrap != null or storage.graph != null) return error.DrainPending;
+                if (self.resident_graph_stages != null) if (self.policy_storage_owner) |storage| {
+                    if (storage.music_stop_ticket != null or storage.requestCount() != 0 or storage.retainedCount() != 0 or storage.resultCount() != 0) return error.DrainPending;
+                };
                 if (self.ingress.occupied.load(.acquire) != 0 or self.pending != null or self.layer_in_flight != null) return error.DrainPending;
                 if (self.device_stream_candidate != null or self.device_event != null) return error.DrainPending;
                 // Drain our group ledger before generic Control teardown, which
@@ -11579,6 +14834,10 @@ pub const MusicRuntime = struct {
                 if (!state.streamed or !state.committed) self.discardLiveReload();
             }
             if (self.generation) |generation| if (generation.hasControlLeases()) return error.DrainPending;
+            if (self.owned_stream_stages != null) {
+                if (self.generation != null or self.device_event != null or self.deviceRecoveryActive()) return error.DrainPending;
+                if (self.service_custody) |custody| if (custody.generation_leases != 0) return error.DrainPending;
+            }
             if (!self.control_torn_down) {
                 try self.control.destroy();
                 self.control_torn_down = true;
@@ -11659,19 +14918,28 @@ pub const MusicRuntime = struct {
         }
         std.debug.assert(self.generations.count() == 0);
         for (self.group_generation_credits) |credit| std.debug.assert(credit == null);
-        for (self.control.snapshots) |slot| for (slot.generation_credits) |credit| std.debug.assert(credit == null);
-        if (self.policy_storage) |storage| {
+        for (&self.control.snapshots) |*slot| for (&slot.generation_credits) |*credit| std.debug.assert(credit.* == null);
+        if (self.policy_storage_owner) |storage| {
             std.debug.assert(storage.physicalCount() == 0);
+            std.debug.assert(self.policy_envelope == null or (storage.graph == null and storage.bootstrap == null and storage.retainedCount() == 0));
             self.allocator.destroy(storage);
             self.policy_storage = null;
+            self.policy_storage_owner = null;
         }
         self.closeObserver(.runtime_destroyed);
         self.renderer.music_trace = null;
         self.control.music_runtime = null;
+        if (self.control.hasBoundOfflineRoute()) {
+            std.debug.assert(self.control.bound_music_history == .attached and self.control_torn_down);
+            self.control.bound_music_history = .detached;
+        }
         const allocator = self.allocator;
         const anchor = self.borrowed_sounds;
         std.debug.assert(!anchor.accepting and anchor.outstanding == 0);
         if (self.layer_config) |*value| value.deinit();
+        if (self.resident_stages) |stages| stages.destroy(allocator);
+        if (self.resident_graph_stages) |stages| allocator.destroy(stages);
+        if (self.owned_stream_stages) |stages| allocator.destroy(stages);
         if (self.crossfade_config) |*value| value.deinit();
         const report: ShutdownReport = .{ .sample_leases = 0, .live_instances = 0 };
         // No fallible step or canonical emission follows. The Host still owns
@@ -11744,3 +15012,1072 @@ fn boundaryStopError(err: anyerror) anyerror {
         else => err,
     };
 }
+
+// A1 SOURCE-ONLY WIP. Append at resident_runtime.zig file scope.
+// No export here exposes the private object graph or Service/Source/Ring.
+threadlocal var owned_stream_active_entry: bool = false;
+
+pub const OwnedStreamStageSessionV1 = opaque {
+    pub const SfxInput = struct { event_id: u64, mono_48k_samples: []const f32 };
+    pub const FixedSidechainConfig = fixed_scene_sidechain.Config;
+    pub const FixedSidechainDspFacts = fixed_scene_sidechain.DspFacts;
+    pub fn fixedSidechainDspFacts(config: FixedSidechainConfig) !FixedSidechainDspFacts {
+        return fixed_scene_sidechain.dspFacts(config);
+    }
+    pub const OverlayInput = struct { event_id: u64, mono_48k_samples: []const f32 };
+    pub const OverlaySync = enum { immediate, next_beat, next_bar };
+    pub const OverlayTicket = struct {
+        binding: MusicRuntime.ResidentBindingIdentityV1,
+        serial: u64,
+        transport_epoch: u64,
+        device_epoch: u64,
+    };
+    pub const OverlayAdmission = struct {
+        disposition: trace.schema.AdmissionDisposition,
+        frame: u64,
+        commit_horizon: u64,
+    };
+    pub const OverlayCancellation = struct {
+        kind: trace.schema.ScheduleKind,
+        result: trace.schema.Result,
+        state_before: trace.schema.ExecutionState,
+        cancellation_scope: trace.schema.CancelScope,
+        executed_prefix_count: u32,
+        cancelled_suffix_count: u32,
+        effective_frame: u64,
+        cancel_requested_frame: u64,
+        commit_horizon: u64,
+        fn from(value: trace.schema.ScheduleRecord) OverlayCancellation {
+            return .{
+                .kind = value.kind,
+                .result = value.result,
+                .state_before = value.state_before,
+                .cancellation_scope = value.cancellation_scope,
+                .executed_prefix_count = value.executed_prefix_count,
+                .cancelled_suffix_count = value.cancelled_suffix_count,
+                .effective_frame = value.effective_frame,
+                .cancel_requested_frame = value.cancel_requested_frame,
+                .commit_horizon = value.commit_horizon,
+            };
+        }
+    };
+    pub const OverlayLifetime = struct {
+        ticket: OverlayTicket,
+        event_id: u64,
+        accepted: ?trace.schema.Position = null,
+        // Copied real scheduler observations, never inferred from local acceptance
+        // or group references. Null means no such observation, not success.
+        scheduler_admission: ?OverlayAdmission = null,
+        scheduler_terminal: ?api.PlanExecutionState = null,
+        block_cancellation: ?OverlayCancellation = null,
+        cancellation_receipt: ?struct { admission: OverlayAdmission, receipt: OverlayCancellation } = null,
+        start_phase: ?api.PhaseReceipt = null,
+        terminal: ?struct {
+            reason: enum { natural, stopped, underrun, stolen, shutdown },
+            boundary_frame: u64,
+            last_sample_frame: ?u64,
+        } = null,
+        preparation_failure: ?v1.FailureV1 = null,
+        physical_drained: bool = false,
+    };
+    pub const CloseReport = struct { shutdown: ShutdownReport, host_completion_loss: rt.HostCompletionLossV1 };
+    pub const NotifyResult = enum { accepted, coalesced };
+    pub const Status = struct {
+        music_destroyed: bool,
+        shutdown_requested: bool,
+        frame: u64,
+        render_calls: u64,
+        render_calls_exhausted: bool,
+        binding: ?MusicRuntime.ResidentRebindStatusV1,
+        sfx_instance: ?rt.InstanceHandle,
+        sfx_credit_held: bool,
+        sample_references: u32,
+        /// Copied count of this facade sample's real Control snapshot pins.
+        /// These can outlive the overlay group until normal snapshot rotation.
+        sample_snapshot_pins: u32,
+        overlay_occupied: bool,
+        overlay_physical_drained: bool,
+        host_completion_loss: rt.HostCompletionLossV1,
+    };
+    pub const Memory = struct {
+        owner: v1.MemoryUsageV1,
+        facade_storage_bytes: usize,
+        sfx_pcm_bytes: usize,
+        sfx_owner_bytes: usize,
+    };
+
+    fn storage(self: *OwnedStreamStageSessionV1) *OwnedStreamStageStorage {
+        return @ptrCast(@alignCast(self));
+    }
+    pub fn create(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput) !*OwnedStreamStageSessionV1 {
+        return createProfile(allocator, config, admission, sfx, null, null, false, false, false);
+    }
+    /// Explicit opt-in, exactly one stable transition and the linear curve.
+    /// The caller's Config must not carry a second/implicit fade capability.
+    pub fn createDirectStreamCrossfadeV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_id: u64) !*OwnedStreamStageSessionV1 {
+        try config.crossfade.validate();
+        if (config.crossfade.bindings.len != 0 or transition_id == 0) return error.UnsupportedCapability;
+        const bindings = [_]@import("sme-runtime-crossfade-contract").BindingV1{.{ .transition_id = transition_id, .curve = .linear }};
+        var selected = config;
+        selected.crossfade = .{ .bindings = &bindings };
+        return createProfile(allocator, selected, admission, sfx, transition_id, null, false, false, false);
+    }
+    /// Explicit, separately admitted boolean-selector DIRECT profile. The old
+    /// fixed-selector constructor remains unchanged; no generic command escape.
+    pub fn createSelectorStreamCrossfadeV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: [2]u64) !*OwnedStreamStageSessionV1 {
+        try config.crossfade.validate();
+        if (config.crossfade.bindings.len != 0 or transition_ids[0] == 0 or transition_ids[1] == 0 or transition_ids[0] == transition_ids[1]) return error.UnsupportedCapability;
+        const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
+        const bindings = [_]Binding{ .{ .transition_id = transition_ids[0], .curve = .linear }, .{ .transition_id = transition_ids[1], .curve = .linear } };
+        var selected = config;
+        selected.crossfade = .{ .bindings = &bindings };
+        return createProfile(allocator, selected, admission, sfx, transition_ids[0], transition_ids[1], false, false, false);
+    }
+    /// Four explicit linear DIRECT bindings, one four-state cycle with exactly
+    /// four layers per segment. Names/IDs remain authored data.
+    pub fn createSceneStreamCrossfadeV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: [4]u64) !*OwnedStreamStageSessionV1 {
+        return createSceneProfile(allocator, config, admission, sfx, transition_ids, false);
+    }
+    /// Explicit bounded topology: four states, one to four layers per segment,
+    /// and sixteen retained library sources. V1 remains exactly four layers.
+    pub fn createSceneStreamCrossfadeV2(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: [4]u64) !*OwnedStreamStageSessionV1 {
+        return createSceneProfile(allocator, config, admission, sfx, transition_ids, true);
+    }
+    /// Explicit V3 graph admission, independently of the four-state V1/V2 ring.
+    /// The copied bindings are a stable-ID set, never transition table order.
+    pub fn createSceneStreamCrossfadeV3(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: []const u64) !*OwnedStreamStageSessionV1 {
+        try config.crossfade.validate();
+        if (config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
+        var bindings: [8]Binding = undefined;
+        for (transition_ids, 0..) |id, i| {
+            if (id == 0) return error.UnsupportedCapability;
+            for (transition_ids[0..i]) |prior| if (prior == id) return error.UnsupportedCapability;
+            bindings[i] = .{ .transition_id = id, .curve = .linear };
+        }
+        var selected = config;
+        selected.crossfade = .{ .bindings = bindings[0..transition_ids.len] };
+        return createProfile(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true);
+    }
+    /// Explicit constant-tempo ordinary V3 admission. No Cue, stinger, or Live
+    /// profile is inferred from the compiled tempo, even for 120 BPM.
+    pub fn createSceneConstantTempoStreamCrossfadeV3(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: []const u64, bpm: u32) !*OwnedStreamStageSessionV1 {
+        _ = try MusicRuntime.constantTempoBarFrames(bpm);
+        if (config.kind != .offline) return error.UnsupportedCapability;
+        try config.crossfade.validate();
+        if (config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
+        var bindings: [8]Binding = undefined;
+        for (transition_ids, 0..) |id, i| {
+            if (id == 0) return error.UnsupportedCapability;
+            for (transition_ids[0..i]) |prior| if (prior == id) return error.UnsupportedCapability;
+            bindings[i] = .{ .transition_id = id, .curve = .linear };
+        }
+        var selected = config;
+        selected.crossfade = .{ .bindings = bindings[0..transition_ids.len] };
+        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, false, bpm, false);
+    }
+    /// Explicit offline 6/8 [3,3], quarter-note 120 BPM; never inferred by legacy constructors.
+    pub fn createSceneFixedMeterStreamCrossfadeV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: []const u64) !*OwnedStreamStageSessionV1 {
+        if (config.kind != .offline) return error.UnsupportedCapability;
+        try config.crossfade.validate();
+        if (config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
+        var bindings: [8]Binding = undefined;
+        for (transition_ids, 0..) |id, i| {
+            if (id == 0) return error.UnsupportedCapability;
+            for (transition_ids[0..i]) |prior| if (prior == id) return error.UnsupportedCapability;
+            bindings[i] = .{ .transition_id = id, .curve = .linear };
+        }
+        var selected = config;
+        selected.crossfade = .{ .bindings = bindings[0..transition_ids.len] };
+        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, false, null, true);
+    }
+    /// Fixed-timing V3 plus one bounded, resident mono 48 kHz one-shot.
+    /// This does not enable the old graph policy, Cue timing or postEvent.
+    /// Both source and target keep their four-voice reservations during fades.
+    pub fn createSceneStingerStreamCrossfadeV3(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, transition_ids: []const u64) !*OwnedStreamStageSessionV1 {
+        if (admission.voice.max_real_voices < 9 or admission.voice.max_groups < 3 or admission.voice.max_stingers < 1) return error.VoiceBudgetExceeded;
+        if (overlay.mono_48k_samples.len > admission.voice.segment_resident_limit_bytes / @sizeOf(f32)) return error.VoiceBudgetExceeded;
+        const result = try createSceneStreamCrossfadeV3(allocator, config, admission, .{ .event_id = overlay.event_id, .mono_48k_samples = overlay.mono_48k_samples }, transition_ids);
+        const owned = result.storage();
+        owned.music.?.scene_overlay = .{ .owner = owned.sample_owner, .id = overlay.event_id, .frames = @intCast(owned.samples.len) };
+        // No replay input wire exists for the independent overlay lane yet.
+        // Never certify an incomplete Music-only input stream as replayable.
+        owned.music.?.replay_unsupported = true;
+        owned.music.?.invalidateSemanticOutputV1();
+        return result;
+    }
+    /// Separate offline opt-in: the exact admitted constant-tempo V3 scene
+    /// plus one copied resident Stinger. Existing ordinary, Cue, sidechain and
+    /// Live constructors do not gain this composition implicitly.
+    pub fn createSceneConstantTempoStingerStreamCrossfadeV3(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, transition_ids: []const u64, bpm: u32) !*OwnedStreamStageSessionV1 {
+        if (admission.voice.max_real_voices < 9 or admission.voice.max_groups < 3 or admission.voice.max_stingers < 1) return error.VoiceBudgetExceeded;
+        if (overlay.mono_48k_samples.len > admission.voice.segment_resident_limit_bytes / @sizeOf(f32)) return error.VoiceBudgetExceeded;
+        // This constructor retains constant-tempo bank/provenance validation,
+        // copied bindings/sample storage, offline-only admission and one owner.
+        const result = try createSceneConstantTempoStreamCrossfadeV3(allocator, config, admission, .{ .event_id = overlay.event_id, .mono_48k_samples = overlay.mono_48k_samples }, transition_ids, bpm);
+        const owned = result.storage();
+        owned.music.?.scene_overlay = .{ .owner = owned.sample_owner, .id = overlay.event_id, .frames = @intCast(owned.samples.len) };
+        // The overlay input lane still has no complete replay wire.
+        owned.music.?.replay_unsupported = true;
+        owned.music.?.invalidateSemanticOutputV1();
+        return result;
+    }
+    /// Separate opt-in. The inner streamed bank remains flat and all existing
+    /// V3, Cue, Live and postEvent capabilities remain unchanged.
+    pub fn createSceneStingerSidechainV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, transition_ids: []const u64, sidechain: FixedSidechainConfig) !*OwnedStreamStageSessionV1 {
+        try sidechain.validate();
+        const bytes = fixed_scene_sidechain.reservation_bytes;
+        const reserved = try std.math.add(u64, bytes, 48_000 * @sizeOf(f32));
+        if (reserved > admission.voice.resident_budget_bytes or reserved > admission.platform.resident_limit_bytes) return error.VoiceBudgetExceeded;
+        const buffer = try allocator.alignedAlloc(u8, .@"16", bytes);
+        errdefer allocator.free(buffer);
+        const result = try createSceneStingerStreamCrossfadeV3(allocator, config, admission, overlay, transition_ids);
+        result.storage().music.?.scene_sidechain = .{ .config = sidechain, .buffer = buffer, .arena = std.heap.FixedBufferAllocator.init(buffer) };
+        return result;
+    }
+    /// Explicit offline composition of constant-tempo Stinger ownership and
+    /// the fixed, audible-Stinger detector graph. No legacy profile widens.
+    pub fn createSceneConstantTempoStingerSidechainV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, transition_ids: []const u64, bpm: u32, sidechain: FixedSidechainConfig) !*OwnedStreamStageSessionV1 {
+        try sidechain.validate();
+        const bytes = fixed_scene_sidechain.reservation_bytes;
+        const reserved = try std.math.add(u64, bytes, 48_000 * @sizeOf(f32));
+        if (reserved > admission.voice.resident_budget_bytes or reserved > admission.platform.resident_limit_bytes) return error.VoiceBudgetExceeded;
+        const buffer = try allocator.alignedAlloc(u8, .@"16", bytes);
+        errdefer allocator.free(buffer);
+        const result = try createSceneConstantTempoStingerStreamCrossfadeV3(allocator, config, admission, overlay, transition_ids, bpm);
+        result.storage().music.?.scene_sidechain = .{ .config = sidechain, .buffer = buffer, .arena = std.heap.FixedBufferAllocator.init(buffer) };
+        return result;
+    }
+    pub const AuthoredTimingConfigV1 = authored_timing.ConfigV1;
+    pub const AuthoredSceneOptionsV1 = struct {
+        timing: AuthoredTimingConfigV1 = .{},
+        overlay: ?OverlayInput = null,
+        fixed_sidechain: ?FixedSidechainConfig = null,
+    };
+    /// One explicit offline authored-map entry. Composition options do not
+    /// grant bank qualification; load validates the actual shared map again.
+    pub fn createSceneAuthoredTimingV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, transition_ids: []const u64, options: AuthoredSceneOptionsV1) !*OwnedStreamStageSessionV1 {
+        try options.timing.validate();
+        if (options.fixed_sidechain != null and options.overlay == null) return error.UnsupportedCapability;
+        if (options.overlay) |overlay| {
+            if (admission.voice.max_real_voices < 9 or admission.voice.max_groups < 3 or admission.voice.max_stingers < 1 or
+                overlay.mono_48k_samples.len > admission.voice.segment_resident_limit_bytes / @sizeOf(f32)) return error.VoiceBudgetExceeded;
+        }
+        var buffer: ?[]align(16) u8 = null;
+        if (options.fixed_sidechain) |fixed| {
+            try fixed.validate();
+            const bytes = fixed_scene_sidechain.reservation_bytes;
+            const reserved = try std.math.add(u64, bytes, 48_000 * @sizeOf(f32));
+            if (reserved > admission.voice.resident_budget_bytes or reserved > admission.platform.resident_limit_bytes) return error.VoiceBudgetExceeded;
+            buffer = try allocator.alignedAlloc(u8, .@"16", bytes);
+        }
+        errdefer if (buffer) |bytes| allocator.free(bytes);
+        // The non-overlay variant retains the aggregate's existing reserved
+        // SFX slot, but does not activate an overlay lane or postEvent API.
+        const input: SfxInput = if (options.overlay) |overlay| .{ .event_id = overlay.event_id, .mono_48k_samples = overlay.mono_48k_samples } else .{ .event_id = 17, .mono_48k_samples = &.{0} };
+        const result = try createSceneStreamCrossfadeV3(allocator, config, admission, input, transition_ids);
+        // Startup-only configuration: no bank/provider/Worker has been exposed.
+        const owned = result.storage();
+        owned.music.?.owned_stream_stages.?.authored_timing_config = options.timing;
+        if (options.overlay) |overlay| owned.music.?.scene_overlay = .{ .owner = owned.sample_owner, .id = overlay.event_id, .frames = @intCast(owned.samples.len) };
+        if (options.fixed_sidechain) |fixed| owned.music.?.scene_sidechain = .{ .config = fixed, .buffer = buffer.?, .arena = std.heap.FixedBufferAllocator.init(buffer.?) };
+        owned.music.?.replay_unsupported = true;
+        owned.music.?.invalidateSemanticOutputV1();
+        return result;
+    }
+    pub const FixedSidechainTests = if (@import("builtin").is_test) struct {
+        pub const Exhaust = enum { before_graph, before_route };
+        /// Exhaust only the real private allocator before the specified call.
+        /// No owner, handle, reference counter or fake scheduler result escapes.
+        pub fn exhaustAt(session: *OwnedStreamStageSessionV1, at: Exhaust) !void {
+            const entry = try session.storage().enter(.control);
+            defer entry.leave();
+            const owner = try entry.owned.liveMusic();
+            try owner.claimControlV1();
+            defer owner.control_guard.store(false, .release);
+            const graph = if (owner.scene_sidechain) |*value| value else return error.UnsupportedCapability;
+            if (owner.load_ticket != null or owner.generation != null or graph.graph != null or graph.plan != null or graph.buffer.len == 0) return error.InvalidState;
+            graph.test_exhaust = at;
+        }
+    } else struct {};
+    pub const FixedSidechainStatus = struct {
+        configured: bool,
+        install_submitted: bool,
+        installed: bool,
+        install_phase: ?api.PhaseReceipt,
+        retire_phase: ?api.PhaseReceipt,
+        retirement: ?struct { frame: u64, kind: enum { scheduled, render_shutdown } },
+        failure: ?v1.FailureV1,
+        reserved_bytes: usize,
+        graphs: usize,
+        routes: usize,
+        batches: usize,
+        graph_dsp_charged_bytes: usize,
+        graph_allocation_bytes: usize,
+        bus_metadata_bytes: usize,
+        // At most one graph lifecycle plan plus overlay begin/end. Capacity
+        // resides in the existing single ControlRuntime scheduler, not this arena.
+        max_additional_schedule_blocks: u8 = 3,
+        max_overlay_begin_commands: u8 = 2,
+    };
+    pub fn fixedSidechainStatus(self: *OwnedStreamStageSessionV1) !FixedSidechainStatus {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        const graph = owner.scene_sidechain orelse return error.UnsupportedCapability;
+        const usage: rt.bus_runtime.Usage = if (owner.control.bus_manager) |manager| manager.usage() else .{};
+        return .{ .configured = true, .install_submitted = if (graph.plan) |plan| plan.submitted and !graph.retiring else false, .installed = graph.installed, .install_phase = graph.install_phase, .retire_phase = graph.retire_phase, .retirement = graph.retirement, .failure = graph.failure, .reserved_bytes = graph.buffer.len, .graphs = usage.graphs, .routes = usage.routes, .batches = usage.batches, .graph_dsp_charged_bytes = usage.graph_dsp_charged_bytes, .graph_allocation_bytes = if (graph.graph) |handle| try (try owner.control.bus_manager.?.get(handle)).graph.allocationBytes() else 0, .bus_metadata_bytes = usage.retained_metadata_bytes };
+    }
+    pub fn triggerOverlay(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, id: u64, sync: OverlaySync) !OverlayTicket {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        const overlay = if (owner.scene_overlay) |*value| value else return error.UnsupportedCapability;
+        try owner.requireOwnedSceneStable(reference, false);
+        if (id != overlay.id) return error.InvalidArgument;
+        if (overlay.slot != null) return error.RequestInProgress;
+        const next = try std.math.add(u64, overlay.next_serial, 1);
+        const generation = owner.generation.?;
+        const ticket: OverlayTicket = .{ .binding = .{ .bank = owner.bankRef(), .binding_serial = owner.resident_binding_serial, .registry = .{ .handle = generation.registry_handle.?, .identity = .{ .build_id = buildId(generation.loaded.content_hash), .content_hash = generation.loaded.content_hash }, .generation = @enumFromInt(generation.runtime_generation) }, .transport_epoch = generation.transport.transport_epoch }, .serial = overlay.next_serial, .transport_epoch = generation.transport.transport_epoch, .device_epoch = generation.transport.device_epoch };
+        const lease = try generation.retainPolicy();
+        overlay.slot = .{ .lease = lease, .sync = sync, .result = .{ .ticket = ticket, .event_id = id } };
+        overlay.next_serial = next;
+        return ticket;
+    }
+    pub fn overlayLifetime(self: *OwnedStreamStageSessionV1, ticket: OverlayTicket) !OverlayLifetime {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        const overlay = if (owner.scene_overlay) |*value| value else return error.UnsupportedCapability;
+        const slot = if (overlay.slot) |*value| value else return error.InvalidHandle;
+        if (!std.meta.eql(slot.result.ticket, ticket)) return error.InvalidHandle;
+        return slot.result;
+    }
+    pub const OverlayFirstPrepare = struct { position: trace.schema.Position, minimum_frame: u64 };
+    /// Same accepted Position and actual planning minimum used before strictNext.
+    /// Null means that policyCommandFor has not succeeded for this ticket.
+    /// Separate from legacy OverlayLifetime so old serialized contracts are unchanged.
+    pub fn overlayFirstPrepare(self: *OwnedStreamStageSessionV1, ticket: OverlayTicket) !?OverlayFirstPrepare {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        if (owner.control.control_active.load(.acquire)) return error.ConcurrentControl;
+        if (!owner.ownedSceneCrossfadeProfile() or owner.owned_stream_stages.?.authored_timing_config == null) return error.UnsupportedCapability;
+        const overlay = if (owner.scene_overlay) |*value| value else return error.UnsupportedCapability;
+        const slot = if (overlay.slot) |*value| value else return error.InvalidHandle;
+        if (!std.meta.eql(slot.result.ticket, ticket)) return error.InvalidHandle;
+        return slot.first_prepare;
+    }
+    pub fn stopOverlay(self: *OwnedStreamStageSessionV1, ticket: OverlayTicket) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        const overlay = if (owner.scene_overlay) |*value| value else return error.UnsupportedCapability;
+        const slot = if (overlay.slot) |*value| value else return error.InvalidHandle;
+        if (!std.meta.eql(slot.result.ticket, ticket)) return error.InvalidHandle;
+        slot.stop_requested = true;
+    }
+    pub fn acknowledgeOverlay(self: *OwnedStreamStageSessionV1, ticket: OverlayTicket) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        const overlay = if (owner.scene_overlay) |*value| value else return error.UnsupportedCapability;
+        const slot = if (overlay.slot) |*value| value else return error.InvalidHandle;
+        if (!std.meta.eql(slot.result.ticket, ticket)) return error.InvalidHandle;
+        if (!slot.result.physical_drained or slot.lease != null or slot.group != null or slot.begin != null or slot.end != null) return error.DrainPending;
+        overlay.slot = null;
+    }
+    /// Explicit offline Cue-timing opt-in. Fixed-V3 and live entries keep fixed
+    /// timing; legacy V1/V2 low-level entries retain their existing contracts.
+    pub fn createSceneCueTimedStreamCrossfadeV3(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: []const u64) !*OwnedStreamStageSessionV1 {
+        try config.crossfade.validate();
+        if (config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
+        var bindings: [8]Binding = undefined;
+        for (transition_ids, 0..) |id, i| {
+            if (id == 0) return error.UnsupportedCapability;
+            for (transition_ids[0..i]) |prior| if (prior == id) return error.UnsupportedCapability;
+            bindings[i] = .{ .transition_id = id, .curve = .linear };
+        }
+        var selected = config;
+        selected.crossfade = .{ .bindings = bindings[0..transition_ids.len] };
+        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, true, null, false);
+    }
+    fn createSceneProfile(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: [4]u64, bounded_scene_layers: bool) !*OwnedStreamStageSessionV1 {
+        try config.crossfade.validate();
+        if (config.crossfade.bindings.len != 0) return error.UnsupportedCapability;
+        const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
+        var bindings: [4]Binding = undefined;
+        for (transition_ids, 0..) |id, i| {
+            if (id == 0) return error.UnsupportedCapability;
+            for (transition_ids[0..i]) |prior| if (prior == id) return error.UnsupportedCapability;
+            bindings[i] = .{ .transition_id = id, .curve = .linear };
+        }
+        var selected = config;
+        selected.crossfade = .{ .bindings = &bindings };
+        return createProfile(allocator, selected, admission, sfx, transition_ids[0], null, true, bounded_scene_layers, false);
+    }
+    fn createProfile(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, direct_transition: ?u64, selector_transition: ?u64, scene_graph: bool, bounded_scene_layers: bool, scene_graph_v3: bool) !*OwnedStreamStageSessionV1 {
+        return createProfileWithTiming(allocator, config, admission, sfx, direct_transition, selector_transition, scene_graph, bounded_scene_layers, scene_graph_v3, false, null, false);
+    }
+    fn createProfileWithTiming(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, direct_transition: ?u64, selector_transition: ?u64, scene_graph: bool, bounded_scene_layers: bool, scene_graph_v3: bool, cue_exit_timing: bool, constant_bpm: ?u32, fixed_meter_6_8: bool) !*OwnedStreamStageSessionV1 {
+        if (sfx.event_id == 0 or sfx.mono_48k_samples.len == 0 or sfx.mono_48k_samples.len > 48_000) return error.InvalidArgument;
+        for (sfx.mono_48k_samples) |sample| if (!std.math.isFinite(sample)) return error.InvalidArgument;
+        const verified = try rt.virtual_voice.admitWithPlatform(admission.platform, admission.voice);
+        if (!std.meta.eql(verified, admission) or admission.voice.sample_rate != 48_000 or admission.voice.max_real_voices < 5) return error.ProfileMismatch;
+        if (sfx.mono_48k_samples.len * @sizeOf(f32) > admission.voice.resident_budget_bytes) return error.VoiceBudgetExceeded;
+        const copied = try allocator.dupe(f32, sfx.mono_48k_samples);
+        errdefer allocator.free(copied);
+        const sample_owner = try allocator.create(rt.SampleOwner);
+        errdefer allocator.destroy(sample_owner);
+        sample_owner.* = try rt.SampleOwner.init(copied);
+        const owned = try allocator.create(OwnedStreamStageStorage);
+        errdefer allocator.destroy(owned);
+        const control = try rt.ControlRuntime.create(allocator);
+        errdefer allocator.destroy(control);
+        try control.admitVoiceCapacityForContext(config.context, admission.platform, admission.voice);
+        const session = try audio.BoundOfflineSession.create(allocator, control, 48_000, rt.channel_layout.stereo, config.quantum_frames);
+        // No users, source bindings or Music attachment have been published if
+        // the private Music constructor fails. Unexpected reverse cleanup failure
+        // is fatal, not a silently freed live route or synthetic success.
+        errdefer session.close() catch @panic("unpublished stream aggregate route cleanup failed");
+        const music = try MusicRuntime.createOwnedStreamStage(allocator, control, session, config, admission, direct_transition, selector_transition, scene_graph, bounded_scene_layers, scene_graph_v3, cue_exit_timing, constant_bpm, fixed_meter_6_8);
+        owned.* = .{
+            .allocator = allocator,
+            .control = control,
+            .session = session,
+            .music = music,
+            .control_thread = std.Thread.getCurrentId(),
+            .samples = copied,
+            .sample_owner = sample_owner,
+            .event_id = sfx.event_id,
+        };
+        return @ptrCast(owned);
+    }
+    pub fn loadPlain(self: *OwnedStreamStageSessionV1, compiled: []const u8) !v1.LoadTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).loadBank(compiled);
+    }
+    /// One initial V2 load for the explicit direct profile; no plain bootstrap
+    /// and no rebind/reload permission. The provider stays pinned until genuine
+    /// failed-load retirement or unload/close has returned every source.
+    pub fn loadDirectStreamCrossfade(self: *OwnedStreamStageSessionV1, compiled: []const u8, provider: assets.SourceProviderV2) !v1.LoadTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        if (owner.owned_stream_stages.?.direct_transition == null) return error.UnsupportedCapability;
+        return owner.loadBankWithSourcesV2(compiled, provider);
+    }
+    pub fn pollLoad(self: *OwnedStreamStageSessionV1, ticket: v1.LoadTicketV1) !v1.LoadStatusV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).pollLoad(ticket);
+    }
+    pub fn acknowledgeLoad(self: *OwnedStreamStageSessionV1, ticket: v1.LoadTicketV1) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        try (try entry.owned.liveMusic()).acknowledgeLoad(ticket);
+    }
+    pub fn bindingIdentity(self: *OwnedStreamStageSessionV1) !MusicRuntime.ResidentBindingIdentityV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).residentBindingIdentityV1();
+    }
+    pub fn prepareStream(self: *OwnedStreamStageSessionV1, previous: MusicRuntime.ResidentBindingIdentityV1, compiled: []const u8, provider: assets.SourceProviderV2) !MusicRuntime.ResidentRebindTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).prepareOwnedStreamStage(previous, compiled, provider);
+    }
+    pub fn preparePlain(self: *OwnedStreamStageSessionV1, previous: MusicRuntime.ResidentBindingIdentityV1, compiled: []const u8) !MusicRuntime.ResidentRebindTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).prepareOwnedStreamStage(previous, compiled, null);
+    }
+    pub fn pollStage(self: *OwnedStreamStageSessionV1, ticket: MusicRuntime.ResidentRebindTicketV1) !MusicRuntime.ResidentRebindResultV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).pollResidentRebindV1(ticket);
+    }
+    pub fn cancelStage(self: *OwnedStreamStageSessionV1, ticket: MusicRuntime.ResidentRebindTicketV1) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        try (try entry.owned.liveMusic()).cancelResidentRebindV1(ticket);
+    }
+    pub fn acknowledgeStage(self: *OwnedStreamStageSessionV1, ticket: MusicRuntime.ResidentRebindTicketV1) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        try (try entry.owned.liveMusic()).ackResidentRebindV1(ticket);
+    }
+    pub fn commitStopped(self: *OwnedStreamStageSessionV1, ticket: MusicRuntime.ResidentRebindTicketV1) !MusicRuntime.ResidentCommittedBindingV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        const session = try entry.owned.liveSession();
+        const boundary = try session.acquireBoundary();
+        defer session.releaseBoundary(boundary) catch @panic("owned stream boundary release failed");
+        return session.commitResidentRebindV1(boundary, owner, ticket);
+    }
+    pub fn makeReady(self: *OwnedStreamStageSessionV1, binding: MusicRuntime.ResidentCommittedBindingV1) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        if (owner.resident_rebind.ticket != null) return error.DrainPending;
+        const session = try entry.owned.liveSession();
+        const boundary = try session.acquireBoundary();
+        defer session.releaseBoundary(boundary) catch @panic("owned stream boundary release failed");
+        try session.makeResidentRebindReadyV1(boundary, owner, binding);
+    }
+    pub fn start(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, state: api.MusicStateId) !v1.RequestTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        if (owner.scene_sidechain) |graph| if (!graph.installed or graph.install_phase == null) return error.StreamNotReady;
+        if (owner.owned_stream_stages.?.direct_transition != null) {
+            try owner.claimControlV1();
+            defer owner.control_guard.store(false, .release);
+            try owner.checkBank(reference);
+            const loaded = &owner.generation.?.loaded;
+            const tables = loaded.tables;
+            const initial = if (owner.owned_stream_stages.?.scene_graph_v3) loaded.metadata.initial_state else tables.transitions[0].from;
+            if (state.value() != tables.states[initial].key.id) return error.InvalidState;
+        }
+        return owner.start(reference, state);
+    }
+    /// Resident-only Control input. A successful ticket is not an audible
+    /// switch: pollReceipt returns the genuine control_applied/rejected result.
+    pub fn setResidentContextBool(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, key: api.MusicContextId, value: bool) !v1.RequestTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        try owner.requireOwnedResidentSelectorRequest(reference);
+        return owner.submitV1(reference, .{ .set_context = .{ .key = key, .value = .{ .boolean = value } } });
+    }
+    /// Resident-only ordinary state request, not start/restart or a bank rebind.
+    /// Selection and effective audio timing remain owned by the existing planner
+    /// and actual executed/rejected receipt; no facade epoch is synthesized.
+    pub fn requestResidentState(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, state: api.MusicStateId) !v1.RequestTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        try owner.requireOwnedResidentSelectorRequest(reference);
+        // Ordinary live selection must not become a second Ready/start path.
+        if (owner.state != .playing) return error.InvalidState;
+        return owner.submitV1(reference, .{ .set_state = .{ .state = state } });
+    }
+    /// Control-applied input only: this does not choose a host-side segment or
+    /// audibly switch. Await its terminal, then requestStreamCrossfadeState.
+    pub fn setStreamCrossfadeContextBool(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, key: api.MusicContextId, value: bool) !v1.RequestTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        try owner.requireOwnedSelectorContextPlaying(reference);
+        return owner.submitV1(reference, .{ .set_context = .{ .key = key, .value = .{ .boolean = value } } });
+    }
+    /// Ordinary state request while actually Playing; never a start/restart,
+    /// context update or generic command capability. Busy remains a real
+    /// accepted/terminal request result owned by the mature crossfade engine.
+    pub fn requestStreamCrossfadeState(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, state: api.MusicStateId) !v1.RequestTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        if (owner.shutdown_requested.load(.acquire) or !owner.control.accepting.load(.acquire)) return error.RuntimeStopped;
+        try owner.checkBank(reference);
+        const stages = owner.owned_stream_stages.?;
+        if (stages.scene_graph) return error.UnsupportedCapability;
+        if (stages.direct_transition == null or !stages.current_stream or stages.loss_stopped or owner.device_event != null or owner.deviceRecoveryActive()) return error.UnsupportedCapability;
+        if (owner.load_ticket != null or owner.unloading or owner.resident_rebind.ticket != null) return error.ResidentTransactionBusy;
+        if (owner.state != .playing) return error.InvalidState;
+        const generation = owner.generation.?;
+        const tables = generation.loaded.tables;
+        const rule = tables.transitions[0];
+        const live_director = generation.director orelse return error.InvalidState;
+        if (live_director.committed_state != rule.from or state.value() != tables.states[rule.to].key.id) return error.InvalidState;
+        // Pending/in-flight are deliberately not an admission shortcut: while
+        // from is committed, the original engine owns duplicate-to Busy results.
+        return owner.submitV1(reference, .{ .set_state = .{ .state = state } });
+    }
+    pub const SceneProgress = struct {
+        state: api.MusicStateId,
+        segment: u64,
+        settled: bool,
+        window_count: u32,
+        source_incarnation: u64,
+        render_frame: u64,
+    };
+    /// Copied observation only. A later request rechecks the complete source
+    /// under Control and again at actual acceptance; this is no authority token.
+    pub fn sceneProgress(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1) !SceneProgress {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        try owner.checkBank(reference);
+        if (!owner.ownedSceneCrossfadeProfile()) return error.UnsupportedCapability;
+        var settled = true;
+        owner.requireOwnedSceneStable(reference, false) catch |err| switch (err) {
+            error.RequestInProgress, error.InvalidState, error.ResidentTransactionBusy => settled = false,
+            else => return err,
+        };
+        const generation = owner.generation.?;
+        return .{ .state = @enumFromInt(generation.loaded.tables.states[generation.director.?.committed_state].key.id), .segment = owner.rendering_segment, .settled = settled, .window_count = generation.windowCount(), .source_incarnation = owner.active_source_incarnation, .render_frame = owner.renderer.renderFrame() };
+    }
+    pub const SceneSourceObservation = struct {
+        context: u64,
+        bank: v1.BankRefV1,
+        bank_generation: u64,
+        transport_epoch: u64,
+        group: rt.GroupHandle,
+        segment: u64,
+        source_incarnation: u64,
+        frame: u64,
+        cursor: u64,
+        loop_epoch: u64,
+    };
+    /// Current Render-published source only, copied under Control ownership.
+    /// No active source is null; unavailable/inconsistent observations remain
+    /// errors. This neither predicts nor retains a cursor after source retirement.
+    pub fn sceneSourceObservation(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1) !?SceneSourceObservation {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        if (owner.control.control_active.load(.acquire)) return error.ConcurrentControl;
+        try owner.checkBank(reference);
+        if (!owner.ownedSceneCrossfadeProfile() or owner.owned_stream_stages.?.authored_timing_config == null) return error.UnsupportedCapability;
+        const group = owner.active_group orelse return null;
+        if (group.index >= owner.control.prepared_groups.len) return error.InvalidState;
+        const generation = owner.generation.?;
+        const slot = &owner.control.prepared_groups[group.index];
+        if (!slot.occupied or slot.generation != group.generation or
+            slot.prepared.generation != generation.runtime_generation or
+            slot.prepared.segment != owner.rendering_segment) return error.InvalidState;
+        const observed = try owner.control.musicVoiceObservation(group);
+        if (!observed.group.eql(group) or observed.generation != generation.runtime_generation or
+            observed.source_incarnation != owner.active_source_incarnation or
+            observed.transport_epoch != generation.transport.transport_epoch) return error.InvalidState;
+        return .{
+            .context = owner.config.context,
+            .bank = owner.bankRef(),
+            .bank_generation = observed.generation,
+            .transport_epoch = observed.transport_epoch,
+            .group = observed.group,
+            .segment = slot.prepared.segment,
+            .source_incarnation = observed.source_incarnation,
+            .frame = observed.frame,
+            .cursor = observed.cursor,
+            .loop_epoch = observed.loop_epoch,
+        };
+    }
+    pub fn requestSceneState(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, state: api.MusicStateId) !v1.RequestTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        try owner.requireOwnedSceneStable(reference, false);
+        try owner.sceneEdgeTarget(state);
+        const ticket = try owner.submitV1(reference, .{ .set_state = .{ .state = state } });
+        // Same Control guard: no consumer can see this successful enqueue
+        // without the copied source identity. Failed enqueue owns no record.
+        owner.owned_stream_stages.?.queued_scene = .{ .ticket = ticket, .source_group = owner.active_group.?, .source_state = owner.generation.?.director.?.committed_state, .source_segment = owner.rendering_segment, .source_incarnation = owner.active_source_incarnation, .target = state };
+        return ticket;
+    }
+    pub fn stop(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1) !v1.RequestTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).submitV1(reference, .{ .stop = .emergency_ramp });
+    }
+    pub fn unload(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        try (try entry.owned.liveMusic()).unloadBank(reference);
+    }
+    pub fn pollReceipt(self: *OwnedStreamStageSessionV1) !?v1.ReceiptV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).pollReceiptV1();
+    }
+    pub fn workerOne(self: *OwnedStreamStageSessionV1) !bool {
+        const entry = try self.storage().enter(.worker);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).workerOneV1();
+    }
+    pub fn controlTick(self: *OwnedStreamStageSessionV1, limit: usize) !usize {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).controlTickV1(limit);
+    }
+    pub fn renderInto(self: *OwnedStreamStageSessionV1, output: []f32, frames: u32) !void {
+        const entry = try self.storage().enter(.render);
+        defer entry.leave();
+        _ = try entry.owned.liveMusic();
+        try (try entry.owned.liveSession()).renderInto(output, frames);
+    }
+    pub fn signalLost(self: *OwnedStreamStageSessionV1) !NotifyResult {
+        const owned = self.storage();
+        try owned.enterNotifyCount();
+        defer owned.leaveCount();
+        // No ordinary TLS/reentry check: this atomic notice deliberately remains
+        // usable from a provider callback and while a boundary is held.
+        if (owned.music == null) return error.SessionClosing;
+        if (owned.music.?.scene_sidechain != null) return error.UnsupportedCapability;
+        return if ((try owned.liveSession()).signalLost()) .accepted else .coalesced;
+    }
+    pub fn serviceDeviceLoss(self: *OwnedStreamStageSessionV1, recovery_policy: api.DeviceRecoveryPolicy) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        _ = try entry.owned.liveMusic();
+        try (try entry.owned.liveSession()).serviceDeviceLoss(recovery_policy);
+    }
+    pub fn lossStatus(self: *OwnedStreamStageSessionV1) !audio.BoundOfflineSession.LossStatus {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        _ = try entry.owned.liveMusic();
+        return (try entry.owned.liveSession()).lossStatus();
+    }
+    pub fn reopen(self: *OwnedStreamStageSessionV1, epoch: u64) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        _ = try entry.owned.liveMusic();
+        try (try entry.owned.liveSession()).reopen(epoch);
+    }
+    pub fn drainShutdown(self: *OwnedStreamStageSessionV1) !void {
+        const entry = try self.storage().enter(.render);
+        defer entry.leave();
+        _ = try entry.owned.liveMusic();
+        try (try entry.owned.liveSession()).drainShutdown();
+    }
+    pub fn accounting(self: *OwnedStreamStageSessionV1) !audio.device.RuntimeAccounting {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return if (entry.owned.session) |session| try session.accountingSnapshot() else entry.owned.final_accounting orelse error.RuntimeStopped;
+    }
+    /// Fixed copied scalar/status record; no snapshot lease or internal array.
+    pub fn snapshot(self: *OwnedStreamStageSessionV1) !v1.StatusV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).snapshotV1();
+    }
+    pub fn copyTrace(self: *OwnedStreamStageSessionV1, inputs: []trace.Input, schedule: []trace.ScheduleEntry) !v1.RetainedTraceWithProvenanceV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).copyAndDrainTraceWithProvenanceV1(inputs, schedule);
+    }
+    pub fn postEvent(self: *OwnedStreamStageSessionV1, id: u64) !rt.InstanceHandle {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        if ((try entry.owned.liveMusic()).owned_stream_stages.?.direct_transition != null) return error.UnsupportedCapability;
+        const owned = entry.owned;
+        const owner = try owned.liveMusic();
+        if (id != owned.event_id) return error.InvalidArgument;
+        if (owned.sfx_instance != null) return error.ResourceLimitExceeded;
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        if ((owner.state != .ready and owner.state != .playing) or owner.device_event != null or owner.deviceRecoveryActive() or owner.shutdown_requested.load(.acquire) or owner.unloading or !owner.resident_explicit_ready or owner.generation == null or owner.resident_rebind.ticket != null or owner.load_ticket != null) return error.InvalidState;
+        const instance = try owned.control.submitNewPlay(owned.sample_owner, .{ .gain = 0.25, .pitch = 1, .pan = -1, .lowpass_hz = 24_000, .loop = true });
+        owned.sfx_instance = instance;
+        return instance;
+    }
+    pub fn stopEvent(self: *OwnedStreamStageSessionV1, instance: rt.InstanceHandle) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        _ = try entry.owned.liveMusic();
+        if (entry.owned.sfx_instance == null or !entry.owned.sfx_instance.?.eql(instance)) return error.InvalidHandle;
+        try entry.owned.control.submitStop(.{ .instance = instance, .fade_frames = 0 });
+    }
+    /// One actual host observation, without classifying unrelated Music-layer
+    /// records as SFX. Music request/phase receipts remain a separate channel.
+    pub fn pollCompletion(self: *OwnedStreamStageSessionV1) !?rt.Completion {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        _ = try entry.owned.liveMusic();
+        const completion = entry.owned.control.pollCompletion() orelse return null;
+        if (entry.owned.sfx_instance) |instance| {
+            if (completion.instance.eql(instance)) entry.owned.sfx_instance = null;
+        }
+        return completion;
+    }
+    pub fn beginShutdown(self: *OwnedStreamStageSessionV1) !void {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        try (try entry.owned.liveMusic()).shutdown();
+    }
+    pub fn shutdownStatus(self: *OwnedStreamStageSessionV1) !v1.DrainStatusV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return (try entry.owned.liveMusic()).drainStatusV1();
+    }
+    pub fn status(self: *OwnedStreamStageSessionV1) !Status {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owned = entry.owned;
+        // Facade Control entry serializes all snapshot writers. Render only
+        // reads these immutable voice inventories and never releases owners.
+        var sample_snapshot_pins: u32 = 0;
+        for (&owned.control.snapshots) |*slot| {
+            for (slot.snapshot.voices[0..slot.snapshot.voice_count]) |voice| {
+                if (voice.owner == owned.sample_owner) sample_snapshot_pins += 1;
+            }
+        }
+        return .{
+            .music_destroyed = owned.music == null,
+            .shutdown_requested = if (owned.music) |owner| owner.shutdown_requested.load(.acquire) else true,
+            .frame = if (owned.session) |session| session.renderer().renderFrame() else owned.final_frame,
+            .render_calls = if (owned.session) |session| session.renderer().callObservation().sequence else owned.final_calls,
+            .render_calls_exhausted = if (owned.session) |session| session.renderer().callObservation().exhausted else owned.final_calls_exhausted,
+            .binding = if (owned.music) |owner| try owner.residentRebindStatusV1() else null,
+            .sfx_instance = owned.sfx_instance,
+            .sfx_credit_held = owned.sfx_instance != null,
+            .sample_references = owned.sample_owner.referenceCount(),
+            .sample_snapshot_pins = sample_snapshot_pins,
+            .overlay_occupied = if (owned.music) |owner| if (owner.scene_overlay) |overlay| overlay.slot != null else false else false,
+            .overlay_physical_drained = if (owned.music) |owner| if (owner.scene_overlay) |overlay| if (overlay.slot) |slot| slot.result.physical_drained else true else true else true,
+            .host_completion_loss = try owned.control.readHostCompletionLossV1(),
+        };
+    }
+    pub fn memoryUsage(self: *OwnedStreamStageSessionV1) !Memory {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        return .{ .owner = try (try entry.owned.liveMusic()).memoryUsageV1(), .facade_storage_bytes = @sizeOf(OwnedStreamStageStorage), .sfx_pcm_bytes = entry.owned.samples.len * @sizeOf(f32), .sfx_owner_bytes = @sizeOf(rt.SampleOwner) };
+    }
+    pub fn close(self: *OwnedStreamStageSessionV1) !CloseReport {
+        const owned = self.storage();
+        if (std.Thread.getCurrentId() != owned.control_thread) return error.WrongThread;
+        if (owned_stream_active_entry) return error.ConcurrentControl;
+        if (!owned.finalizing) {
+            if (owned.calls.cmpxchgStrong(0, OwnedStreamStageStorage.closing, .acq_rel, .acquire) != null) return error.DrainPending;
+        } else if (owned.calls.load(.acquire) != OwnedStreamStageStorage.closing) return error.InvalidState;
+        var freed = false;
+        // A reversible preflight failure reopens progress and receipt polling.
+        // Once actual teardown begins, keep final closing sealed on failure;
+        // only this same-thread close may retry the still-live object ledger.
+        defer if (!freed and !owned.finalizing) owned.calls.store(0, .release);
+        owned_stream_active_entry = true;
+        defer owned_stream_active_entry = false;
+        if (!owned.finalizing) {
+            try owned.validateFinalization();
+            if (owned.session) |session| {
+                // Atomic acceptance is not yet the actual loss fence/ack.
+                if ((try session.lossStatus()).pending) return error.DrainPending;
+                const observation = try session.accountingSnapshot();
+                if (observation.pending_frames != 0) return error.PendingPcm;
+                owned.final_accounting = observation;
+                owned.final_frame = session.renderer().renderFrame();
+                const calls = session.renderer().callObservation();
+                owned.final_calls = calls.sequence;
+                owned.final_calls_exhausted = calls.exhausted;
+            }
+            owned.finalizing = true;
+        }
+        if (owned.music) |owner| {
+            if (owner.load_ticket != null or owner.resident_rebind.ticket != null or owner.resident_rebind.candidate != null or owner.resident_rebind.reservation != null or owner.generation != null or owner.device_event != null or owner.deviceRecoveryActive()) return error.DrainPending;
+            // destroyQuiescent enforces shutdown, result credit and actual
+            // provider/generation retirement. Success is the only lifetime edge.
+            owned.shutdown_report = try owner.destroyQuiescent();
+            owned.music = null;
+        }
+        if (owned.session) |session| {
+            try session.close();
+            owned.session = null; // only after actual successful close
+        }
+        // A retained unexpected pin is diagnosed with all remaining SFX/control
+        // allocations still alive. No engine operation touches a freed session.
+        owned.sample_owner.retire();
+        if (!owned.sample_owner.canDestroy()) return error.DrainPending;
+        const report: CloseReport = .{ .shutdown = owned.shutdown_report.?, .host_completion_loss = try owned.control.readHostCompletionLossV1() };
+        const allocator = owned.allocator;
+        allocator.free(owned.samples);
+        allocator.destroy(owned.sample_owner);
+        allocator.destroy(owned.control);
+        freed = true;
+        allocator.destroy(owned);
+        return report;
+    }
+};
+
+const OwnedStreamStageStorage = struct {
+    allocator: std.mem.Allocator,
+    control: *rt.ControlRuntime,
+    session: ?*audio.BoundOfflineSession,
+    music: ?*MusicRuntime,
+    control_thread: std.Thread.Id,
+    worker_thread: std.atomic.Value(u64) = .init(0),
+    render_thread: std.atomic.Value(u64) = .init(0),
+    calls: std.atomic.Value(u32) = .init(0),
+    samples: []f32,
+    sample_owner: *rt.SampleOwner,
+    event_id: u64,
+    sfx_instance: ?rt.InstanceHandle = null,
+    shutdown_report: ?ShutdownReport = null,
+    final_accounting: ?audio.device.RuntimeAccounting = null,
+    finalizing: bool = false,
+    final_frame: u64 = 0,
+    final_calls: u64 = 0,
+    final_calls_exhausted: bool = false,
+
+    const closing: u32 = 1 << 31;
+    const Role = enum { control, worker, render };
+    const Entry = struct {
+        owned: *OwnedStreamStageStorage,
+        fn leave(self: Entry) void {
+            owned_stream_active_entry = false;
+            self.owned.leaveCount();
+        }
+    };
+    fn enterCount(self: *OwnedStreamStageStorage) !void {
+        var current = self.calls.load(.acquire);
+        for (0..64) |_| {
+            if (current & closing != 0) return error.DrainPending;
+            if (current == closing - 1) return error.ResourceLimitExceeded;
+            if (self.calls.cmpxchgWeak(current, current + 1, .acq_rel, .acquire)) |actual| current = actual else return;
+        }
+        return error.ConcurrentControl;
+    }
+    // Notification is loss-preserving while admission remains open. This retry
+    // is lock-free, NOT wait-free, and has no finite per-call latency guarantee.
+    // Only actual final-close admission rejects it; ordinary-entry CAS pressure
+    // cannot silently turn a loss into an unretained/coalesced notification.
+    fn enterNotifyCount(self: *OwnedStreamStageStorage) !void {
+        var current = self.calls.load(.acquire);
+        while (true) {
+            if (current & closing != 0) return error.SessionClosing;
+            if (current == closing - 1) {
+                std.atomic.spinLoopHint();
+                current = self.calls.load(.acquire);
+                continue;
+            }
+            if (self.calls.cmpxchgWeak(current, current + 1, .acq_rel, .acquire)) |actual| current = actual else return;
+        }
+    }
+    fn leaveCount(self: *OwnedStreamStageStorage) void {
+        const old = self.calls.fetchSub(1, .release);
+        if (old == 0 or old & closing != 0) @panic("stream facade entry underflow");
+    }
+    fn claimThread(slot: *std.atomic.Value(u64)) !void {
+        const actual = try std.math.add(u64, @intCast(std.Thread.getCurrentId()), 1);
+        const previous = slot.cmpxchgStrong(0, actual, .acq_rel, .acquire) orelse actual;
+        if (previous != actual) return error.WrongThread;
+    }
+    fn enter(self: *OwnedStreamStageStorage, role: Role) !Entry {
+        if (owned_stream_active_entry) return error.ConcurrentControl;
+        try self.enterCount();
+        errdefer self.leaveCount();
+        switch (role) {
+            .control => if (std.Thread.getCurrentId() != self.control_thread) return error.WrongThread,
+            .worker => try claimThread(&self.worker_thread),
+            .render => try claimThread(&self.render_thread),
+        }
+        owned_stream_active_entry = true;
+        return .{ .owned = self };
+    }
+    // Called only after exact facade zero->closing exclusion. This is a
+    // non-mutating gate, not authority to synthesize any missing retirement.
+    fn validateFinalization(self: *OwnedStreamStageStorage) !void {
+        if (self.sfx_instance != null) return error.DrainPending;
+        if (self.music) |music| if (music.scene_sidechain) |graph| if (graph.graph != null or graph.plan != null or graph.buffer.len != 0) return error.DrainPending;
+        if (self.music) |music| if (music.scene_overlay) |overlay| if (overlay.slot != null) return error.DrainPending;
+        const owner = self.music orelse return error.InvalidState;
+        if (!owner.shutdown_requested.load(.acquire)) return error.InvalidState;
+        if (owner.load_ticket != null or owner.resident_rebind.ticket != null or owner.resident_rebind.candidate != null or owner.resident_rebind.reservation != null or owner.generation != null or owner.device_event != null or owner.deviceRecoveryActive()) return error.DrainPending;
+        if (owner.active_producers.load(.acquire) != 0 or owner.ingress.occupied.load(.acquire) != 0 or owner.pending != null or owner.in_flight != null or owner.interruption != null) return error.DrainPending;
+        // Music request receipts have independent credits from host completions.
+        if (owner.ingress.receipt_head.load(.acquire) != owner.ingress.receipt_tail.load(.acquire) or owner.ingress.credits.load(.acquire) != owner.config_v1.capacity.receipt_slots) return error.DrainPending;
+        if (owner.generations.count() != 0 or owner.worker_generation.load(.acquire) != null or owner.outgoing_generation.load(.acquire) != null or owner.worker_guard.load(.acquire) or owner.control_torn_down) return error.DrainPending;
+        for (owner.retired_groups) |group| if (group != null) return error.DrainPending;
+        for (&owner.snapshots) |*slot| if (slot.readers.load(.acquire) != 0) return error.DrainPending;
+        const control = self.control;
+        try control.drainStatus();
+        if (control.reported_completions.read_position.load(.acquire) != control.reported_completions.write_position.load(.acquire)) return error.DrainPending;
+        if (control.layer_manager != null or control.graph_clock_manager != null or control.source_continuity_manager != null or control.bus_manager != null or control.readiness_binding != null or control.control_frontier_binding != null or control.stream_acceptance_binding != null or control.render_causal_attached) return error.DrainPending;
+        for (&control.scheduled.slots) |*slot| if (slot.state.load(.acquire) != .free) return error.DrainPending;
+        for (&control.scheduled.intents) |*intent| if (intent.state.load(.acquire) != 0) return error.DrainPending;
+        for (&control.scheduled.plans) |*plan| if (plan.active) return error.DrainPending;
+        for (&control.prepared_groups) |*group| if (group.occupied) return error.DrainPending;
+        // Old, unborrowed SFX snapshots can legitimately retain the private
+        // sample. Original Control.destroy returns these exact intrinsic pins;
+        // no unknown owner, streaming token or Music generation credit may hide.
+        var owned_snapshot_pins: u64 = 0;
+        for (&control.snapshots) |*slot| {
+            if (slot.readers.load(.acquire) != 0 or slot.credit_phase != .idle) return error.DrainPending;
+            for (slot.generation_credits) |credit| if (credit != null) return error.DrainPending;
+            for (slot.snapshot.voices[0..slot.snapshot.voice_count]) |voice| {
+                if (voice.owner != self.sample_owner or voice.custody != null or voice.owner.stream_token) return error.DrainPending;
+                owned_snapshot_pins = try std.math.add(u64, owned_snapshot_pins, 1);
+            }
+        }
+        if (control.counters.snapshot_pins.load(.acquire) != owned_snapshot_pins) return error.DrainPending;
+        for (&control.layer_changes) |*change| if ((change.occupied and change.tracked) or change.returned != null) return error.DrainPending;
+        const custody = if (owner.service_custody) |*value| value else return error.InvalidState;
+        const service = custody.service;
+        if (custody.generation_leases != 0 or owner.owned_streaming != service or owner.worker_streaming.load(.acquire) != service or control.streaming_service != service or !service.runtime_attached) return error.DrainPending;
+        if (service.readiness_attached or service.prerequisite_order != null or service.live_semantic_hooks != null or service.readiness_supply_sink != null or service.readiness_lifecycle_sink != null or service.replay_mode or service.worker_busy.load(.acquire) or service.publication_head.load(.acquire) != service.publication_tail.load(.acquire)) return error.DrainPending;
+        for (service.slots) |*slot| if (slot.occupied) return error.DrainPending;
+        for (service.jobs) |*job| if (job.state.load(.acquire) != .free) return error.DrainPending;
+        if (service.free_stream_count != service.slots.len or service.free_job_count != service.jobs.len) return error.DrainPending;
+    }
+    fn liveSession(self: *OwnedStreamStageStorage) !*audio.BoundOfflineSession {
+        return self.session orelse error.RuntimeStopped;
+    }
+    fn liveMusic(self: *OwnedStreamStageStorage) !*MusicRuntime {
+        return self.music orelse error.RuntimeStopped;
+    }
+};
+
+// Embedded in the one MusicRuntime. The facade keeps owner alive through actual
+// Control teardown; the lease pins the loaded generation until physical drain.
+const SceneOverlay = struct {
+    owner: *rt.SampleOwner,
+    id: u64,
+    frames: u64,
+    next_serial: u64 = 1,
+    music_stop_ticket: ?v1.RequestTicketV1 = null,
+    music_stop_phase: ?api.PhaseReceipt = null,
+    slot: ?struct {
+        lease: ?assets.PolicyGenerationLease,
+        sync: OwnedStreamStageSessionV1.OverlaySync,
+        result: OwnedStreamStageSessionV1.OverlayLifetime,
+        first_prepare: ?OwnedStreamStageSessionV1.OverlayFirstPrepare = null,
+        stop_requested: bool = false,
+        group: ?rt.GroupHandle = null,
+        begin: ?policy.Plan = null,
+        end: ?policy.Plan = null,
+    } = null,
+};
+
+const fixed_scene_sidechain = @import("fixed_scene_sidechain.zig");
+const SceneSidechain = struct {
+    config: fixed_scene_sidechain.Config,
+    test_exhaust: if (@import("builtin").is_test) ?OwnedStreamStageSessionV1.FixedSidechainTests.Exhaust else void = if (@import("builtin").is_test) null else {},
+    buffer: []align(16) u8,
+    arena: std.heap.FixedBufferAllocator,
+    graph: ?rt.bus_runtime.Handle = null,
+    route: ?rt.bus_runtime.RouteHandle = null,
+    plan: ?policy.Plan = null,
+    retiring: bool = false,
+    retire_failed: bool = false,
+    retirement: @FieldType(OwnedStreamStageSessionV1.FixedSidechainStatus, "retirement") = null,
+    manager_owned: bool = false,
+    installed: bool = false,
+    install_phase: ?api.PhaseReceipt = null,
+    retire_phase: ?api.PhaseReceipt = null,
+    failure: ?v1.FailureV1 = null,
+};

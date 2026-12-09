@@ -1,0 +1,48 @@
+.{
+    .schema_version = 1,
+    .task_id = "TASK-018",
+    .modules = .{ .{
+        .name = "sme-author-workspace",
+        .root_source_file = "tools/sme_authoring/workspace/root.zig",
+        .imports = .{
+            .{ .name = "sme-author-project", .module = "sme-author-project" },
+            .{ .name = "sme-author-pipeline", .module = "sme-author-pipeline" },
+        },
+    }, .{
+        .name = "sme-author-app",
+        .root_source_file = "tools/sme_authoring/app/root.zig",
+        .imports = .{
+            .{ .name = "sme-author-source-edit", .module = "sme-author-source-edit" },
+            .{ .name = "sme-author-live-owner", .module = "sme-author-live-owner" },
+            .{ .name = "sme-author-workspace", .module = "sme-author-workspace" },
+            .{ .name = "sme-ui", .module = "sme-ui" },
+            .{ .name = "sme-author-preview-v1", .module = "sme-author-preview-v1" },
+            .{ .name = "sme-bank", .module = "sme-bank" },
+        },
+    }, .{
+        .name = "sme-author-app-host",
+        .root_source_file = "tools/sme_authoring/app/gpu_host.zig",
+        .imports = .{
+            .{ .name = "sme-author-app", .module = "sme-author-app" },
+            .{ .name = "sme-ui", .module = "sme-ui" },
+            .{ .name = "sme-ui-renderer", .module = "sme-ui-renderer" },
+            .{ .name = "sme-ui-platform", .module = "sme-ui-platform" },
+            .{ .name = "gpu_adapter", .module = "sme-gpu" },
+        },
+    } },
+    .targets = .{.{
+        .name = "sme-authoring-build",
+        .root_source_file = "tools/sme_authoring/app/main.zig",
+        .kind = .static_library,
+        .install = true,
+        .imports = .{
+            .{ .name = "sme-author-app", .module = "sme-author-app" },
+            .{ .name = "sme-author-workspace", .module = "sme-author-workspace" },
+            .{ .name = "sme-author-app-host", .module = "sme-author-app-host" },
+            .{ .name = "sme-ui", .module = "sme-ui" },
+            .{ .name = "sme-ui-renderer", .module = "sme-ui-renderer" },
+            .{ .name = "gpu_adapter", .module = "sme-gpu" },
+        },
+    }},
+    .checks = .{ .{ .name = "sme-author-live-panel-test", .tests = .{"tests/sme/author_live_panel_test.zig"} }, .{ .name = "sme-author-stream-publish-test", .tests = .{"tests/sme/author_stream_publish_test.zig"} }, .{ .name = "sme-author-resident-publish-test", .tests = .{"tests/sme/author_resident_publish_test.zig"} }, .{ .name = "sme-author-resident-state-controls-test", .tests = .{"tests/sme/author_resident_state_controls_test.zig"} }, .{ .name = "sme-author-typed-field-controls-test", .tests = .{"tests/sme/author_typed_field_controls_test.zig"} }, .{ .name = "sme-author-layer-field-controls-test", .tests = .{"tests/sme/author_layer_field_controls_test.zig"} }, .{ .name = "sme-author-profile-controls-test", .tests = .{"tests/sme/author_profile_controls_test.zig"} }, .{ .name = "sme-author-preview-config-test", .tests = .{"tests/sme/author_preview_config_test.zig"} }, .{ .name = "sme-author-app-preview-test", .tests = .{"tests/sme/author_app_preview_test.zig"} }, .{ .name = "sme-author-app-inspector-ui-test", .tests = .{"tests/sme/author_app_inspector_ui_test.zig"} }, .{ .name = "sme-author-app-compiled-view-test", .tests = .{"tests/sme/author_app_compiled_view_test.zig"} }, .{ .name = "sme-author-app-inspector-test", .tests = .{"tests/sme/author_app_inspector_test.zig"} }, .{ .name = "sme-author-app-recovery-test", .tests = .{"tests/sme/author_app_recovery_test.zig"} }, .{ .name = "sme-author-frame-pressure-test", .tests = .{"tests/sme/author_frame_pressure_test.zig"} }, .{ .name = "sme-author-frame-capacity-independent-test", .tests = .{"tests/sme/author_frame_capacity_independent_test.zig"} }, .{ .name = "sme-author-fault-recovery-test", .tests = .{"tests/sme/author_fault_recovery_test.zig"} }, .{ .name = "sme-author-glyph-recovery-test", .tests = .{"tests/sme/author_glyph_recovery_test.zig"} }, .{ .name = "sme-author-app-independent-test", .tests = .{"tests/sme/author_app_independent_test.zig"} }, .{ .name = "sme-author-frame-independent-test", .tests = .{"tests/sme/author_frame_independent_test.zig"} }, .{ .name = "sme-author-app-test", .tests = .{"tests/sme/author_app_test.zig"} }, .{ .name = "sme-author-workspace-test", .tests = .{"tests/sme/author_workspace_test.zig"} } },
+}

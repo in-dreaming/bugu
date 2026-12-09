@@ -1,0 +1,290 @@
+//! Bounded offline composition lifecycle tests. No device/performance claim.
+//! PCM qualification is intentionally separate from these custody receipts.
+const std = @import("std");
+const c = @import("sme-owned-scene-cycle-connected");
+const f = c.f;
+const Host = c.Host;
+const t = std.testing;
+const pair = [_]f.GraphEdge{ .{ .from = 0, .to = 1 }, .{ .from = 1, .to = 0 } };
+fn spec(bpm: u32) f.GraphSpec {
+    return .{ .counts = &.{ 4, 4 }, .edges = &pair, .constant_bpm = bpm };
+}
+fn finish(host: *Host, done: *bool) !void {
+    try host.finish(); // actual Worker join, close/unbind, zero lease/instance
+    done.* = true;
+}
+fn waitOverlay(host: *Host, ticket: f.Session.OverlayTicket) !f.Session.OverlayLifetime {
+    for (0..800) |_| {
+        const result = try host.session.overlayLifetime(ticket);
+        if (result.physical_drained) return result;
+        try host.step();
+    }
+    return error.OverlayDidNotActuallyDrain;
+}
+fn ack(host: *Host, ticket: f.Session.OverlayTicket) !void {
+    try host.session.acknowledgeOverlay(ticket);
+    host.overlay_ticket = null;
+    try t.expectError(error.InvalidHandle, host.session.overlayLifetime(ticket));
+    try t.expectError(error.InvalidHandle, host.session.acknowledgeOverlay(ticket));
+}
+fn stopUnload(host: *Host) !void {
+    const stop = try host.session.stop(host.bank.?);
+    try t.expect((try host.wait(stop)) == .executed);
+    try host.stopped();
+    // A successful unload request reports DrainPending while the real Worker
+    // still owns provider handles. Observe their actual close/unbind below.
+    host.session.unload(host.bank.?) catch |err| if (err != error.DrainPending) return err;
+    for (0..96) |_| {
+        if (host.actual.counts.live == 0 and host.actual.counts.closed == 16 and host.actual.counts.unbound == 1) break;
+        try host.step();
+    } else return error.SourcesNotActuallyReturned;
+    try t.expectEqual(@as(usize, 16), host.actual.counts.opened);
+    try t.expectEqual(@as(usize, 16), host.actual.counts.closed);
+    try t.expectEqual(@as(usize, 0), host.actual.counts.live);
+    try host.provider.inner.expectReturned();
+}
+fn overlayAdmission(bytes: []const u8) !f.rt.virtual_voice.Admission {
+    const original = try f.base.admissionFromBank(f.a, bytes);
+    var voice = original.voice;
+    voice.max_real_voices = 9;
+    voice.max_groups = 3;
+    voice.max_stingers = 1;
+    return f.rt.virtual_voice.admitWithPlatform(original.platform, voice);
+}
+
+test "constant Stinger sidechain all five BPM constructors reserve without installing" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const samples = [_]f32{0.25};
+    for ([_]u32{ 120, 125, 128, 144, 150 }) |bpm| {
+        const host = try Host.createGraphConstantSidechain(spec(bpm), .{ .event_id = f.h.event_id, .mono_48k_samples = &samples }, .{});
+        var done = false;
+        defer if (!done) host.cleanup();
+        const before = try host.session.fixedSidechainStatus();
+        try t.expect(before.configured and !before.installed and !before.install_submitted and before.install_phase == null);
+        try t.expect(before.reserved_bytes > 0);
+        try t.expectEqual(@as(usize, 0), before.graphs + before.routes + before.batches);
+        try finish(host, &done);
+    }
+}
+
+test "constant Stinger sidechain 128 and 150 nine voices Stop restart and actual graph retirement" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const samples: [48000]f32 = @splat(0.125);
+    for ([_]u32{ 128, 150 }, [_]u64{ 90000, 76800 }) |bpm, bar| {
+        const host = try Host.createGraphConstantSidechain(spec(bpm), .{ .event_id = f.h.event_id, .mono_48k_samples = &samples }, .{});
+        var done = false;
+        defer if (!done) host.cleanup();
+        try host.load();
+        const installed = try host.session.fixedSidechainStatus();
+        try t.expect(installed.installed and installed.install_phase.?.outcome == .executed);
+        const start = try host.start();
+        _ = try host.settled();
+        try t.expect(start.effective_frame > installed.install_phase.?.effective_frame);
+        try host.renderTo(start.effective_frame + bar - 16000);
+        const submitted = host.frames;
+        const overlay = try host.session.triggerOverlay(host.bank.?, f.h.event_id, .immediate);
+        host.overlay_ticket = overlay;
+        // Accept the overlay before requesting the transition, never inside it.
+        try host.tick();
+        const accepted = try host.session.overlayLifetime(overlay);
+        try t.expect(accepted.accepted != null);
+        const edge = try host.session.requestSceneState(host.bank.?, f.graphState(1));
+        const target = try host.wait(edge);
+        try t.expect(target == .executed);
+        try t.expectEqual(start.effective_frame + bar, target.executed.effective_frame);
+        _ = try host.settled();
+        const life = try waitOverlay(host, overlay);
+        try t.expect(life.physical_drained and life.preparation_failure == null);
+        try t.expectEqual(submitted, life.accepted.?.accepted_control_frame);
+        try t.expectEqual(.executed, life.start_phase.?.outcome);
+        try t.expectEqual(submitted + 128, life.start_phase.?.effective_frame);
+        try t.expect(life.start_phase.?.effective_frame < target.executed.effective_frame);
+        try t.expectEqual(.natural, life.terminal.?.reason);
+        try t.expectEqual(life.start_phase.?.effective_frame + samples.len, life.terminal.?.boundary_frame);
+        try t.expect(life.terminal.?.boundary_frame > target.executed.effective_frame + 6000);
+        try t.expectEqual(@as(u32, 9), host.peak_instances);
+        try t.expectEqual(@as(u32, 8), host.peak_windows);
+        try ack(host, overlay);
+        const stop = try host.session.stop(host.bank.?);
+        try t.expect((try host.wait(stop)) == .executed);
+        try host.stopped();
+        const idle = try host.session.fixedSidechainStatus();
+        try t.expect(idle.installed and idle.graphs == 1 and idle.routes == 1 and idle.reserved_bytes == installed.reserved_bytes);
+        try t.expectEqualDeep(installed.install_phase, idle.install_phase);
+        _ = try host.start();
+        _ = try host.settled();
+        try t.expectEqualDeep(installed.install_phase, (try host.session.fixedSidechainStatus()).install_phase);
+        try stopUnload(host);
+        for (0..64) |_| {
+            if ((try host.session.fixedSidechainStatus()).reserved_bytes == 0) break;
+            try host.step();
+        } else return error.SidechainNotActuallyReleased;
+        const retired = try host.session.fixedSidechainStatus();
+        try t.expect(!retired.installed);
+        try t.expectEqual(@as(usize, 0), retired.graph_dsp_charged_bytes);
+        try t.expectEqual(@as(usize, 0), retired.graphs + retired.routes + retired.batches + retired.reserved_bytes);
+        try t.expectEqual(.executed, retired.retire_phase.?.outcome);
+        try t.expectEqual(.scheduled, retired.retirement.?.kind);
+        try t.expectEqual(retired.retire_phase.?.effective_frame, retired.retirement.?.frame);
+        try finish(host, &done);
+    }
+}
+
+test "constant Stinger sidechain rejects invalid gain voice and resident budget and live mode" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const bytes = try f.buildGraph(spec(128));
+    defer f.a.free(bytes);
+    const admission = try overlayAdmission(bytes);
+    const samples = [_]f32{0.25};
+    const input: f.Session.OverlayInput = .{ .event_id = f.h.event_id, .mono_48k_samples = &samples };
+    const ids = [_]u64{ f.graphTransition(0), f.graphTransition(1) };
+    for ([_]i8{ -61, 1 }) |gain| try t.expectError(error.InvalidArgument, f.Session.createSceneConstantTempoStingerSidechainV1(f.a, f.config, admission, input, &ids, 128, .{ .music_gain_db = gain }));
+    for (0..3) |i| {
+        var voice = admission.voice;
+        switch (i) {
+            0 => voice.max_real_voices = 8,
+            1 => voice.max_groups = 2,
+            2 => voice.max_stingers = 0,
+            else => unreachable,
+        }
+        const less = try f.rt.virtual_voice.admitWithPlatform(admission.platform, voice);
+        try t.expectError(error.VoiceBudgetExceeded, f.Session.createSceneConstantTempoStingerSidechainV1(f.a, f.config, less, input, &ids, 128, .{}));
+    }
+    var less = admission;
+    less.voice.resident_budget_bytes = 0;
+    try t.expectError(error.VoiceBudgetExceeded, f.Session.createSceneConstantTempoStingerSidechainV1(f.a, f.config, less, input, &ids, 128, .{}));
+    for ([_]@TypeOf(f.config.kind){ .shipping_game, .authoring, .debug }) |kind| {
+        var live = f.config;
+        live.kind = kind;
+        try t.expectError(error.UnsupportedCapability, f.Session.createSceneConstantTempoStingerSidechainV1(f.a, live, admission, input, &ids, 128, .{}));
+    }
+    for ([_]u32{ 0, 119, 121, 151 }) |bpm| try t.expectError(error.UnsupportedCapability, f.Session.createSceneConstantTempoStingerSidechainV1(f.a, f.config, admission, input, &ids, bpm, .{}));
+}
+
+test "constant Stinger sidechain owner returns its whole reservation after actual preparation OOM" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const samples: [64]f32 = @splat(0.5);
+    for ([_]f.Session.FixedSidechainTests.Exhaust{ .before_graph, .before_route }) |point| {
+        const host = try Host.createGraphConstantSidechain(spec(128), .{ .event_id = f.h.event_id, .mono_48k_samples = &samples }, .{});
+        var finished = false;
+        defer if (!finished) host.cleanup();
+        const reserved = (try host.session.fixedSidechainStatus()).reserved_bytes;
+        const initial_memory = try host.session.memoryUsage();
+        try t.expect(reserved > 0 and initial_memory.owner.control_state_bytes >= reserved);
+        try f.Session.FixedSidechainTests.exhaustAt(host.session, point);
+        const load = try host.session.loadDirectStreamCrossfade(host.bytes, host.provider.api());
+        host.load_ticket = load;
+        for (0..64) |_| {
+            _ = try host.worker.one();
+            try host.tick();
+            if ((try host.session.fixedSidechainStatus()).failure != null) break;
+        } else return error.ExpectedRealAllocatorFailure;
+        const failure = try host.session.fixedSidechainStatus();
+        try t.expectEqual(.out_of_memory, failure.failure.?);
+        try t.expect(failure.install_phase == null and !failure.installed);
+        try t.expectEqual(@as(usize, if (point == .before_route) 1 else 0), failure.graphs);
+        try t.expectEqual(@as(usize, 0), failure.routes);
+        try t.expect((try host.session.pollLoad(load)) == .failed);
+        try host.session.acknowledgeLoad(load);
+        host.load_ticket = null;
+        try host.session.beginShutdown();
+        for (0..96) |_| {
+            const status = try host.session.status();
+            if ((try host.session.fixedSidechainStatus()).reserved_bytes == 0 and status.binding != null and status.binding.?.current == null and host.actual.counts.live == 0) break;
+            try host.step();
+        } else return error.FailedGraphOwnerDidNotDrain;
+        const after = try host.session.fixedSidechainStatus();
+        try t.expectEqual(@as(usize, 0), after.graphs + after.routes + after.batches + after.reserved_bytes);
+        try t.expect(after.install_phase == null and after.retirement == null);
+        // Count the backing allocation once, not again for nested graph/manager
+        // objects. Once generation custody is gone the original control ledger
+        // differs by exactly this reservation, before final owner destruction.
+        const final_memory = try host.session.memoryUsage();
+        try t.expectEqual(initial_memory.owner.control_state_bytes - reserved, final_memory.owner.control_state_bytes);
+        try finish(host, &finished);
+    }
+}
+
+test "constant Stinger original entry has no implicit sidechain graph" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const samples = [_]f32{0.25};
+    const host = try Host.createGraphConstantOverlay(spec(128), .{ .event_id = f.h.event_id, .mono_48k_samples = &samples });
+    var done = false;
+    defer if (!done) host.cleanup();
+    try t.expectError(error.UnsupportedCapability, host.session.fixedSidechainStatus());
+    try finish(host, &done);
+}
+
+// No foreign-manager test is claimed: the public opaque Session has no legal
+// injection API and its existing test seam only exhausts its own allocator.
+test "constant Stinger sidechain prepared future overlay cancellation retains installed idle graph" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const samples: [1024]f32 = @splat(0.5);
+    const host = try Host.createGraphConstantSidechain(spec(128), .{ .event_id = f.h.event_id, .mono_48k_samples = &samples }, .{});
+    var done = false;
+    defer if (!done) host.cleanup();
+    try host.load();
+    const start = try host.start();
+    _ = try host.settled();
+    const installed = try host.session.fixedSidechainStatus();
+    const overlay = try host.session.triggerOverlay(host.bank.?, f.h.event_id, .next_bar);
+    host.overlay_ticket = overlay;
+    try host.tick();
+    try host.step(); // Actual scheduler acquisition, not a fabricated ready flag.
+    const prepared = try host.session.overlayLifetime(overlay);
+    try t.expect(prepared.accepted != null and prepared.start_phase == null);
+    try t.expectEqual(.admitted, prepared.scheduler_admission.?.disposition);
+    try t.expect(host.frames < start.effective_frame + 90000);
+    try host.session.stopOverlay(overlay);
+    const cancelled = try waitOverlay(host, overlay);
+    try t.expect(cancelled.physical_drained and cancelled.start_phase == null and cancelled.terminal == null);
+    try t.expectEqual(.cancelled, cancelled.preparation_failure.?);
+    try t.expectEqual(.cancelled, cancelled.scheduler_terminal.?);
+    const receipt = cancelled.cancellation_receipt.?;
+    try t.expectEqual(.admitted, receipt.admission.disposition);
+    try t.expectEqual(.cancel_effective, receipt.receipt.kind);
+    try t.expectEqual(.all_unexecuted, receipt.receipt.cancellation_scope);
+    try t.expectEqual(@as(u32, 0), receipt.receipt.executed_prefix_count);
+    try t.expectEqual(@as(u32, 1), receipt.receipt.cancelled_suffix_count);
+    try t.expectEqualDeep(cancelled.block_cancellation.?, receipt.receipt);
+    try ack(host, overlay);
+    const idle = try host.session.fixedSidechainStatus();
+    try t.expect(idle.installed and idle.graphs == 1 and idle.routes == 1);
+    try t.expectEqual(installed.reserved_bytes, idle.reserved_bytes);
+    try t.expectEqualDeep(installed.install_phase, idle.install_phase);
+    try t.expect(idle.retirement == null and idle.retire_phase == null);
+    try finish(host, &done);
+}
+
+test "constant Stinger sidechain installed graph render shutdown releases real route and charges" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const samples: [1024]f32 = @splat(0.5);
+    const host = try Host.createGraphConstantSidechain(spec(150), .{ .event_id = f.h.event_id, .mono_48k_samples = &samples }, .{});
+    var done = false;
+    defer if (!done) host.cleanup();
+    try host.load();
+    const installed = try host.session.fixedSidechainStatus();
+    try t.expect(installed.installed and installed.install_phase.?.outcome == .executed);
+    try t.expect(installed.graphs == 1 and installed.routes == 1 and installed.reserved_bytes > 0);
+    const start = try host.start();
+    _ = try host.settled();
+    try host.session.beginShutdown();
+    for (0..96) |_| {
+        if ((try host.session.fixedSidechainStatus()).reserved_bytes == 0) break;
+        try host.step();
+    } else return error.ConstantSidechainShutdownNotActuallyReleased;
+    const retired = try host.session.fixedSidechainStatus();
+    try t.expect(!retired.installed and retired.retire_phase == null);
+    try t.expectEqual(.render_shutdown, retired.retirement.?.kind);
+    try t.expect(retired.retirement.?.frame >= start.effective_frame);
+    try t.expectEqual(@as(usize, 0), retired.graphs + retired.routes + retired.batches + retired.reserved_bytes);
+    try t.expectEqual(@as(usize, 0), retired.graph_dsp_charged_bytes);
+    try finish(host, &done); // Actual provider retirement, Worker join and final zero leases.
+}

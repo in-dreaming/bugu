@@ -1,0 +1,47 @@
+{
+  "schema": "bugu.sme.tempo-arranging-execution-budget/v1",
+  "automaticRetries": 0,
+  "maximumNativeInvocations": 90,
+  "productionNativeInvocations": 61,
+  "unexpectedFailureBudget": 0,
+  "operations": {
+    "create": 5,
+    "command": 1,
+    "draft-audition": 3,
+    "save-as": 3,
+    "restore": 1,
+    "build-custom": 3,
+    "inspect-build": 1,
+    "inspect-runtime": 0,
+    "export": 0,
+    "export-runtime": 0,
+    "import": 1
+  },
+  "owners": [
+    {
+      "bpm": 128,
+      "create": 24,
+      "recovery": 5,
+      "import": 1,
+      "authorActions": 13
+    },
+    {
+      "bpm": 150,
+      "create": 25,
+      "recovery": 5,
+      "import": 1,
+      "authorActions": 14
+    }
+  ],
+  "separateOracleBudget": {
+    "freshRuntimeConsumers": 2,
+    "pcmCalls": 6,
+    "total": 8,
+    "automaticRetries": 0
+  },
+  "limits": {
+    "maxAuthorActions": 15,
+    "maxGenerations": 8,
+    "workBytes": 268435456
+  }
+}

@@ -1,0 +1,62 @@
+/** Real HTTP, fresh process and pinned native import round trips. No fake native receipts.
+ * Usage: node portable-import-v3.integration.mjs FRESH_ROOT PINS_JSON EXPORT_BASELINE_ROOT
+ */
+import assert from 'node:assert/strict';
+import {fork,execFileSync} from 'node:child_process';
+import {readFile,writeFile,mkdir,readdir} from 'node:fs/promises';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+assert.equal(process.argv.length,5);const root=path.resolve(process.argv[2]),pins=JSON.parse(await readFile(process.argv[3],'utf8')).executables,baseline=path.resolve(process.argv[4]);await mkdir(root,{mode:0o700});
+const here=path.dirname(fileURLToPath(import.meta.url)),hash=b=>createHash('sha256').update(b).digest('hex'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const persist=(n,v)=>writeFile(path.join(root,n),JSON.stringify(v,null,2)+'\n'),json=async p=>JSON.parse(await readFile(p,'utf8'));
+const contexts=[],builds=[],guards=[],profiles=[],events=[];
+for(const [role,pin] of Object.entries(pins)){const b=await readFile(pin.path);assert.equal(hash(b),pin.sha256);assert.equal(b.subarray(0,4).toString('hex'),'7f454c46',role);}
+async function identities(){return Object.fromEntries(await Promise.all((await readdir(path.join(here,'..'))).filter(n=>n.endsWith('.ts')).sort().map(async n=>[n,hash(await readFile(path.join(here,'..',n)))])));}
+const before=await identities();await persist('backend-before.json',before);
+const entry=path.join(root,'observed-owner.mjs');await writeFile(entry,`import cp from 'node:child_process';import {syncBuiltinESMExports} from 'node:module';import {readFile} from 'node:fs/promises';const spawn=cp.spawn;cp.spawn=function(command,args,opts){const c=spawn.call(this,command,args,opts);c.once('spawn',()=>process.send({spawn:{pid:c.pid,command,args}}));c.once('close',(code,signal)=>process.send({close:{pid:c.pid,code,signal}}));return c;};syncBuiltinESMExports();const {startServer}=await import(${JSON.stringify(new URL('../server.ts',import.meta.url).href)});const s=await startServer(JSON.parse(await readFile(process.argv[2],'utf8')));process.send({origin:s.origin,token:s.token});process.on('message',async m=>{if(m==='stop'){await s.close();process.disconnect();}});`);
+async function api(c,url,body,status=body?202:200){const r=await fetch(c.origin+url,{method:body?'POST':'GET',headers:{'X-Bugu-Token':c.token,...(body?{Origin:c.origin,'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)}),v=await r.json();assert.equal(r.status,status,JSON.stringify(v));return v;}
+async function launch(name,options={}){const config={workRoot:path.join(root,name),executables:pins,projects:[],...options},configFile=path.join(root,name+'-config.json');await writeFile(configFile,JSON.stringify(config)+'\n');const child=fork(entry,[configFile],{stdio:['ignore','pipe','pipe','ipc']});let stdout='',stderr='';child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);const exit=new Promise(r=>child.once('exit',(code,signal)=>r({code,signal})));const c={name,child,config,spawn:[],closed:[],stopped:false,async stop(){if(this.stopped)return;this.stopped=true;child.send('stop');const ended=await exit;await writeFile(path.join(root,name+'-stdout.log'),stdout);await writeFile(path.join(root,name+'-stderr.log'),stderr);await persist(name+'-custody.json',{spawn:this.spawn,closed:this.closed,exit:ended});assert.equal(ended.code,0,stderr);assert.deepEqual(this.spawn.map(x=>x.pid).sort(),this.closed.map(x=>x.pid).sort());}};contexts.push(c);child.on('message',m=>{if(m.spawn)c.spawn.push(m.spawn);if(m.close)c.closed.push(m.close);});const ready=new Promise(r=>child.on('message',m=>{if(m.origin)r(m);}));Object.assign(c,await Promise.race([ready,exit.then(v=>{throw Error('Owner failed '+JSON.stringify(v)+stderr);})]));c.instanceId=(await api(c,'/api/recovery')).instanceId;await persist('owners.json',contexts.map(c=>({name:c.name,pid:c.child.pid,workRoot:c.config.workRoot})));return c;}
+async function terminal(c,id){for(let n=0;n<12000;n++){const r=await api(c,'/api/operations/'+id);if(r.status!=='running'){await persist(c.name+'-'+id+'.json',r);events.push({owner:c.name,id,kind:r.kind,status:r.status,diagnostics:r.diagnostics});await persist('events.json',events);return r;}await sleep(50);}throw Error('Operation deadline '+id);}
+async function op(c,url,body){const r=await terminal(c,(await api(c,url,body)).operationId);assert.equal(r.status,'succeeded',JSON.stringify(r));assert.equal(r.receiptStatus,'persisted');return r;}
+async function upload(c,zip,id,name='Imported Portable',extra={},status=202){const h={'X-Bugu-Token':c.token,Origin:c.origin,'Content-Type':'application/zip','X-Bugu-Request-Id':id,'X-Bugu-Import-Name':encodeURIComponent(name),'X-Bugu-Archive-Sha256':hash(zip),'X-Bugu-Archive-Bytes':String(zip.length),'X-Bugu-Instance-Id':c.instanceId,...extra};const r=await fetch(c.origin+'/api/projects/import',{method:'POST',headers:h,body:zip,signal:AbortSignal.timeout(30000)}),v=await r.json();assert.equal(r.status,status,JSON.stringify(v));return v;}
+function facts(d){return {source:d.draft_sha256,policy:d.policy_sha256,states:d.states,route:d.route,layout:d.author_layout,cue:d.cue_timing,canUndo:d.can_undo,canRedo:d.can_redo};}
+async function command(c,s,type,extra={}){return (await op(c,`/api/sessions/${s.id}/commands`,{requestId:crypto.randomUUID(),expectedRevision:s.revision,action:{type,...extra,...(['redo','undo'].includes(type)?{}:{expectedSourceSha256:s.draft.draft_sha256,expectedPolicySha256:s.draft.policy_sha256})}})).session;}
+async function build(c,s,name,expected){const route=['explore','tension','combat'];const intended={...expected,intendedStateIds:route,expectedRoute:path.join(root,name+'-expected-route.json')};await writeFile(intended.expectedRoute,JSON.stringify(route)+'\n');await persist(name+'-frozen-expectations.json',intended);assert.deepEqual(s.draft.states.map(x=>x.layers.length),intended.expectedStateTrackCounts);assert.deepEqual(s.draft.states.flatMap(st=>st.layers.map(l=>({id:l.id,sound:l.sound_id,gainDb:l.gain_db,segment:st.segment_id}))),intended.expectedLayers);const r=await op(c,`/api/sessions/${s.id}/build`,{requestId:'build-'+name,expectedRevision:s.revision,route:{stateIds:route,expectedSourceSha256:s.draft.draft_sha256,expectedPolicySha256:s.draft.policy_sha256}}),dir=path.join(c.config.workRoot,'operations',r.id);const b={...intended,name,project:path.join(dir,'input-project'),bundle:path.join(dir,'bundle'),render:path.join(dir,'render'),sourceSha256:s.draft.draft_sha256,policySha256:s.draft.policy_sha256,wavSha256:r.artifact.sha256,routeAudition:r.artifact.routeAudition};builds.push(b);await persist('builds.json',builds);return r;}
+try{
+ const oldReport=await json(path.join(baseline,'evidence/integration-02/report.json'));
+ for(const profile of ['ordinary','cue']){
+  const source=path.join(root,profile+'-original/project');
+  execFileSync('python3',['-c',`import zipfile,pathlib,json,hashlib,sys
+z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;m=json.loads(z.read('manifest.json'));root=pathlib.Path(sys.argv[2]);root.mkdir(mode=0o700)
+for e in m['inventory']:
+ n=e['path']+('/' if e['kind']=='directory' else '');b=z.read(n);assert len(b)==e['bytes'] and hashlib.sha256(b).hexdigest()==e['sha256']
+ if n.startswith('project/'):
+  p=root/n;assert p.resolve().is_relative_to(root.resolve())
+  if e['kind']=='directory':p.mkdir(parents=True,exist_ok=True)
+  else:p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
+`,path.join(baseline,'evidence/integration-02',profile+'.zip'),path.dirname(source)],{stdio:'pipe'});
+  const expect=oldReport.builds.find(x=>x.name===profile+'-source');
+  const a=await launch(profile+'-source',{projects:[{id:'source',name:'Saved '+profile,path:source}]});let s=(await op(a,'/api/sessions',{projectId:'source',requestId:'open-source'})).session;assert.equal(s.draft.can_redo,true);
+  const rendered=await build(a,s,profile+'-source',expect);s=rendered.session;
+  const exported=await op(a,`/api/sessions/${s.id}/export`,{requestId:'export-source',expectedRevision:s.revision,artifactId:s.artifact.id,expectedSourceSha256:s.draft.draft_sha256,expectedPolicySha256:s.draft.policy_sha256});
+  const response=await fetch(a.origin+exported.portableExport.url,{headers:{'X-Bugu-Token':a.token}});assert.equal(response.status,200);const zip=Buffer.from(await response.arrayBuffer());assert.equal(hash(zip),exported.portableExport.sha256);assert.equal(zip.includes(Buffer.from(a.token)),false);await writeFile(path.join(root,profile+'.zip'),zip);await a.stop();
+  const b=await launch(profile+'-import');assert.equal((await api(b,'/api/bootstrap')).capabilities.portableProjectImportV3,true);
+  const count=()=>readdir(path.join(b.config.workRoot,'operations'));
+  let prior=await count();for(const [label,patch,status] of [['old-instance',{'X-Bugu-Instance-Id':'old'},409],['bad-hash',{'X-Bugu-Archive-Sha256':'f'.repeat(64)},400],['no-token',{'X-Bugu-Token':'wrong'},401],['bad-origin',{Origin:'http://localhost'},403]]){const e=await upload(b,zip,label,'Imported Portable',patch,status);guards.push({profile,label,error:e.error.code});assert.deepEqual(await count(),prior);}
+  const broken=Buffer.from(zip);broken[0]^=1;const bad=await upload(b,broken,'corrupt-zip');const badResult=await terminal(b,bad.operationId);assert.equal(badResult.status,'failed');assert.equal(badResult.publication,undefined);assert.equal(b.spawn.length,0);assert.equal((await api(b,'/api/bootstrap')).projects.length,0);guards.push({profile,label:'corrupt-no-extract-no-native',code:badResult.diagnostics[0].code});
+  const accepted=await upload(b,zip,'import-one');assert.equal((await upload(b,zip,'import-one')).operationId,accepted.operationId);
+  const imported=await terminal(b,accepted.operationId);assert.equal(imported.status,'succeeded',JSON.stringify(imported));assert.equal(imported.publication.status,'observed');assert.equal(imported.publication.registered,true);assert.equal(imported.session.artifact,null);assert.deepEqual(facts(imported.session.draft),facts(s.draft));assert.equal((await upload(b,zip,'import-one')).operationId,imported.id);
+  await upload(b,zip,'import-one','Different Name',{},409);assert.equal((await api(b,'/api/bootstrap')).projects.length,1);
+  const destination=path.join(b.config.workRoot,imported.publication.outputRelativePath);await persist(profile+'-import-checkpoint.json',{imported,destination,source,archive:exported.portableExport});
+  await b.stop();
+  const r=await launch(profile+'-restart',{recoverFrom:b.config.workRoot});const recovery=await api(r,'/api/recovery');assert.equal(recovery.diskRecovery.status,'available');const candidate=recovery.diskRecovery.candidates.find(x=>x.id===imported.session.id);assert.equal(candidate.blocked,false);
+  let continued=(await op(r,'/api/recovery/restore',{candidateId:candidate.id,requestId:'restore-import'})).session;assert.deepEqual(facts(continued.draft),facts(s.draft));assert.equal(continued.artifact,null);
+  continued=await command(r,continued,'redo');continued=await command(r,continued,'undo');assert.deepEqual(facts(continued.draft),facts(s.draft));
+  const layer=continued.draft.states[0].layers[0],state=continued.draft.states[0];continued=await command(r,continued,'set-layer-gain',{stateId:state.id,segmentId:state.segment_id,layerId:layer.id,expectedGainDb:layer.gain_db,gainDb:-18});continued=await command(r,continued,'undo');
+  continued=(await op(r,`/api/sessions/${continued.id}/save-as`,{requestId:'save-continued',expectedRevision:continued.revision,name:'Continued '+profile})).session;
+  const rebuilt=await build(r,continued,profile+'-imported',expect);assert.equal(rebuilt.artifact.sha256,rendered.artifact.sha256,'Imported continuation changed PCM');
+  profiles.push({profile,zipSha256:hash(zip),importedOperation:imported.id,sourceSha256:s.draft.draft_sha256,mediaAndHistoryPreserved:true,redoUndoEditSaveRestart:true,sourceWavSha256:rendered.artifact.sha256,importedWavSha256:rebuilt.artifact.sha256});await persist('profiles.json',profiles);await r.stop();
+ }
+ assert.deepEqual(await identities(),before,'Backend bytes changed during integration');await persist('report.json',{status:'passed',profiles,guards,builds,events,sourceStable:true});
+}catch(e){await persist('failure.json',{message:String(e),stack:e.stack});throw e;}finally{for(const c of contexts)await c.stop();}

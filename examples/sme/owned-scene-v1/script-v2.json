@@ -1,0 +1,16 @@
+{
+  "schema": "bugu.sme.owned-stream-stage-script/v2",
+  "scene": "explore-combat-stopped",
+  "sample_rate": 48000,
+  "quantum_frames": 256,
+  "music_frames_per_stage": 72000,
+  "sfx_start_source_frame": 24576,
+  "sfx_stop_source_frame": 57344,
+  "actions": [
+    "plain_initial",
+    "explore_stream",
+    "combat_stream_with_sfx",
+    "plain_return",
+    "shutdown"
+  ]
+}

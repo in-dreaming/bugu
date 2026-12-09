@@ -166,6 +166,29 @@ pub const Owner = struct {
         result.* = .{ .allocator = allocator, .content_hash = loaded.content_hash, .authored_generation = loaded.metadata.generation, .bindings = resolved, .observed_sampling = config.parameter_sampling == .observed_control_v1 };
         return result;
     }
+    /// Only immutable identity and initialized ownership fields are inspected.
+    /// A private stage candidate has no controller instances or bank reference.
+    pub fn validateFresh(self: *const Owner, loaded: *const bank.MusicBank) !void {
+        if (!std.mem.eql(u8, &self.content_hash, &loaded.content_hash) or
+            self.authored_generation != loaded.metadata.generation or
+            self.reference != null or self.runtime_generation != 0 or self.instance_count != 0 or
+            self.bindings.len == 0 or self.observed_sampling) return error.InvalidState;
+        for (&self.instances) |instance| if (instance != null) return error.InvalidState;
+        for (&self.fallback_instances) |instance| if (instance != null) return error.InvalidState;
+    }
+    /// Run before the owner's last fallible registry adoption. The caller still
+    /// owns the actual candidate and all publication guards through the suffix.
+    pub fn validatePreparedAdoption(self: *const Owner, loaded: *const bank.MusicBank, reference: v1.BankRefV1, runtime_generation: u64) !void {
+        try self.validateFresh(loaded);
+        if (reference.context == 0 or reference.handle.generation == 0 or runtime_generation == 0 or reference.asset_generation != runtime_generation) return error.InvalidState;
+    }
+    /// Invariant-enforced no-fail suffix, not a public authority to publish a
+    /// generation. Invalid ordinary calls fail in every optimization mode.
+    pub fn adoptPrepared(self: *Owner, loaded: *const bank.MusicBank, reference: v1.BankRefV1, runtime_generation: u64) void {
+        self.validatePreparedAdoption(loaded, reference, runtime_generation) catch @panic("invalid prepared layer-owner adoption");
+        self.runtime_generation = runtime_generation;
+        self.reference = reference;
+    }
     pub fn adopt(self: *Owner, reference: v1.BankRefV1, runtime_generation: u64) !void {
         if (self.reference != null or reference.context == 0 or reference.handle.generation == 0 or runtime_generation == 0 or reference.asset_generation != runtime_generation) return error.InvalidState;
         self.runtime_generation = runtime_generation;

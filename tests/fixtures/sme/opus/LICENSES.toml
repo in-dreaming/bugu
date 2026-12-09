@@ -1,0 +1,97 @@
+# Analytic PCM and codec-produced media are dedicated to CC0-1.0.
+# Generation is optional test tooling, never the production codec.
+generator = "python3 tests/fixtures/sme/opus/generate.py"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+license_url = "https://creativecommons.org/publicdomain/zero/1.0/"
+
+[[fixture]]
+path = "mono.source.f32le"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "234c65b0252041d8aa5ed359fc094f8432d22fe4143b4f4273faa43311727807"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "mono.opus"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "39dcf8b43dc0c9f0fedce9ed1d713ee621e3f9678b4e99d58b8119ea26b61098"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "mono.decoded.f32le"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "45e8a56b82bad97ad9f0e408e0770c144069c49081dd6cd465be8fed6b9b78a2"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "stereo.source.f32le"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "327d8284fd661eb39ad0c984fe1bbc0a4dcdb02ed924581be6f3abcefa5a110e"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "stereo.opus"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "35c70258a6b0e38619c033125dab978c73874aeed6a28f9971dc85db08ee967e"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "stereo.decoded.f32le"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "88b56c49e21c9def7a4eb64b9e5d0d5341f87d5be68c40c14787d460d8da0724"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "surround51.source.f32le"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "68d2df3aa2c5fbe6f332d9c332f8d805d90152b3ff1b434d39f83e1dbef20c90"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "surround51.opus"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "db514a7bec7e629d2f5fbcb93dbe31798121229485251723477ab07e4f862ef3"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "surround51.decoded.f32le"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "f6f353cc8555a21a285335ce1fedfa0f37a9bd2f5de7be74e6d8def6bd8dece9"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "surround71.source.f32le"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "0d2929b7d1d70ccb66cdf55eb83322d49167254c2c1156432a57b0962930e881"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "surround71.opus"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "215416e0ea80452d0ce2a9f5d1c0a4ce1c8cdce78177db0e10f01b09cf1e2868"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "surround71.decoded.f32le"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "2c1e7c529a6915b4babaeee4d86eb1074e532eae8515396136034a96e5f7b51d"
+source_url = "repo:tests/fixtures/sme/opus/generate.py"
+
+[[fixture]]
+path = "bank-silence-mono.opus"
+license = "CC0-1.0"
+copyright = "2026 Bugu contributors; dedicated to the public domain"
+sha256 = "871e0dab619e4740420c60cac672a369522019a441e282e70b98936cd6ebad14"
+source_url = "repo:tests/fixtures/sme/minimal-v1/generate_media.py"
+generator = "Copy the independently verified TASK003 476-byte Opus fixture"

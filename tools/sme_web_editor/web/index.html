@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Bugu · 场景工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="/graph_canvas.css">
+  <link rel="stylesheet" href="/source_waveform.css">
+  <link rel="stylesheet" href="/runtime_timeline.css">
+</head>
+<body>
+  <a class="skip-link" href="#workspace">跳到工作区</a>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="项目与工作区信息">
+      <a class="brand" href="/" aria-label="Bugu 场景工作台"><span class="brand-mark" aria-hidden="true">b.</span><span>bugu<span class="brand-sub">SCENE STUDIO</span></span></a>
+      <div class="local-badge"><span class="status-dot" aria-hidden="true"></span>本机工作区<span class="mono">LOCAL</span></div>
+      <section class="project-section">
+        <div class="section-eyebrow">项目 / PROJECT</div>
+        <label class="field-label" for="project-select">已注册项目</label>
+        <select id="project-select" disabled><option value="">正在连接…</option></select>
+        <button id="open-project" class="button primary full-width" disabled><span aria-hidden="true">↗</span> 打开项目</button>
+        <button id="new-project" class="button ghost full-width" disabled>＋ 从注册配方新建</button>
+        <button id="new-stem-project" class="button ghost full-width" disabled>＋ 从自己的 WAV 新建</button>
+        <button id="open-wav-preparation" class="button ghost full-width" disabled>单个 WAV 预处理</button>
+        <details id="authored-init-panel" hidden><summary>从原始作者项目创建独立编辑副本</summary>
+          <p>使用上方已注册原始项目。原目录零写；新副本修订 1、代数 0、空历史。不能重置已保存项目。后续另存保留历史。</p>
+          <label>新副本名称<input id="authored-init-name" /></label>
+          <label>策略相对路径<input id="authored-init-policy" placeholder="authored-policy.json" /></label>
+          <button id="authored-init-read" type="button">核对原始项目与策略来源（只读）</button><p id="authored-init-source" role="status"></p>
+          <label>project.toml SHA256<input id="authored-init-source-sha" /></label>
+          <label>原策略字节 SHA256<input id="authored-init-policy-sha" /></label>
+          <label><input id="authored-init-ack" type="checkbox" />确认新副本空历史，原始项目不变</label>
+          <button id="authored-init-submit" type="button">创建作者编辑副本</button>
+          <p id="authored-init-error" role="status"></p>
+        </details>
+        <button id="close-project" class="button ghost full-width" disabled>关闭当前项目</button>
+      </section>
+      <section class="sidebar-section" aria-labelledby="session-heading">
+        <div class="section-eyebrow" id="session-heading">当前工作副本</div>
+        <p id="sidebar-project-name" class="sidebar-project-name">尚未打开项目</p>
+        <dl class="project-facts">
+          <div><dt>编辑动作</dt><dd id="edit-count">— / 15</dd></div>
+          <div><dt>编辑代数</dt><dd id="generation-count">— / 8</dd></div>
+          <div><dt>文档修订</dt><dd id="document-revision">—</dd></div>
+          <div><dt>原项目 SHA</dt><dd id="original-sha" class="mono">—</dd></div>
+        </dl>
+        <div class="preservation-note"><span aria-hidden="true">◇</span><p>原项目保持只读。编辑先在私有副本中验证，另存不会覆盖原文件。</p></div>
+      </section>
+      <section id="track-workflow" class="sidebar-section workflow-guide" aria-labelledby="workflow-heading">
+        <div class="section-eyebrow" id="workflow-heading">从配器到试听</div>
+        <ol><li><span>01</span><div>选取两个声音<small>来自不同场景的任意两轨</small></div></li><li><span>02</span><div>交换并验证<small>随时撤销，保留完整配器</small></div></li><li><span>03</span><div>另存、构建、试听<small>构建输出 WAV，非实时预览</small></div></li></ol>
+      </section>
+      <div class="sidebar-footer"><span class="mini-brand">B / SME</span><span>有界场景编辑器</span></div>
+    </aside>
+
+    <main id="workspace" class="workspace" tabindex="-1">
+      <header class="workspace-header">
+        <div><div class="section-eyebrow">MUSIC AUTHORING / 场景编辑</div><h1 id="project-heading">让场景，拥有声音。</h1><p id="project-subtitle" class="muted">打开一个项目，开始编排四个场景中的声音。</p><p id="project-location" class="project-location" hidden></p></div>
+        <div class="header-status"><span id="connection-status" class="connection-status">正在连接</span><span id="dirty-badge" class="pill neutral">未打开项目</span><span id="validation-status" class="validation-status" hidden>当前版本未验证</span></div>
+      </header>
+
+      <section id="notice" class="notice" role="status" aria-live="polite" hidden><span id="notice-text"></span><button id="retry-operation" class="button small" hidden>重新检查</button><button id="dismiss-notice" class="icon-button" aria-label="关闭提示">×</button></section>
+
+      <section id="recovery-panel" aria-label="恢复与待核对操作" hidden></section>
+
+      <section id="receipt-warning" class="notice warning" role="alert" hidden><span id="receipt-warning-text"></span></section>
+
+      <section class="command-bar" aria-label="编辑操作">
+        <div class="command-group"><button id="undo" class="button" disabled title="撤销（Ctrl / ⌘ Z）"><span aria-hidden="true">↶</span> 撤销</button><button id="redo" class="button" disabled title="重做（Ctrl / ⌘ Shift Z）"><span aria-hidden="true">↷</span> 重做</button></div>
+        <div class="command-group command-primary"><button id="validate" class="button" disabled><span aria-hidden="true">✓</span> 验证</button><button id="save-as" class="button" disabled><span aria-hidden="true">↗</span> 另存为</button><button id="stinger-sidechain-project" type="button" class="button" disabled>添加音乐侧链并创建副本</button><button id="stinger-media-replace-project" type="button" class="button">替换 Stinger 音效并创建副本</button><button id="stinger-attach-project" class="button" disabled>添加第一个 Stinger</button><button id="media-update-project" class="button" disabled>更新音源并创建副本</button><button id="checkpoint-project" class="button" disabled>创建继续编辑副本</button><button id="build" class="button primary" disabled><span class="play-icon" aria-hidden="true"></span> 构建试听</button></div>
+      </section>
+      <p id="stinger-media-replace-status" class="field-hint" role="status"></p><p id="stinger-attach-status" class="field-hint" role="status"></p>
+      <p id="media-update-status" class="field-hint" role="status"></p>
+      <p id="stinger-sidechain-status" class="field-hint" role="status"></p>
+      <p id="checkpoint-status" class="field-hint" role="status"></p>
+      <section id="draft-audition-panel" class="panel" aria-label="当前草稿离线试听" hidden>
+        <button id="draft-audition" class="button accent" aria-describedby="draft-audition-hint draft-audition-status" disabled>试听当前草稿（不保存）</button>
+        <p id="draft-audition-hint" class="muted">按下方明确选择的默认或临时自定义路线，用原生引擎离线生成 WAV。不会另存、发布或自动播放，不改变原有保存、构建、导出或 Live 权限。</p>
+        <p id="draft-audition-status" class="muted tiny" role="status" aria-live="polite">仅支持普通与出口 Cue V3 草稿。仍受正常操作数、磁盘和 WAV 大小限制。</p>
+      </section>
+      <section id="operation-panel" class="operation-panel" role="status" aria-live="polite" hidden><div class="spinner" aria-hidden="true"></div><div><strong id="operation-title">正在处理</strong><p id="operation-description">等待本地引擎返回结果…</p></div><div id="stinger-attach-retry" hidden><label for="stinger-attach-retry-file">恢复原 Stinger 请求：重选原 WAV（同名、同大小、同 SHA-256，保留原请求标识）</label><input id="stinger-attach-retry-file" type="file" accept=".wav,audio/wav"></div><div id="stinger-media-replace-retry" hidden><label for="stinger-media-replace-retry-file">恢复原 Stinger 请求：重选原 WAV（同名、同大小、同 SHA-256，保留原请求标识）</label><input id="stinger-media-replace-retry-file" type="file" accept=".wav,audio/wav"></div><div id="media-update-retry" hidden><label for="media-update-retry-file">恢复原音源更新请求：重选原 WAV（将核对同名、大小和 SHA-256，不生成新请求）</label><input id="media-update-retry-file" type="file" accept=".wav,audio/wav"></div><button id="cancel-operation" class="button small" hidden>取消</button></section>
+
+      <section class="arrangement-section" aria-labelledby="arrangement-heading">
+        <div class="section-heading"><div><h2 id="arrangement-heading">场景配器<span class="heading-label">ARRANGEMENT</span></h2><p id="arrangement-description">声音随场景切换。选择两张声音卡片，交换真实音源引用。</p></div><div class="profile-tags" aria-label="有界配置"><span id="profile-scope">4 场景 · V1 固定 16 轨</span><span id="fixed-profile-tags">125 ms 淡化 · 256 帧推进</span></div></div>
+        <div id="selection-panel" class="selection-panel"><div class="selection-copy"><span class="selection-symbol" aria-hidden="true">⇄</span><div><strong id="selection-title">选择两个不同场景的音轨</strong><p id="selection-description">点选音轨卡片，可交换音源或整条音轨归属。</p></div></div><div class="selection-actions"><button id="clear-selection" class="button ghost small" disabled>清除选择</button><button id="exchange" class="button" disabled title="交换音轨的场景归属，保留各轨的标识、音源、增益与全部属性">交换整条音轨</button><button id="swap" class="button accent" disabled title="只交换声音引用，音轨归属与增益不变">交换音源 <span aria-hidden="true">⇄</span></button></div></div>
+        <form id="gain-form" class="gain-panel" hidden>
+          <label for="layer-gain">单轨增益 · <span id="gain-layer-name"></span></label>
+          <input id="layer-gain" type="number" min="-60" max="0" step="1" required aria-describedby="gain-hint">
+          <span>dB</span><button id="apply-gain" class="button accent small" type="submit">应用增益</button>
+          <p id="gain-hint">-60 至 0 dB，整数步进。应用后可撤销；另存并构建后试听实际音量。-60 dB 不等于静音。</p>
+        </form>
+        <section id="variable-tracks" class="panel" hidden aria-label="V2 音轨结构">
+          <p>V2 有界结构：4 场景，每场景 1–4 轨，总计 4–16 轨；保留全部 16 个音源。移除只解除音轨配器，音源可重新添加。旧 V1 项目不自动迁移。</p>
+          <button id="remove-track" class="button" type="button" hidden>移除所选音轨</button>
+          <form id="add-track-form" class="gain-panel">
+            <label for="add-track-scene">目标场景</label><select id="add-track-scene" required></select>
+            <label for="add-track-sound">未分配音源</label><select id="add-track-sound" required></select>
+            <label for="add-track-id">新音轨 authored ID</label><input id="add-track-id" type="text" required autocomplete="off" spellcheck="false" aria-describedby="add-track-hint">
+            <button id="add-track" class="button accent" type="submit">添加音轨</button>
+            <p id="add-track-hint">输入新的唯一标识（UTF-8 最多 255 字节，不含控制字符）。加入场景末尾；结果与撤销均由引擎确认。</p>
+          </form>
+        </section>
+        <section id="graph-panel" hidden aria-label="V3 显式场景图">
+          <div id="graph-canvas"></div>
+          <p id="graph-initial" class="graph-initial mono"></p>
+          <section id="authored-timing-table" hidden></section><h3>状态与音轨</h3><div id="graph-states" class="graph-states"></div>
+          <h3>已有边</h3><p id="graph-edit-status" class="muted"></p><div id="graph-edges" class="graph-edges"></div>
+          <h3>V3 有界结构编辑</h3><p class="muted">拆分与合并保留已有音轨属性。新状态派生 -segment/-selector/-candidate/-entry/-exit，边派生 -path；完整标识冲突与图约束由原生引擎核验。</p><div id="graph-structure" class="graph-structure"></div>
+          <h3>引擎默认路线</h3><p class="muted">按引擎返回的 authored 状态与边顺序显示，不推断固定循环；实际播放位置以构建 WAV 为准。</p><ol id="graph-route" class="graph-route" aria-label="引擎默认路线"></ol>
+        </section>
+        <div id="empty-state" class="empty-state"><div class="empty-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div><h3>一个项目，四种氛围</h3><p>从左侧选择已注册项目。<br>每个场景的音轨会在这里展开。</p></div>
+        <div id="scene-grid" class="scene-grid" aria-label="场景与音轨" hidden></div>
+      </section>
+
+      <section id="timeline-section" class="timeline-section panel" aria-labelledby="timeline-heading">
+        <div class="panel-heading"><h2 id="timeline-heading">场景一览<span class="heading-label">SCENES</span></h2><span id="timeline-caption" class="tiny muted">编排顺序 · 非时长刻度</span></div>
+        <div id="scene-timeline" class="scene-timeline"><p class="muted tiny">打开项目后显示场景顺序。</p></div>
+        <div class="timeline-footnote"><span><span class="tiny-dot" aria-hidden="true"></span>跨场景淡化 125 ms</span><span>播放位置以实际 WAV 为准</span></div>
+      </section>
+
+      <p class="muted">素材试听 / 波形（不是构建输出 WAV）</p><div id="source-waveform" class="panel"></div>
+
+      <section id="route-audition" class="panel route-audition" aria-labelledby="route-audition-heading" hidden></section>
+
+      <section class="panel" aria-labelledby="import-heading">
+        <h2 id="import-heading">导入项目 ZIP</h2>
+        <form id="import-form">
+          <label for="import-file">本机项目包（最多 32 MiB）</label>
+          <input id="import-file" type="file" accept=".zip,application/zip" required>
+          <label for="import-name">新项目显示名称</label>
+          <input id="import-name" type="text" maxlength="48" pattern="[A-Za-z0-9][A-Za-z0-9 _\-]{0,47}" autocomplete="off">
+          <button id="import-project" type="submit" class="button" disabled>导入并打开</button>
+        </form>
+        <p id="import-status" class="muted tiny" role="status" aria-live="polite"></p>
+      </section>
+      <div id="media-catalog"></div>
+      <section class="panel portable-export" aria-labelledby="export-heading">
+        <div class="panel-heading"><h2 id="export-heading">携带项目<span class="heading-label">PROJECT ZIP</span></h2></div>
+        <p class="muted">包含可编辑 project/、媒体、历史和匹配的离线 WAV。不是应用安装包，也不是实时预览。</p>
+        <p id="export-route" class="muted tiny"></p>
+        <div class="export-actions"><button id="export-project" class="button" disabled aria-describedby="export-status">导出项目 ZIP</button><button id="download-project" class="button primary" hidden disabled>下载 ZIP</button><span id="export-status" class="muted tiny" role="status" aria-live="polite">请先打开项目。</span></div>
+        <details><summary>如何重新打开</summary><p class="muted tiny">解压项目包，在受信任的本地启动配置中登记 project/ 目录，再启动本地编辑器并打开该项目。媒体与历史随包保留；也可使用下面的显式导入入口；只支持本服务导出的受限 V3 项目包。</p></details>
+      </section>
+
+      <section class="panel portable-export" aria-labelledby="build-quality-heading">
+        <div class="panel-heading"><h2 id="build-quality-heading">构建质量审阅<span class="heading-label">SAVED BUILD QUALITY</span></h2></div>
+        <p class="muted tiny">显式检查当前已保存 Build 的现有 compiled bank，不会重新构建或自动修改音源。仅支持普通与出口 Cue V3 的默认或自定义路线。</p>
+        <p class="muted tiny">此处是保存的来源、存储、编解码与 SRC 信息，不是实时仪表、性能评测、最终混音 WAV 的响度或实际听感验证。原生检查不重新验证媒体、不运行试听：media_validated: false · runtime_previewed: false。存储决策不可用，不能推断强制流式原因。</p>
+        <div class="export-actions"><button id="inspect-build" class="button" disabled aria-describedby="build-quality-status">检查已保存 Build</button><button id="download-build-quality" class="button primary" hidden disabled>下载质量 JSON</button><button id="dismiss-build-quality" class="button" disabled>关闭审阅</button></div>
+        <p id="build-quality-status" class="muted tiny" role="status" aria-live="polite">请先打开项目。</p>
+        <div id="build-quality-report" hidden></div>
+      </section>
+      <section class="panel portable-export runtime-timeline-panel" aria-labelledby="runtime-timeline-heading">
+        <div class="panel-heading"><h2 id="runtime-timeline-heading">执行时间线<span class="heading-label">SAVED BUILD EXECUTION</span></h2></div>
+        <p class="muted tiny">显式检查当前已保存普通 / 出口 Cue V3 Build 的运行报告，不重新 Build、不启动 Live、不自动加载或播放音频。每次状态与边的访问单独列出。</p>
+        <p class="muted tiny">时间轴使用混合输出 WAV 的渲染帧，不是音源波形坐标。点表示报告中的事件观察，不代表可听状态寿命；参考 compare 窗口不是活动时段，settled 不是新 retirement 的证明。Stop 请求、生效与 WAV 长度分别展示。</p>
+        <div class="export-actions"><button id="inspect-runtime" class="button" disabled aria-describedby="runtime-timeline-status">检查执行时间线</button><button id="download-runtime-timeline" class="button primary" hidden disabled>下载时间线 JSON</button><button id="load-runtime-wav" class="button" hidden disabled>载入并核验匹配 WAV</button><button id="download-runtime-wav" class="button" hidden disabled>下载匹配 WAV</button><button id="dismiss-runtime-timeline" class="button" disabled>关闭时间线</button></div>
+        <p id="runtime-timeline-status" class="muted tiny" role="status" aria-live="polite">请先打开项目。</p>
+        <p id="runtime-timeline-seek-status" class="muted tiny" role="status" aria-live="polite"></p>
+        <div id="runtime-timeline-report" hidden></div>
+      </section>
+      <section class="panel portable-export" aria-labelledby="runtime-export-heading">
+        <div class="panel-heading"><h2 id="runtime-export-heading">运行资源交付<span class="heading-label">RUNTIME BUNDLE</span></h2></div>
+        <p class="muted">向现有离线消费者交付已编译的五文件资源包。固定使用当前构建的所选路线，不改变保存的默认路线。不包含可执行程序、项目源码或历史；不是安装包、SDK 或 Live。</p>
+        <p id="runtime-export-route" class="muted tiny"></p>
+        <textarea id="runtime-export-handoff" class="full-width mono" rows="8" readonly hidden aria-label="运行资源包校验摘要与接收命令"></textarea>
+        <div class="export-actions"><button id="export-runtime" class="button" disabled aria-describedby="runtime-export-status">导出运行资源 ZIP</button><button id="download-runtime" class="button primary" hidden disabled>下载运行资源 ZIP</button><button id="dismiss-runtime" class="button" disabled>关闭下载</button><span id="runtime-export-status" class="muted tiny" role="status" aria-live="polite">请先打开项目。</span></div>
+      </section>
+
+      <div class="bottom-grid">
+        <section class="audio-panel panel" aria-labelledby="audio-heading">
+          <div class="panel-heading"><h2 id="audio-heading">试听台<span class="heading-label">RENDER & LISTEN</span></h2><span id="audio-status" class="pill neutral">尚未构建</span></div>
+          <div class="audio-identity"><div id="audio-art" class="audio-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div><strong id="audio-title">构建输出 WAV，聆听真实结果</strong><p id="audio-detail" class="muted tiny">构建输出 WAV，非实时引擎预览。成功后点击播放。</p></div></div>
+          <div id="live-controls" class="live-controls"><button id="live-play" class="button accent" aria-describedby="live-availability live-status" disabled>实时播放初始状态</button><button id="live-stop" class="button danger" disabled>停止实时音频</button><button id="live-recheck" class="button" hidden disabled>重新检查关闭结果</button><p id="live-availability" class="muted tiny">仅原始 V1 四场景项目；先保存并构建。V3 完整状态图实时播放尚未实现，普通与出口 Cue V3 可使用「试听当前草稿」。</p><p id="live-status" class="muted tiny" role="status" aria-live="polite">实时音频未启动。</p></div>
+          <div id="graph-live-controls" class="live-controls" hidden><label>单转场出边 <select id="graph-live-edge" disabled></select></label><button id="graph-live-play" class="button accent" disabled>播放普通 V3 单转场</button><button id="graph-live-transition" class="button" disabled>触发一次切换</button><button id="graph-live-stop" class="button danger" disabled>停止单转场音频</button><button id="graph-live-recheck" class="button" hidden disabled>核对单转场关闭结果</button><p id="graph-live-availability" class="muted tiny"></p><p id="graph-live-status" class="muted tiny" role="status" aria-live="polite">单转场实时音频未启动。</p></div>
+          <audio id="audio-player" controls preload="auto" aria-label="经核验的构建 WAV 播放器"></audio>
+          <div class="audio-footer"><button id="stop-audio" class="button small" disabled><span class="stop-icon" aria-hidden="true"></span> 停止</button><span id="audio-time" class="mono tiny">00:00 / 00:00</span><span id="audio-revision" class="tiny muted">无音频</span></div>
+          <progress id="audio-progress" max="1" value="0" aria-label="WAV 播放进度"></progress>
+        </section>
+        <section class="diagnostics-panel panel" aria-labelledby="diagnostics-heading">
+          <div class="panel-heading"><h2 id="diagnostics-heading">诊断<span class="heading-label">DIAGNOSTICS</span></h2><span id="diagnostic-count" class="count-badge">0</span></div>
+          <div id="diagnostics" class="diagnostics" role="log" aria-live="polite" aria-relevant="additions"><p class="diagnostics-empty">项目、验证与构建结果会显示在这里。</p></div>
+        </section>
+      </div>
+      <footer class="workspace-footer"><span>只读原项目 · 私有编辑副本 · 真实 CLI 构建</span><span>LOCAL WORKSPACE / 不公开部署</span></footer>
+    </main>
+  </div>
+
+  <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title" aria-describedby="confirm-description"><form method="dialog"><div class="modal-icon" aria-hidden="true">↗</div><h2 id="confirm-title">离开当前项目？</h2><p id="confirm-description">尚未另存的修改将不再显示在当前工作区。</p><div class="modal-actions"><button class="button" value="cancel" autofocus>留下继续编辑</button><button id="confirm-proceed" class="button danger" value="confirm">放弃修改并继续</button></div></form></dialog>
+  <dialog id="stinger-attach-dialog" class="modal" aria-labelledby="stinger-attach-title" aria-describedby="stinger-attach-description stinger-attach-limits"><form id="stinger-attach-form">
+    <h2 id="stinger-attach-title">添加第一个 Stinger 到新副本</h2>
+    <p id="stinger-attach-description">仅用于已保存、没有未保存修改、没有 Stinger 的普通恒定 BPM 项目。保留原项目、媒体和旧历史，新副本从空撤销/重做历史开始。完成后切换到新副本，不自动播放；可继续设置 Stinger 并构建试听。</p>
+    <p id="stinger-attach-limits" class="field-hint">新副本的编排范围以打开后原生工具明确返回的能力为准。具备独立 Stinger 编排能力时，可编辑图结构、布局、初始状态、交换音源、增删轨道及拆分/合并；旧版工具仍仅开放增益和 Stinger 参数编辑，并支持试听、保存。旧版需要结构调整时，请回到原普通项目修改并保存，再重新添加 Stinger 创建新副本。两者均不开放继续编辑副本、音源更新、Cue、侧链或 Live。原项目保持不变。</p>
+    <label class="field-label" for="stinger-attach-file">兼容 WAV（1–48000 帧，最多 96044 bytes）</label><input id="stinger-attach-file" type="file" accept=".wav,audio/wav" required>
+    <p class="field-hint">标准 44-byte WAV 头、48 kHz、单声道、PCM16，最长 1 秒。不接受额外块；不转换、不裁剪、不补齐、不归一化。</p>
+    <p id="stinger-attach-file-status" class="field-hint" role="status"></p>
+    <label class="field-label" for="stinger-attach-id">Stinger 稳定 ID</label><input id="stinger-attach-id" maxlength="16" pattern="[a-f0-9]{16}" required autocomplete="off" spellcheck="false">
+    <p class="field-hint">默认随机生成；需要时可填写非零的 16 位小写十六进制，不允许与已有身份冲突。</p>
+    <label class="field-label" for="stinger-attach-sync">触发量化</label><select id="stinger-attach-sync"><option value="immediate">立即</option><option value="next_beat">下一拍</option><option value="next_bar" selected>下一小节</option></select>
+    <label class="field-label" for="stinger-attach-name">新副本名称</label><input id="stinger-attach-name" maxlength="48" required autocomplete="off">
+    <label><input id="stinger-attach-rights" type="checkbox" required>我声明拥有或已获授权使用此素材；此声明不代表独立法律核验。</label>
+    <label><input id="stinger-attach-ack" type="checkbox" required>我确认文件、ID、触发方式和副本名称，授权向本机服务上传此 WAV。原项目不变，新副本不继承旧撤销/重做历史。提交后需等待原子发布结果，不能取消发布。</label>
+    <p id="stinger-attach-error" class="field-error" role="alert" hidden></p>
+    <div class="modal-actions"><button id="stinger-attach-cancel" type="button" class="button">取消</button><button id="stinger-attach-submit" type="submit" class="button primary">检查并创建 Stinger 副本</button></div>
+  </form></dialog>
+  <dialog id="stinger-media-replace-dialog" class="modal" aria-labelledby="stinger-media-replace-title" aria-describedby="stinger-media-replace-description stinger-media-replace-limits"><form id="stinger-media-replace-form">
+    <h2 id="stinger-media-replace-title">替换 Stinger 音效并创建副本</h2>
+    <p id="stinger-media-replace-description">仅替换现有唯一 Stinger 的 resident 音效。原项目及 16 个场景 WAV 均不修改，保留图和 Stinger 参数。只接受干净已保存、无待应用操作或自选路线的恒定 BPM Stinger 项目。</p>
+    <p id="stinger-media-replace-limits" class="field-hint">这是独立音效替换，不是普通音源更新或继续编辑副本，不扩大 Live。新副本 generation 0、文档 revision 1，重新开始历史；不会自动试听。</p>
+    <label class="field-label" for="stinger-media-replace-file">兼容 WAV（1–48000 帧，最多 96044 bytes）</label><input id="stinger-media-replace-file" type="file" accept=".wav,audio/wav" required>
+    <p class="field-hint">标准 44-byte WAV 头、48 kHz、单声道、PCM16，最长 1 秒。不接受额外块；不转换、不裁剪、不补齐、不归一化。</p>
+    <p id="stinger-media-replace-file-status" class="field-hint" role="status"></p>
+    <label class="field-label" for="stinger-media-replace-name">新副本名称</label><input id="stinger-media-replace-name" maxlength="48" required autocomplete="off">
+    <label><input id="stinger-media-replace-rights" type="checkbox" required>我声明拥有或已获授权使用此素材；此声明不代表独立法律核验。</label>
+    <label><input id="stinger-media-replace-ack" type="checkbox" required>我确认音效文件和新副本名称，授权向本机服务上传此 WAV。原项目不变，新副本不继承旧撤销/重做历史。提交后需等待原子发布结果，不能取消发布。</label>
+    <p id="stinger-media-replace-error" class="field-error" role="alert" hidden></p>
+    <div class="modal-actions"><button id="stinger-media-replace-cancel" type="button" class="button">取消</button><button id="stinger-media-replace-submit" type="submit" class="button primary">替换音效并创建副本</button></div>
+  </form></dialog>
+  <dialog id="media-update-dialog" class="modal" aria-labelledby="media-update-title" aria-describedby="media-update-description"><form id="media-update-form">
+    <h2 id="media-update-title">更新音源并创建副本</h2>
+    <p id="media-update-description">选择一个当前已分配的 sound ID。所有使用该声音的轨道一起更新，保留图、Cue、布局、增益与其他媒体，仍为 16 个声音身份，不增加第 17 个声音。未分配声音请先通过添加轨道加入，再选择更新。</p>
+    <label class="field-label" for="media-update-sound">已分配声音（稳定 ID）</label><select id="media-update-sound" required></select>
+    <p id="media-update-target" class="field-hint"></p>
+    <label class="field-label" for="media-update-file">替换 WAV（最多 1 MiB）</label><input id="media-update-file" type="file" accept=".wav,audio/wav" required>
+    <p id="media-update-format">仅接受已经兼容的单声道 48 kHz PCM16、384000 帧 WAV。这里不转换、不裁剪、不补齐、不归一化；格式由原生工具验证。</p>
+    <button id="media-update-prepare" type="button" class="button">打开 WAV 准备工作台</button>
+    <p>手选 prepared.wav 仅证明该文件；原始录音与转换证据仍在独立准备包，不自动迁入此项目。</p>
+    <p id="media-update-file-status" class="field-hint" role="status"></p>
+    <label class="field-label" for="media-update-license">来源与使用授权声明</label><textarea id="media-update-license" maxlength="1024" required placeholder="单行来源、权利人、许可范围或许可证（最多 1024 UTF-8 bytes）"></textarea>
+    <p>这是你的声明，不代表系统独立验证了授权。</p>
+    <label class="field-label" for="media-update-name">新副本名称</label><input id="media-update-name" maxlength="48" required autocomplete="off">
+    <label><input id="media-update-ack" type="checkbox" required>我确认目标、文件与声明，授权向本机服务上传该 WAV 并核对大小和 SHA-256。原保存项目、旧媒体和旧历史保留，新副本开始新的撤销/重做历史，当前 Plan 只保留为操作证据。发布一旦开始不可取消。</label>
+    <p id="media-update-error" class="field-error" role="alert" hidden></p>
+    <div class="modal-actions"><button id="media-update-cancel" type="button" class="button">取消</button><button id="media-update-submit" type="submit" class="button primary">检查并创建音源更新副本</button></div>
+  </form></dialog>
+  <dialog id="stinger-sidechain-dialog" class="modal" aria-labelledby="stinger-sidechain-title"><form id="stinger-sidechain-form">
+    <h2 id="stinger-sidechain-title">添加音乐侧链并创建副本</h2>
+    <p>只接收干净已保存的恒定 BPM Stinger 项目。保留原工程及全部音频，不上传新素材。新副本从第 0 代、文档修订 1、空撤销/重做历史开始，不自动播放。</p>
+    <p>仅支持布局、Music 增益与压缩旁路、撤销重做、保存重开及默认路线 Build。固定检测预设 -18 dB、ratio 4、attack/hold/release/lookahead 0 不可调整。结构、层增益、Stinger 参数、checkpoint、媒体替换、导出及 Live 暂不开放。</p>
+    <p>触发限制（stable-only）：Stinger 仅在场景稳定时接收；转场请求在途会拒绝（RequestInProgress）。较早的 trigger / next_bar 请求若已在稳定时接受，可随后跨越 fade，但不保证任意时间都能触发。创建副本保留原同步方式与默认输入，不自动改时刻或重试；发布成功不等于运行时接收。</p>
+    <label for="stinger-sidechain-name">新项目名称</label><input id="stinger-sidechain-name" maxlength="48" required>
+    <label for="stinger-sidechain-gain">Music 增益（整数 -60 至 0 dB）</label><input id="stinger-sidechain-gain" type="number" min="-60" max="0" step="1" required>
+    <label><input id="stinger-sidechain-enabled" type="checkbox">启用侧链压缩；取消勾选仅旁路，仍保留 Music 增益与组合声明。</label>
+    <label><input id="stinger-sidechain-ack" type="checkbox" required>我确认新名称及历史重置边界，创建并切换到副本。</label>
+    <p id="stinger-sidechain-error" role="alert" hidden></p>
+    <div class="modal-actions"><button id="stinger-sidechain-cancel" type="button">取消</button><button id="stinger-sidechain-submit" type="submit">创建并打开侧链副本</button></div>
+  </form></dialog>
+  <dialog id="checkpoint-dialog" class="modal" aria-labelledby="checkpoint-title" aria-describedby="checkpoint-description stinger-checkpoint-description"><form id="checkpoint-form">
+    <h2 id="checkpoint-title">创建继续编辑副本</h2>
+    <p id="checkpoint-description">以当前草稿的准确状态创建并打开独立项目，包括未保存修改、恒定速度、出口 Cue、布局、增益、媒体和策略。恒定速度副本保留原 BPM，不改变速度。原保存项目及其已有历史保持不变。新副本从第 0 代、文档修订 1 开始，没有旧撤销/重做历史；之后导出的 ZIP 也不携带旧历史。当前 Plan 仅保留为操作证据，不代表把完整未保存历史归档为项目。这不会解除操作预算或存储限制，也不压缩原历史。</p>
+    <p id="stinger-checkpoint-description" hidden>使用独立 Stinger 副本工具固化当前完整草稿，包括未保存修改、当前撤销/重做位置和第 8 代的合法当前状态。保留恒定 BPM、图、布局、增益、Stinger 参数和全部音频；不上传或替换 WAV，不需要新素材权利声明。原项目及其历史不变。新副本从第 0 代、文档修订 1、空撤销/重做开始；当前 Plan 仅留作操作证据，不是完整旧历史归档。不接纳被拒绝的第 65 个动作，不放宽操作或存储预算，不扩大 Live，不自动播放。</p>
+    <label class="field-label" for="checkpoint-name">新项目名称</label><input id="checkpoint-name" type="text" maxlength="48" required autocomplete="off" spellcheck="false">
+    <label><input id="checkpoint-ack" type="checkbox" required>我确认以上新名称和历史边界，创建并切换到继续编辑副本。</label>
+    <p id="checkpoint-error" class="field-error" role="alert" hidden></p>
+    <div class="modal-actions"><button id="cancel-checkpoint" type="button" class="button">取消</button><button type="submit" class="button primary">确认创建并打开</button></div>
+  </form></dialog>
+  <dialog id="save-dialog" class="modal" aria-labelledby="save-title" aria-describedby="save-description"><form id="save-form"><div class="modal-icon" aria-hidden="true">↗</div><h2 id="save-title">另存一个新分支</h2><p id="save-description">创建独立的可编辑项目，保留原项目与来源记录。已有分支不会被覆盖。</p><label class="field-label" for="save-name">分支名称（工作区别名）</label><input id="save-name" name="name" type="text" placeholder="dawn-siege-v2" maxlength="48" pattern="[A-Za-z0-9][A-Za-z0-9 _\-]{0,47}" required autocomplete="off" spellcheck="false"><p class="field-hint">1–48 个英文字母、数字、空格、连字符或下划线；以字母或数字开头，末尾不能有空格。此名称只用于工作区，不改动项目内的 authored IDs。</p><p id="save-error" class="field-error" role="alert" hidden></p><div class="modal-actions"><button id="cancel-save" type="button" class="button">取消</button><button id="confirm-save" type="submit" class="button primary">另存新分支</button></div></form></dialog>
+  <dialog id="create-dialog" class="modal" aria-labelledby="create-title" aria-describedby="create-description">
+    <form id="create-form">
+      <div class="modal-icon" aria-hidden="true">＋</div>
+      <h2 id="create-title">从注册配方创建</h2>
+      <p id="create-description">使用本机已注册的 16 音源配方新建独立项目，不转换或修改当前项目。项目类型在创建后固定，不能在已有项目中切换。此处不上传文件，也不改变配方。</p>
+      <label class="field-label" for="recipe-select">已注册配方</label>
+      <select id="recipe-select" required></select>
+      <label class="field-label" for="create-profile">新项目类型（创建后固定）</label>
+      <select id="create-profile" name="profile" required aria-describedby="create-profile-hint">
+        <option value="recipe" selected>保持配方 V1/V2</option>
+        <option value="graph-v3" disabled>状态图</option>
+        <option value="graph-cue-v3" disabled>状态图 + 出口 Cue</option>
+      </select>
+      <p id="create-profile-hint" class="field-hint" aria-live="polite">按所选配方版本新建：V1 固定轨数，V2 可增减音轨。状态图新建需本机明确启用。</p>
+      <label class="field-label" for="create-name">项目名称（工作区别名）</label>
+      <input id="create-name" name="name" type="text" placeholder="my-scene-project" maxlength="48" pattern="[A-Za-z0-9][A-Za-z0-9 _\-]{0,47}" required autocomplete="off" spellcheck="false">
+      <p class="field-hint">1–48 个英文字母、数字、空格、连字符或下划线；以字母或数字开头，末尾不能有空格。此名称只用于工作区，不改动项目内的 authored IDs。</p>
+      <p id="create-error" class="field-error" role="alert" hidden></p>
+      <div class="modal-actions"><button id="cancel-create" type="button" class="button">取消</button><button id="confirm-create" type="submit" class="button primary">创建并打开</button></div>
+    </form>
+  </dialog>
+  <dialog id="wav-preparation-dialog" class="modal wav-preparation-modal" aria-labelledby="wav-preparation-title" aria-describedby="wav-preparation-scope">
+    <form id="wav-preparation-form">
+      <h2 id="wav-preparation-title">单个 WAV 预处理</h2>
+      <p id="wav-preparation-scope">独立工具，不自动创建项目或替换音源。结果可明确添加到新建暂存区或交给音源更新表单，仍须审核声明、分配或选择目标并提交。prepared.wav 非无损；原始录音与转换证据需另存准备包，项目只绑定衍生 WAV。</p>
+      <p>原生工具接受 44.1 / 48 / 96 kHz、单声道 FC 或双声道 FL+FR、完整时长 8–16 秒的 RIFF/WAVE；编码限 PCM 8/16/24/32 位或 IEEE 浮点 32/64 位。原始文件另限 16 MiB，所以部分高采样率 / 双声道 / 浮点组合达不到 16 秒。仅支持 fmt、data 和可选的 fact 块，其他元数据块会被拒绝。</p>
+      <label class="field-label" for="wav-preparation-file">一个原始 WAV（不超过 16 MiB）</label>
+      <input id="wav-preparation-file" type="file" accept=".wav,audio/wav" required aria-describedby="wav-preparation-file-note">
+      <p id="wav-preparation-file-note" class="field-hint">浏览器只读取并校验上传字节，不解码或重采样。完整源时长、采样率与声道布局以原生结果为准。</p>
+      <label class="field-label" for="wav-preparation-license">原始素材权利声明（由你声明，未经核实）</label>
+      <input id="wav-preparation-license" type="text" required autocomplete="off" aria-describedby="wav-preparation-license-hint">
+      <p id="wav-preparation-license-hint" class="field-hint">例如「本人创作并拥有此录音」。最多 1024 个 UTF-8 字节。</p>
+      <label class="field-label" for="wav-preparation-target">准备目标（不检测或改变音乐速度）</label>
+      <select id="wav-preparation-target" aria-describedby="wav-preparation-window"><option value="legacy" selected>原有八秒 · 384000 帧（默认）</option><option value="120">120 BPM 四小节 · 384000 帧</option><option value="125">125 BPM 四小节 · 368640 帧</option><option value="128">128 BPM 四小节 · 360000 帧</option><option value="144">144 BPM 四小节 · 320000 帧</option><option value="150">150 BPM 四小节 · 307200 帧</option></select>
+      <label class="field-label" for="wav-preparation-start">起点（秒，0–8，最多三位小数，毫秒精度）</label>
+      <input id="wav-preparation-start" type="text" inputmode="decimal" value="0.000" required autocomplete="off" aria-describedby="wav-preparation-window">
+      <p id="wav-preparation-window" class="field-hint" aria-live="polite"></p>
+      <p id="wav-preparation-warning">先将完整原始音频按固定原生 SRC 转为 48 kHz，再选取你指定的半开区间。双声道使用算术平均 (L+R)/2，反相内容可能抵消；单声道直接取样。结果量化为单声道 48 kHz PCM16，长度准确按所选目标裁剪；这不是无损转换，即使原始编码已是 PCM16。不会检测速度、时间拉伸、补零、调增益、限幅、归一化或移动所选窗口，也不改变静音区间；窗口超出源范围会失败。</p>
+      <p>独立准备包保留原始文件、请求与转换证据。后续原生项目导入只绑定你选择的规范 WAV，项目便携包不会携带这条预处理证据链。请另行保管原始素材和准备包；点击下载不代表已保存到本机。</p>
+      <label class="wav-preparation-consent" for="wav-preparation-ack"><input id="wav-preparation-ack" type="checkbox" required> 我已核对上方准确区间，理解算术平均的抵消风险、PCM16 非无损量化，以及原始文件与预处理证据需单独保留。</label>
+      <p id="wav-preparation-message" role="status" aria-live="polite"></p>
+      <div class="modal-actions"><button id="close-wav-preparation" type="button" class="button">关闭（不取消操作）</button><button id="retry-wav-preparation-restore" type="button" class="button" hidden>以原标识重查预处理恢复请求</button><button id="check-wav-preparation" type="button" class="button" hidden>查询原操作结果</button><button id="submit-wav-preparation" type="submit" class="button primary">准备这个 WAV</button></div>
+    </form>
+    <section id="wav-preparation-result" aria-label="原生 WAV 预处理结果" hidden></section>
+    <section id="wav-preparation-recovery" aria-label="旧服务 WAV 预处理恢复"></section>
+  </dialog>
+  <dialog id="stem-create-dialog" class="modal stem-create-modal" aria-labelledby="stem-create-title" aria-describedby="stem-format-hint">
+    <form id="stem-create-form">
+      <h2 id="stem-create-title">用自己的 WAV 新建</h2>
+      <p id="stem-format-hint">4 个场景 × 每场景 4 个音源。每个文件必须是单声道、48 kHz、准确 8 秒（384000 帧）的 WAV，按 16 槽展开后的文件合计最多 16 MiB（复用也逐槽计入），上传清单最多 64 KiB。固定时基，不转换、不重采样、不裁剪；准确支持的 WAV 编码与音频质量由原生工具最终验证。</p>
+      <p>创建独立的可编辑 V3 项目，原项目与原文件不被覆盖。先核对下面 4 × 4 映射，再点击「检查音源」进行原生只读检查。检查不创建项目、不切换当前工作副本。创建前也会自动重新检查，失败时保留选择供修正；创建后另行构建试听。</p>
+      <label class="field-label" for="stem-project-name">新项目显示名称</label>
+      <input id="stem-project-name" type="text" maxlength="48" required autocomplete="off" aria-describedby="stem-name-hint">
+      <p id="stem-name-hint" class="field-hint">1–48 个 ASCII 字母、数字、空格、下划线或连字符，以字母或数字开头，无首尾空格。场景与音源名称要求更严格：1–32 个 ASCII 字母、数字、下划线或连字符，以字母开头。场景名称全局唯一，音源名称在场景内唯一。</p>
+      <label class="field-label" for="stem-profile">项目类型（创建后固定）</label>
+      <select id="stem-profile" required aria-describedby="stem-profile-hint">
+        <option value="graph-v3" selected>普通 V3 状态图</option>
+        <option value="graph-cue-v3">V3 状态图 + 出口 Cue</option>
+        <option value="graph-constant-tempo-v3">V3 恒定速度状态图</option>
+        <option value="graph-fixed-meter-v3">V3 固定 6/8 · 3+3 · 120 四分音符 BPM（新建）</option>
+      </select>
+      <div id="stem-bpm-field" hidden>
+        <label for="stem-bpm">恒定 BPM（创建后固定）</label>
+        <select id="stem-bpm" aria-describedby="stem-profile-hint">
+          <option value="120" selected>120 BPM</option><option value="125">125 BPM</option><option value="128">128 BPM</option><option value="144">144 BPM</option><option value="150">150 BPM</option>
+        </select>
+      </div>
+      <p id="stem-profile-hint" class="field-hint" aria-live="polite"></p>
+      <section class="stem-tray" aria-labelledby="stem-tray-title">
+        <h3 id="stem-tray-title">本次导入的原始 WAV 暂存区（可选，1–16 份）</h3>
+        <p id="stem-tray-hint" class="field-hint">一次选择原始文件，再逐槽分配或明确预览批量映射。不会自动填充或编曲；也可保留逐槽手动选择。此处不是项目素材库：取消后仅本页暂存，刷新、离开页面或成功创建后清除。替换原始文件请先移除再添加；移除或清空会清除对应分配槽，不影响手动槽。相同名称或内容仍是独立条目。</p>
+        <label for="stem-tray-files">添加原始 WAV（不会替换现有条目或分配）</label>
+        <input id="stem-tray-files" type="file" accept=".wav,audio/wav" multiple aria-describedby="stem-tray-hint stem-tray-status">
+        <button id="stem-tray-prepare" type="button" class="button">准备一个 WAV（保留当前暂存与分配）</button>
+        <p id="stem-tray-status" role="status" aria-live="polite"></p>
+        <div id="stem-tray-list" class="stem-tray-list"></div>
+        <button id="clear-stem-tray" type="button" class="button ghost small">清空暂存区及其分配槽（保留手动槽）</button>
+        <p id="stem-tray-warning" class="stem-tray-warning" role="status" aria-live="polite" hidden></p>
+      </section>
+      <section class="stem-batch" aria-labelledby="stem-batch-title">
+        <h3 id="stem-batch-title">批量映射到空槽</h3>
+        <p class="field-hint">先填写暂存文件声明，可用上移/下移调整顺序。明确选择方式后查看每个目标槽及复用关系，确认才应用。不会按文件名猜测、覆盖已有文件/来源/声明，或自动上传。文件、顺序、名称、类型、BPM 或声明变化后须重新预览。</p>
+        <label for="stem-batch-mode">映射方式（必须明确选择）</label>
+        <select id="stem-batch-mode">
+          <option value="" selected>请选择映射方式</option>
+          <option value="ordered-empty">按暂存顺序逐一填空槽（条目数须等于空槽数）</option>
+          <option value="repeat-four">4 份按音源 1–4 复用到各场景的空槽</option>
+        </select>
+        <button id="preview-stem-batch" type="button" class="button">预览批量映射（不分配）</button>
+        <div id="stem-batch-review" hidden>
+          <p id="stem-batch-summary" class="field-hint"></p>
+          <ol id="stem-batch-preview-list" aria-label="待确认的批量槽映射"></ol>
+          <label><input id="stem-batch-ack" type="checkbox">我已核对目标槽、文件、顺序、复用次数和声明，确认仅分配以上空槽。</label>
+          <button id="apply-stem-batch" type="button" class="button primary" disabled>应用已核对的映射</button>
+          <button id="cancel-stem-batch" type="button" class="button">取消此预览</button>
+        </div>
+        <button id="undo-stem-batch" type="button" class="button ghost small" disabled>撤销刚才的批量分配（仅后续选择未改变时）</button>
+        <p id="stem-batch-status" role="status" aria-live="polite"></p>
+      </section>
+      <div class="stem-license-group">
+        <label class="field-label" for="stem-license-all">共同授权声明（可选）</label>
+        <input id="stem-license-all" type="text" maxlength="1024" autocomplete="off" aria-describedby="stem-license-hint">
+        <button id="apply-stem-license" type="button" class="button small">将此声明应用到可编辑的原始文件和手动槽</button>
+        <p id="stem-license-hint" class="field-hint">为每份音源填写真实来源与使用授权，最多 1024 UTF-8 字节，不含控制字符。若全部音源具有相同授权，可明确应用共同声明到可编辑的暂存条目和手动槽（恢复关联声明除外），再逐槽检查；不会自动指定许可证。</p>
+      </div>
+      <div class="stem-scene-mapping" aria-label="四场景各四音源映射">
+        <section class="stem-scene-group" aria-labelledby="stem-scene-1-heading">
+          <h3 id="stem-scene-1-heading">场景 1 / 4</h3>
+          <label for="stem-scene-1">场景 1 名称</label>
+          <input id="stem-scene-1" type="text" value="scene1" maxlength="32" required autocomplete="off" spellcheck="false">
+          <div class="stem-source-slot">
+            <h4>场景 1 · 音源 1 / 4</h4>
+            <label for="stem-1-1-name">音源名称</label>
+            <input id="stem-1-1-name" type="text" value="stem1" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-1-1-source">明确选择此槽的来源</label>
+            <select id="stem-1-1-source" aria-describedby="stem-1-1-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-1-1-file">分配本机 WAV</label>
+            <input id="stem-1-1-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-1-1-file-status">
+            <span id="stem-1-1-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-1-1-clear" type="button" class="button ghost small" aria-label="清除场景 1 音源 1 的文件选择">清除此文件选择</button>
+            <label for="stem-1-1-license">此音源的来源与授权声明</label>
+            <input id="stem-1-1-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-1-1-license-link">
+            <span id="stem-1-1-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 1 · 音源 2 / 4</h4>
+            <label for="stem-1-2-name">音源名称</label>
+            <input id="stem-1-2-name" type="text" value="stem2" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-1-2-source">明确选择此槽的来源</label>
+            <select id="stem-1-2-source" aria-describedby="stem-1-2-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-1-2-file">分配本机 WAV</label>
+            <input id="stem-1-2-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-1-2-file-status">
+            <span id="stem-1-2-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-1-2-clear" type="button" class="button ghost small" aria-label="清除场景 1 音源 2 的文件选择">清除此文件选择</button>
+            <label for="stem-1-2-license">此音源的来源与授权声明</label>
+            <input id="stem-1-2-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-1-2-license-link">
+            <span id="stem-1-2-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 1 · 音源 3 / 4</h4>
+            <label for="stem-1-3-name">音源名称</label>
+            <input id="stem-1-3-name" type="text" value="stem3" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-1-3-source">明确选择此槽的来源</label>
+            <select id="stem-1-3-source" aria-describedby="stem-1-3-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-1-3-file">分配本机 WAV</label>
+            <input id="stem-1-3-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-1-3-file-status">
+            <span id="stem-1-3-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-1-3-clear" type="button" class="button ghost small" aria-label="清除场景 1 音源 3 的文件选择">清除此文件选择</button>
+            <label for="stem-1-3-license">此音源的来源与授权声明</label>
+            <input id="stem-1-3-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-1-3-license-link">
+            <span id="stem-1-3-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 1 · 音源 4 / 4</h4>
+            <label for="stem-1-4-name">音源名称</label>
+            <input id="stem-1-4-name" type="text" value="stem4" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-1-4-source">明确选择此槽的来源</label>
+            <select id="stem-1-4-source" aria-describedby="stem-1-4-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-1-4-file">分配本机 WAV</label>
+            <input id="stem-1-4-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-1-4-file-status">
+            <span id="stem-1-4-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-1-4-clear" type="button" class="button ghost small" aria-label="清除场景 1 音源 4 的文件选择">清除此文件选择</button>
+            <label for="stem-1-4-license">此音源的来源与授权声明</label>
+            <input id="stem-1-4-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-1-4-license-link">
+            <span id="stem-1-4-license-link" class="field-hint"></span>
+          </div>
+        </section>
+        <section class="stem-scene-group" aria-labelledby="stem-scene-2-heading">
+          <h3 id="stem-scene-2-heading">场景 2 / 4</h3>
+          <label for="stem-scene-2">场景 2 名称</label>
+          <input id="stem-scene-2" type="text" value="scene2" maxlength="32" required autocomplete="off" spellcheck="false">
+          <div class="stem-source-slot">
+            <h4>场景 2 · 音源 1 / 4</h4>
+            <label for="stem-2-1-name">音源名称</label>
+            <input id="stem-2-1-name" type="text" value="stem1" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-2-1-source">明确选择此槽的来源</label>
+            <select id="stem-2-1-source" aria-describedby="stem-2-1-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-2-1-file">分配本机 WAV</label>
+            <input id="stem-2-1-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-2-1-file-status">
+            <span id="stem-2-1-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-2-1-clear" type="button" class="button ghost small" aria-label="清除场景 2 音源 1 的文件选择">清除此文件选择</button>
+            <label for="stem-2-1-license">此音源的来源与授权声明</label>
+            <input id="stem-2-1-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-2-1-license-link">
+            <span id="stem-2-1-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 2 · 音源 2 / 4</h4>
+            <label for="stem-2-2-name">音源名称</label>
+            <input id="stem-2-2-name" type="text" value="stem2" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-2-2-source">明确选择此槽的来源</label>
+            <select id="stem-2-2-source" aria-describedby="stem-2-2-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-2-2-file">分配本机 WAV</label>
+            <input id="stem-2-2-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-2-2-file-status">
+            <span id="stem-2-2-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-2-2-clear" type="button" class="button ghost small" aria-label="清除场景 2 音源 2 的文件选择">清除此文件选择</button>
+            <label for="stem-2-2-license">此音源的来源与授权声明</label>
+            <input id="stem-2-2-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-2-2-license-link">
+            <span id="stem-2-2-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 2 · 音源 3 / 4</h4>
+            <label for="stem-2-3-name">音源名称</label>
+            <input id="stem-2-3-name" type="text" value="stem3" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-2-3-source">明确选择此槽的来源</label>
+            <select id="stem-2-3-source" aria-describedby="stem-2-3-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-2-3-file">分配本机 WAV</label>
+            <input id="stem-2-3-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-2-3-file-status">
+            <span id="stem-2-3-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-2-3-clear" type="button" class="button ghost small" aria-label="清除场景 2 音源 3 的文件选择">清除此文件选择</button>
+            <label for="stem-2-3-license">此音源的来源与授权声明</label>
+            <input id="stem-2-3-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-2-3-license-link">
+            <span id="stem-2-3-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 2 · 音源 4 / 4</h4>
+            <label for="stem-2-4-name">音源名称</label>
+            <input id="stem-2-4-name" type="text" value="stem4" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-2-4-source">明确选择此槽的来源</label>
+            <select id="stem-2-4-source" aria-describedby="stem-2-4-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-2-4-file">分配本机 WAV</label>
+            <input id="stem-2-4-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-2-4-file-status">
+            <span id="stem-2-4-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-2-4-clear" type="button" class="button ghost small" aria-label="清除场景 2 音源 4 的文件选择">清除此文件选择</button>
+            <label for="stem-2-4-license">此音源的来源与授权声明</label>
+            <input id="stem-2-4-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-2-4-license-link">
+            <span id="stem-2-4-license-link" class="field-hint"></span>
+          </div>
+        </section>
+        <section class="stem-scene-group" aria-labelledby="stem-scene-3-heading">
+          <h3 id="stem-scene-3-heading">场景 3 / 4</h3>
+          <label for="stem-scene-3">场景 3 名称</label>
+          <input id="stem-scene-3" type="text" value="scene3" maxlength="32" required autocomplete="off" spellcheck="false">
+          <div class="stem-source-slot">
+            <h4>场景 3 · 音源 1 / 4</h4>
+            <label for="stem-3-1-name">音源名称</label>
+            <input id="stem-3-1-name" type="text" value="stem1" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-3-1-source">明确选择此槽的来源</label>
+            <select id="stem-3-1-source" aria-describedby="stem-3-1-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-3-1-file">分配本机 WAV</label>
+            <input id="stem-3-1-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-3-1-file-status">
+            <span id="stem-3-1-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-3-1-clear" type="button" class="button ghost small" aria-label="清除场景 3 音源 1 的文件选择">清除此文件选择</button>
+            <label for="stem-3-1-license">此音源的来源与授权声明</label>
+            <input id="stem-3-1-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-3-1-license-link">
+            <span id="stem-3-1-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 3 · 音源 2 / 4</h4>
+            <label for="stem-3-2-name">音源名称</label>
+            <input id="stem-3-2-name" type="text" value="stem2" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-3-2-source">明确选择此槽的来源</label>
+            <select id="stem-3-2-source" aria-describedby="stem-3-2-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-3-2-file">分配本机 WAV</label>
+            <input id="stem-3-2-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-3-2-file-status">
+            <span id="stem-3-2-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-3-2-clear" type="button" class="button ghost small" aria-label="清除场景 3 音源 2 的文件选择">清除此文件选择</button>
+            <label for="stem-3-2-license">此音源的来源与授权声明</label>
+            <input id="stem-3-2-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-3-2-license-link">
+            <span id="stem-3-2-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 3 · 音源 3 / 4</h4>
+            <label for="stem-3-3-name">音源名称</label>
+            <input id="stem-3-3-name" type="text" value="stem3" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-3-3-source">明确选择此槽的来源</label>
+            <select id="stem-3-3-source" aria-describedby="stem-3-3-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-3-3-file">分配本机 WAV</label>
+            <input id="stem-3-3-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-3-3-file-status">
+            <span id="stem-3-3-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-3-3-clear" type="button" class="button ghost small" aria-label="清除场景 3 音源 3 的文件选择">清除此文件选择</button>
+            <label for="stem-3-3-license">此音源的来源与授权声明</label>
+            <input id="stem-3-3-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-3-3-license-link">
+            <span id="stem-3-3-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 3 · 音源 4 / 4</h4>
+            <label for="stem-3-4-name">音源名称</label>
+            <input id="stem-3-4-name" type="text" value="stem4" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-3-4-source">明确选择此槽的来源</label>
+            <select id="stem-3-4-source" aria-describedby="stem-3-4-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-3-4-file">分配本机 WAV</label>
+            <input id="stem-3-4-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-3-4-file-status">
+            <span id="stem-3-4-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-3-4-clear" type="button" class="button ghost small" aria-label="清除场景 3 音源 4 的文件选择">清除此文件选择</button>
+            <label for="stem-3-4-license">此音源的来源与授权声明</label>
+            <input id="stem-3-4-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-3-4-license-link">
+            <span id="stem-3-4-license-link" class="field-hint"></span>
+          </div>
+        </section>
+        <section class="stem-scene-group" aria-labelledby="stem-scene-4-heading">
+          <h3 id="stem-scene-4-heading">场景 4 / 4</h3>
+          <label for="stem-scene-4">场景 4 名称</label>
+          <input id="stem-scene-4" type="text" value="scene4" maxlength="32" required autocomplete="off" spellcheck="false">
+          <div class="stem-source-slot">
+            <h4>场景 4 · 音源 1 / 4</h4>
+            <label for="stem-4-1-name">音源名称</label>
+            <input id="stem-4-1-name" type="text" value="stem1" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-4-1-source">明确选择此槽的来源</label>
+            <select id="stem-4-1-source" aria-describedby="stem-4-1-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-4-1-file">分配本机 WAV</label>
+            <input id="stem-4-1-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-4-1-file-status">
+            <span id="stem-4-1-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-4-1-clear" type="button" class="button ghost small" aria-label="清除场景 4 音源 1 的文件选择">清除此文件选择</button>
+            <label for="stem-4-1-license">此音源的来源与授权声明</label>
+            <input id="stem-4-1-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-4-1-license-link">
+            <span id="stem-4-1-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 4 · 音源 2 / 4</h4>
+            <label for="stem-4-2-name">音源名称</label>
+            <input id="stem-4-2-name" type="text" value="stem2" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-4-2-source">明确选择此槽的来源</label>
+            <select id="stem-4-2-source" aria-describedby="stem-4-2-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-4-2-file">分配本机 WAV</label>
+            <input id="stem-4-2-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-4-2-file-status">
+            <span id="stem-4-2-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-4-2-clear" type="button" class="button ghost small" aria-label="清除场景 4 音源 2 的文件选择">清除此文件选择</button>
+            <label for="stem-4-2-license">此音源的来源与授权声明</label>
+            <input id="stem-4-2-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-4-2-license-link">
+            <span id="stem-4-2-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 4 · 音源 3 / 4</h4>
+            <label for="stem-4-3-name">音源名称</label>
+            <input id="stem-4-3-name" type="text" value="stem3" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-4-3-source">明确选择此槽的来源</label>
+            <select id="stem-4-3-source" aria-describedby="stem-4-3-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-4-3-file">分配本机 WAV</label>
+            <input id="stem-4-3-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-4-3-file-status">
+            <span id="stem-4-3-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-4-3-clear" type="button" class="button ghost small" aria-label="清除场景 4 音源 3 的文件选择">清除此文件选择</button>
+            <label for="stem-4-3-license">此音源的来源与授权声明</label>
+            <input id="stem-4-3-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-4-3-license-link">
+            <span id="stem-4-3-license-link" class="field-hint"></span>
+          </div>
+          <div class="stem-source-slot">
+            <h4>场景 4 · 音源 4 / 4</h4>
+            <label for="stem-4-4-name">音源名称</label>
+            <input id="stem-4-4-name" type="text" value="stem4" maxlength="32" required autocomplete="off" spellcheck="false">
+            <label for="stem-4-4-source">明确选择此槽的来源</label>
+            <select id="stem-4-4-source" aria-describedby="stem-4-4-file-status"><option value="">手动选择本机 WAV</option></select>
+            <label for="stem-4-4-file">分配本机 WAV</label>
+            <input id="stem-4-4-file" type="file" accept=".wav,audio/wav" required aria-describedby="stem-4-4-file-status">
+            <span id="stem-4-4-file-status" class="field-hint" aria-live="polite">尚未分配 WAV</span>
+            <button id="stem-4-4-clear" type="button" class="button ghost small" aria-label="清除场景 4 音源 4 的文件选择">清除此文件选择</button>
+            <label for="stem-4-4-license">此音源的来源与授权声明</label>
+            <input id="stem-4-4-license" type="text" maxlength="1024" required autocomplete="off" aria-describedby="stem-4-4-license-link">
+            <span id="stem-4-4-license-link" class="field-hint"></span>
+          </div>
+        </section>
+      </div>
+      <p id="stem-selection-status" role="status" aria-live="polite"></p>
+      <p class="field-hint">刷新后必须按原映射重新选择同一批文件。浏览器仅保存待确认请求的摘要与映射，不保存 WAV 字节。未确认结果时只能核对同一请求。开始读取文件后仍可取消；服务登记后的检查和创建不支持取消，创建不支持取消发布。</p>
+      <p id="stem-check-result" class="stem-check-result" role="status" aria-live="polite" hidden></p>
+      <p id="stem-create-error" class="field-error" role="alert" hidden></p>
+      <div class="modal-actions stem-create-actions">
+        <button id="clear-stem-files" type="button" class="button ghost">清空暂存区和全部文件选择</button>
+        <button id="cancel-stem-create" type="button" class="button">取消</button>
+        <button id="check-stems" type="button" class="button">检查音源</button>
+        <button id="confirm-stem-create" type="submit" class="button primary">创建并打开</button>
+      </div>
+    </form>
+  </dialog>
+  <noscript><div class="no-script">此本地编辑器需要启用 JavaScript。原项目未被修改。</div></noscript>
+</body>
+</html>

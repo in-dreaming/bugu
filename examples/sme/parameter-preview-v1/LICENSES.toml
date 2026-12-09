@@ -1,0 +1,20 @@
+schema = "bugu.fixture-license/v1"
+source = "Original generated analytic waveforms; generate.py in this directory"
+license = "CC0-1.0"
+copyright = "2026 Bugu SME contributors"
+license_url = "https://creativecommons.org/publicdomain/zero/1.0/"
+command = "python3 examples/sme/parameter-preview-v1/generate.py --check"
+manifest = "manifest.json"
+upstream_notice = "tests/fixtures/sme/media-pipeline/LICENSES.toml"
+
+[[sources]]
+files = ["linear/audio/analytic-stem.wav", "curved/audio/analytic-stem.wav"]
+origin = "tests/fixtures/sme/media-pipeline/mono.wav"
+generator = "tests/fixtures/sme/media-pipeline/generate.py"
+description = "1000 Hz sine, amplitude 0.15; original CC0 analytic PCM"
+
+[[sources]]
+files = ["linear/audio/alignment.wav", "curved/audio/alignment.wav"]
+origin = "tests/fixtures/sme/author-preview-parameter/fixture.zig: alignmentWav"
+generator = "examples/sme/parameter-preview-v1/generate.py"
+description = "700 Hz sine at amplitude 0.11 and phase 0.3 radians, plus 1300 Hz sine at amplitude 0.03; original CC0 analytic PCM"

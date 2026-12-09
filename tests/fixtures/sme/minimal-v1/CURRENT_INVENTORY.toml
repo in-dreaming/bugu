@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: CC0-1.0
+schema_version = 1
+inventory_kind = "current_files_separate_from_historical_provenance"
+license = "CC0-1.0"
+source = "Existing synthetic/prevalidated fixture assets and the reviewed current-layout test migration; no new recording"
+historical_inventory = "LICENSES.toml"
+self_hash_policy = "This inventory excludes itself; outer Git/publication manifests bind its bytes."
+legacy_generation_claim = "Historical hashes are preserved, not a claim that current tools regenerate the legacy binary."
+current_generator_output = "minimal-major1-minor1-50tables.hex"
+current_generator_does_not_write = ["minimal-v1.smebank", "project.toml", "quality-records.json"]
+verification_scope = "Byte/hash/header inspection only for this documentation change; no Zig or media regeneration run."
+
+[current_decoded_bank]
+major = 1
+minor = 1
+directory_count = 50
+byte_length = 14328
+sha256 = "803003217b01241b77b9fb12ace3cd2eb22a41659170b975ad760815ce7e803d"
+
+[[files]]
+path = "silence-mono-48k.f32le"
+role = "preserved_fixture_asset_or_helper"
+license = "CC0-1.0"
+byte_length = 3840
+sha256 = "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576"
+
+[[files]]
+path = "silence-mono-48k.opus"
+role = "preserved_fixture_asset_or_helper"
+license = "CC0-1.0"
+byte_length = 476
+sha256 = "871e0dab619e4740420c60cac672a369522019a441e282e70b98936cd6ebad14"
+
+[[files]]
+path = "media-report.json"
+role = "preserved_fixture_asset_or_helper"
+license = "CC0-1.0"
+byte_length = 10221
+sha256 = "f2534311ce8bef245f0a8595acd608eea01696433d6242e4136a0c0f710c8bee"
+
+[[files]]
+path = "media-manifest.json"
+role = "preserved_fixture_asset_or_helper"
+license = "CC0-1.0"
+byte_length = 2137
+sha256 = "d14fb70e44dcdc5fd7e8df57d0fdc49cd1dcd9c4271d8eec744d3e014eb34e13"
+
+[[files]]
+path = "generate_media.py"
+role = "preserved_fixture_asset_or_helper"
+license = "CC0-1.0"
+byte_length = 17217
+sha256 = "65e54d0f12b8ffd5b6d9be39d9d97048b47ae2bb13c5bf7d9d46a33c7af5afe0"
+
+[[files]]
+path = "README.md"
+role = "current_documentation"
+license = "CC0-1.0"
+byte_length = 11993
+sha256 = "41be651dfc414221220e5e465130aa93df1bcd6e100b157c829b2a485b4b1f4a"
+
+[[files]]
+path = "fixture.zig"
+role = "current_ir_fixture"
+license = "CC0-1.0"
+byte_length = 10576
+sha256 = "8dec5d23fdafcaf810a6646e5cdcafd9d97e0c997c4607745c76a5192d5c8dfb"
+
+[[files]]
+path = "generate_bank.zig"
+role = "current_hex_only_generator"
+license = "CC0-1.0"
+byte_length = 852
+sha256 = "27b6758e83f34c1159aabc9c96153ada09fd3346e9457bc4b55aeaf91368846d"
+
+[[files]]
+path = "project.toml"
+role = "preserved_authored_source_fixture"
+license = "CC0-1.0"
+byte_length = 28215
+sha256 = "5a865165a926bffd283bece6c2341e38e5fbb77652d25da0885da01b887964a7"
+
+[[files]]
+path = "minimal-v1.smebank"
+role = "immutable_legacy_rejection_binary"
+license = "CC0-1.0"
+byte_length = 14024
+sha256 = "1e21491c6790ec4e0bcbe467190867bb82ec8c458df76dcf18bf240d73b72299"
+
+[[files]]
+path = "source_writer.zig"
+role = "preserved_fixture_asset_or_helper"
+license = "CC0-1.0"
+byte_length = 5602
+sha256 = "0a0a116e09f865bda8d659c39de829d27ddf45a742bc7a6bc29b1340713eb9ff"
+
+[[files]]
+path = "quality-records.json"
+role = "preserved_quality_records"
+license = "CC0-1.0"
+byte_length = 16751
+sha256 = "c2593a6cd4be3d2a59e1ff20c423a0d75b9e80db9a533e63c7d936131f6029cc"
+
+[[files]]
+path = "LICENSES.toml"
+role = "preserved_historical_inventory_with_explicit_scope"
+license = "CC0-1.0"
+byte_length = 3286
+sha256 = "0284f841ab499638e4db8739d48b147e62a82850d7a5a86f9e21d277f6bf5742"
+
+[[files]]
+path = "minimal-major1-minor1-50tables.hex"
+role = "current_layout_hex_fixture"
+license = "CC0-1.0"
+byte_length = 28656
+sha256 = "8100a263c4ba583a73acfc49020cdd6e859218dc4bd498c492bec70130c3d759"

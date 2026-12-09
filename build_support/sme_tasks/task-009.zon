@@ -2,7 +2,11 @@
     .schema_version = 1,
     .task_id = "TASK-009",
     .modules = .{
+        .{ .name = "sme-planner-replay-fixture", .root_source_file = "tests/fixtures/sme/planner/replay/scenario.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-tempo", .module = "sme-tempo" }, .{ .name = "sme-planner-media-fixture", .module = "sme-planner-media-fixture" } } },
+        .{ .name = "sme-planner-compiler-fixture", .root_source_file = "tests/fixtures/sme/planner/compiler/fixture.zig" },
+        .{ .name = "sme-planner-media-fixture", .root_source_file = "tests/fixtures/sme/planner/media_fixture.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-opus", .module = "sme-opus" }, .{ .name = "sme-compiler", .module = "sme-compiler" }, .{ .name = "sme-media-pipeline", .module = "sme-media-pipeline" }, .{ .name = "sme-streaming", .module = "sme-streaming" }, .{ .name = "sme-trace", .module = "sme-trace" } } },
         .{ .name = "sme-planner", .root_source_file = "src/music/planner.zig", .imports = .{ .{ .name = "music", .module = "music" }, .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-clock", .module = "sme-clock" }, .{ .name = "sme-director", .module = "sme-director" }, .{ .name = "sme-selector", .module = "sme-selector" }, .{ .name = "sme-streaming", .module = "sme-streaming" }, .{ .name = "sme-trace", .module = "sme-trace" } } },
         .{ .name = "sme-transition-compiler", .root_source_file = "tools/sme_compiler/transitions.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-compiler", .module = "sme-compiler" } } },
     },
+    .checks = .{ .{ .name = "sme-loop-tail-layout-check", .tests = .{"tests/sme/loop_tail_layout_test.zig"} }, .{ .name = "sme-planner-loop-tail-check", .tests = .{"tests/sme/planner_loop_tail_test.zig"} }, .{ .name = "sme-planner-replay-test", .tests = .{"tests/sme/planner_replay_test.zig"} }, .{ .name = "sme-planner-wire-test", .tests = .{"tests/sme/planner_wire_test.zig"} }, .{ .name = "sme-planner-compiler-test", .tests = .{"tests/sme/planner_compiler_test.zig"} }, .{ .name = "sme-planner-test", .tests = .{"tests/sme/planner_test.zig"} }, .{ .name = "sme-planner-trace-test", .tests = .{"tests/sme/planner_trace_test.zig"} } },
 }

@@ -1,0 +1,43 @@
+{
+  "schema": "bugu.sme.parameter-preview-assets/v1",
+  "license": "CC0-1.0",
+  "source": "Original generated analytic waveforms; generate.py",
+  "assets": [
+    {
+      "file": "linear/audio/analytic-stem.wav",
+      "sha256": "0395d92e3ee5624d8f230989074fedb7052cd6293d716d70cd27378312677b24",
+      "bytes": 4844,
+      "source_rate": 48000,
+      "channels": 1,
+      "pcm_bits": 16,
+      "source_frames": 2400
+    },
+    {
+      "file": "linear/audio/alignment.wav",
+      "sha256": "d8ca3bfb656c980abb8b6e115b37bac1a89f4d152a3b6c6f94b59fe949a67a83",
+      "bytes": 4844,
+      "source_rate": 48000,
+      "channels": 1,
+      "pcm_bits": 16,
+      "source_frames": 2400
+    },
+    {
+      "file": "curved/audio/analytic-stem.wav",
+      "sha256": "0395d92e3ee5624d8f230989074fedb7052cd6293d716d70cd27378312677b24",
+      "bytes": 4844,
+      "source_rate": 48000,
+      "channels": 1,
+      "pcm_bits": 16,
+      "source_frames": 2400
+    },
+    {
+      "file": "curved/audio/alignment.wav",
+      "sha256": "d8ca3bfb656c980abb8b6e115b37bac1a89f4d152a3b6c6f94b59fe949a67a83",
+      "bytes": 4844,
+      "source_rate": 48000,
+      "channels": 1,
+      "pcm_bits": 16,
+      "source_frames": 2400
+    }
+  ]
+}

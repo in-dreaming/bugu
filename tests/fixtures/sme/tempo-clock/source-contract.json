@@ -1,0 +1,24 @@
+{
+  "schema": "bugu.music.source/v1",
+  "tempo_header": {
+    "default_ppq": 960,
+    "minimum_ppq": 24,
+    "maximum_ppq": 9600,
+    "ppq_multiple": 24,
+    "beat_unit": "quarter_note",
+    "ramp_domain": "seconds",
+    "rounding": "nearest_ties_even",
+    "milli_bpm_minimum": 1000,
+    "milli_bpm_maximum": 1000000
+  },
+  "sample_rate": 48000,
+  "encoded_limits": { "regions": 65536, "combined_grid_entries": 16777216 },
+  "standalone_default_budget": {
+    "max_regions": 4096,
+    "max_grid_entries": 1048576,
+    "max_peak_bytes": 134217728
+  },
+  "canonical_compound_defaults": { "6/8": [3, 3], "9/8": [3, 3, 3], "12/8": [3, 3, 3, 3] },
+  "oracle": "golden.json",
+  "oracle_precision_decimal_digits": 110
+}

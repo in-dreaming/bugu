@@ -1,0 +1,16 @@
+.{
+    .schema_version = 1,
+    .task_id = "TASK-033",
+    .targets = .{
+        .{ .name = "sme-constant-tempo-stinger-attach-v1-probe-build", .artifact_name = "sme-constant-tempo-stinger-attach-v1-probe", .root_source_file = "tools/sme_authoring/tests/constant_tempo_stinger_attach_v1_probe.zig", .kind = .executable, .build_only = true, .install = true, .imports = .{
+            .{ .name = "sme-author-graph-project-v3", .module = "sme-author-graph-project-v3" },
+            .{ .name = "sme-author-attach-versioned-graph-project-v3", .module = "sme-author-attach-versioned-graph-project-v3" },
+            .{ .name = "sme-author-create-scene", .module = "sme-author-create-scene" },
+        } },
+        .{ .name = "sme-constant-tempo-stinger-attach-v1-build", .artifact_name = "sme-constant-tempo-stinger-attach-v1", .root_source_file = "tools/sme_authoring/constant_tempo_stinger_attach_v1_main.zig", .kind = .executable, .build_only = true, .install = true, .imports = .{
+            .{ .name = "sme-author-graph-project-v3", .module = "sme-author-graph-project-v3" },
+            .{ .name = "sme-author-attach-versioned-graph-project-v3", .module = "sme-author-attach-versioned-graph-project-v3" },
+        } },
+    },
+    .checks = .{.{ .name = "sme-constant-tempo-stinger-attach-v1-check", .tests = .{"tests/sme/constant_tempo_stinger_attach_v1_test.zig"} }},
+}

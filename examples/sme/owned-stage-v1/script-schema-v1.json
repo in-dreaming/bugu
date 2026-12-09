@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lantern bounded owned-stage fixed script v1 (not complete TASK-020)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "sample_rate",
+    "quantum_frames",
+    "music_frames_per_stage",
+    "sfx_start_source_frame",
+    "sfx_stop_source_frame",
+    "actions"
+  ],
+  "properties": {
+    "schema": {
+      "const": "bugu.sme.owned-stream-stage-script/v1"
+    },
+    "sample_rate": {
+      "const": 48000
+    },
+    "quantum_frames": {
+      "const": 256
+    },
+    "music_frames_per_stage": {
+      "const": 96000
+    },
+    "sfx_start_source_frame": {
+      "const": 24576
+    },
+    "sfx_stop_source_frame": {
+      "const": 57344
+    },
+    "actions": {
+      "const": [
+        "plain_initial",
+        "stream_with_sfx",
+        "plain_return",
+        "shutdown"
+      ]
+    }
+  }
+}

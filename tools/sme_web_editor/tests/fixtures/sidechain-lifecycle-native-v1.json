@@ -1,0 +1,139 @@
+{
+  "facts": {
+    "sidechainHash": "545ff860ef1ae36061cac8a104d139a8c8fd9297996ebefe092d51abd271d3f0",
+    "config": {
+      "schema": "bugu.sme.fixed-sidechain-author/v1",
+      "profile": "v3_stinger_fixed_bus_sidechain_v1",
+      "music_gain_db": 0,
+      "sidechain_enabled": true
+    }
+  },
+  "value": {
+    "definition_sha256": "545ff860ef1ae36061cac8a104d139a8c8fd9297996ebefe092d51abd271d3f0",
+    "dsp_contract_version": 1,
+    "dsp_contract_sha256": "9e21b89d47b7c3b7b3f5fbd52e88cf77cb694a6eed9cf9f2507597ecb40bc5c9",
+    "music_gain_db": 0,
+    "sidechain_enabled": true,
+    "installed": {
+      "installed": true,
+      "install_phase": {
+        "effective_frame": 128,
+        "outcome": "executed",
+        "phase_context": "0000000000000001",
+        "phase_transport_epoch": "0000000000000001",
+        "phase_asset_generation": "0000000000000051",
+        "phase_plan_id": "0000000000000001",
+        "phase_plan_epoch": "0000000000000001",
+        "phase_id": "0000000000000001"
+      },
+      "retire_phase": null,
+      "retirement_frame": null,
+      "retirement_kind": null,
+      "failure": null,
+      "reserved_bytes": 398656,
+      "graphs": 1,
+      "routes": 1,
+      "batches": 0,
+      "graph_dsp_charged_bytes": 183680,
+      "graph_allocation_bytes": 183680,
+      "bus_metadata_bytes": 149456
+    },
+    "retired": {
+      "installed": false,
+      "install_phase": {
+        "effective_frame": 128,
+        "outcome": "executed",
+        "phase_context": "0000000000000001",
+        "phase_transport_epoch": "0000000000000001",
+        "phase_asset_generation": "0000000000000051",
+        "phase_plan_id": "0000000000000001",
+        "phase_plan_epoch": "0000000000000001",
+        "phase_id": "0000000000000001"
+      },
+      "retire_phase": {
+        "effective_frame": 819840,
+        "outcome": "executed",
+        "phase_context": "0000000000000001",
+        "phase_transport_epoch": "0000000000000001",
+        "phase_asset_generation": "0000000000000051",
+        "phase_plan_id": "0000000000000015",
+        "phase_plan_epoch": "0000000000000001",
+        "phase_id": "0000000000000001"
+      },
+      "retirement_frame": 819840,
+      "retirement_kind": "scheduled",
+      "failure": null,
+      "reserved_bytes": 0,
+      "graphs": 0,
+      "routes": 0,
+      "batches": 0,
+      "graph_dsp_charged_bytes": 0,
+      "graph_allocation_bytes": 0,
+      "bus_metadata_bytes": 0
+    },
+    "pending_plans_at_close": 0,
+    "overlay_slot_at_close": false,
+    "pcm_qualified": false
+  },
+  "scene": {
+    "requests": [
+      {
+        "action_id": 1,
+        "request_id": "0000000000000001",
+        "operation": "start",
+        "submitted_frame": 256,
+        "bank_context": "0000000000000001",
+        "asset_generation": "0000000000000051",
+        "accepted_count": 1,
+        "accepted_control_tick": 5,
+        "accepted_render_frame": 256,
+        "terminal": "executed",
+        "terminal_observed_frame": 768,
+        "effective_frame": 640,
+        "input_order": null,
+        "phase_context": "0000000000000001",
+        "phase_transport_epoch": "0000000000000001",
+        "phase_plan_id": "0000000000000002",
+        "phase_plan_epoch": "0000000000000001",
+        "phase_id": "0000000000000001",
+        "phase_asset_generation": "0000000000000051",
+        "settled_frame": 768
+      },
+      {
+        "action_id": 10,
+        "request_id": "000000000000000a",
+        "operation": "stop",
+        "submitted_frame": 819200,
+        "bank_context": "0000000000000001",
+        "asset_generation": "0000000000000051",
+        "accepted_count": 1,
+        "accepted_control_tick": 6403,
+        "accepted_render_frame": 819200,
+        "terminal": "executed",
+        "terminal_observed_frame": 819456,
+        "effective_frame": 819328,
+        "input_order": null,
+        "phase_context": "0000000000000001",
+        "phase_transport_epoch": "0000000000000001",
+        "phase_plan_id": "0000000000000014",
+        "phase_plan_epoch": "0000000000000001",
+        "phase_id": "0000000000000001",
+        "phase_asset_generation": "0000000000000051",
+        "settled_frame": 819712
+      }
+    ],
+    "stages": [
+      {
+        "state_id": "b4fe870860494a5c",
+        "track_count": 4,
+        "entry_frame": 640,
+        "compare_start_frame": 1664,
+        "compare_end_frame": 96640,
+        "segment_id": "2d581c84c4ae0d55",
+        "asset_generation": "0000000000000051",
+        "transport_epoch": "0000000000000001"
+      }
+    ],
+    "rendered_frames": 820992
+  }
+}

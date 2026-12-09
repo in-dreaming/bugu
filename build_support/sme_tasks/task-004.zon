@@ -1,10 +1,7 @@
 .{
     .schema_version = 1,
     .task_id = "TASK-004",
-    .modules = .{
-        .{ .name = "sme-trace", .root_source_file = "src/music/trace.zig", .imports = .{ .{ .name = "sme-live-semantic", .module = "sme-live-semantic" }, .{ .name = "sme-capture-order", .module = "sme-capture-order" }, .{ .name = "music", .module = "music" } } },
-    },
-    .music_imports = .{
-        .{ .name = "sme-trace", .module = "sme-trace" },
-    },
+    .modules = .{.{ .name = "sme-trace", .root_source_file = "src/music/trace.zig", .imports = .{ .{ .name = "sme-live-semantic", .module = "sme-live-semantic" }, .{ .name = "sme-capture-order", .module = "sme-capture-order" }, .{ .name = "music", .module = "music" } } }},
+    .music_imports = .{.{ .name = "sme-trace", .module = "sme-trace" }},
+    .checks = .{ .{ .name = "sme-context-host-journal-check", .tests = .{"tests/sme/context_host_journal_test.zig"} }, .{ .name = "sme-chunk-pcm-proof-check", .tests = .{"tests/sme/chunk_pcm_proof_test.zig"} }, .{ .name = "sme-chunk-recording-check", .tests = .{"tests/sme/chunk_recording_test.zig"} }, .{ .name = "sme-recording-chunks-check", .tests = .{"tests/sme/recording_chunks_test.zig"} }, .{ .name = "sme-trace-check", .tests = .{ "tests/sme/trace_test.zig", "tests/sme/replay_test.zig", "tests/sme/trace_metrics_test.zig", "tests/sme/replay_lifecycle_test.zig" } } },
 }

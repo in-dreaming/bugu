@@ -1,0 +1,7 @@
+.{
+    .schema_version = 1,
+    .task_id = "TASK-032",
+    .modules = .{.{ .name = "sme-wav-preparation-v1", .root_source_file = "tools/sme_wav_preparation/core.zig", .imports = .{.{ .name = "sme-import", .module = "sme-import" }} }},
+    .targets = .{.{ .name = "sme-wav-prepare-v1", .root_source_file = "tools/sme_wav_preparation/main.zig", .kind = .executable, .imports = .{.{ .name = "sme-wav-preparation-v1", .module = "sme-wav-preparation-v1" }}, .native = .{ .link_libc = true }, .build_only = true, .install = true }},
+    .checks = .{.{ .name = "sme-wav-preparation-v1-check", .tests = .{"tests/sme/wav_preparation_v1_test.zig"} }},
+}

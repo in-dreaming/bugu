@@ -1,10 +1,7 @@
 .{
     .schema_version = 1,
     .task_id = "TASK-002",
-    .modules = .{
-        .{ .name = "sme-scheduler", .root_source_file = "src/music/scheduler.zig", .imports = .{ .{ .name = "sme-live-semantic", .module = "sme-live-semantic" }, .{ .name = "sme-capture-order", .module = "sme-capture-order" }, .{ .name = "music", .module = "music" }, .{ .name = "sme-trace", .module = "sme-trace" } } },
-    },
-    .audio_imports = .{
-        .{ .name = "sme-scheduler", .module = "sme-scheduler" },
-    },
+    .modules = .{.{ .name = "sme-scheduler", .root_source_file = "src/music/scheduler.zig", .imports = .{ .{ .name = "sme-live-semantic", .module = "sme-live-semantic" }, .{ .name = "sme-capture-order", .module = "sme-capture-order" }, .{ .name = "music", .module = "music" }, .{ .name = "sme-trace", .module = "sme-trace" } } }},
+    .audio_imports = .{.{ .name = "sme-scheduler", .module = "sme-scheduler" }},
+    .checks = .{.{ .name = "sme-scheduler-check", .tests = .{"tests/sme/scheduler_test.zig"} }},
 }

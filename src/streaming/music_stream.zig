@@ -2,6 +2,7 @@
 //! and Opus decoding. Only acceptCompleted publishes PCM. Renderer borrows a
 //! stable SPSC Ring and never enters this service's worker/control methods.
 const std = @import("std");
+const visibility_diag = @import("live_visibility_diagnostic.zig");
 const SupplyHasher = @import("music").LiveSemanticFormat.IntegrityHasher;
 const order = @import("sme-capture-order");
 pub const live_semantic = @import("sme-live-semantic");
@@ -210,6 +211,8 @@ pub const AcceptanceHook = struct { context: *anyopaque, call: *const fn (*anyop
 /// and passes zero; all other stages pass the actual head/publication ordinal.
 pub const PublicationStage = enum { before_frontier, after_frontier, before_publication_release, after_publication_release };
 pub const PublicationHook = struct { context: *anyopaque, call: *const fn (*anyopaque, PublicationStage, u64) void };
+/// Passive test-only actual-attempt observer. Callback must never block.
+pub const VisibilityAttemptHook = struct { context: *anyopaque, call: *const fn (*anyopaque, *const render_observation.Attempt) void };
 /// Real Worker publication/idle boundaries. The job identity is copied before
 /// completed becomes visible and is never read from a returned job slot.
 pub const WorkerStage = enum { after_completed, before_idle, after_idle };
@@ -643,6 +646,7 @@ pub const Service = struct {
     test_worker_stage_hook: if (@import("builtin").is_test) ?WorkerStageHook else void = if (@import("builtin").is_test) null else {},
     test_acceptance_hook: if (@import("builtin").is_test) ?AcceptanceHook else void = if (@import("builtin").is_test) null else {},
     test_publication_hook: if (@import("builtin").is_test) ?PublicationHook else void = if (@import("builtin").is_test) null else {},
+    test_visibility_attempt: if (@import("builtin").is_test) ?VisibilityAttemptHook else void = if (@import("builtin").is_test) null else {},
     /// Preallocation admission includes a native-state upper bound, all packet
     /// buffers and a conservative 4KiB decoder metadata/alignment allowance.
     /// Actual requested Zig/native bytes remain separately measured below.
@@ -2031,6 +2035,9 @@ pub const Service = struct {
             if (job.count > writable) return error.InvalidWindow;
             try slot.pcm_ring.publishObservedReplay(job.pcm[0 .. @as(usize, job.count) * slot.asset.info.channels], if (observed) |value| &value.ring_publish else null, self.ringOffline(job.handle));
             if (observed) |value| value.effects.pcm_published = true;
+            if (visibility_diag.enabled) if (visibility_diag.snapshotConfig()) |cfg| if (job.handle.index == cfg.slot and job.handle.generation == cfg.generation) {
+                visibility_diag.recordControl(cfg, .{ .kind = .accepted, .frame = position.accepted_control_frame, .data = .{ job.handle.index, job.handle.generation, job.descriptor.job, batch_id, job.ordinal, job.ordinal + job.count, job.count, @intFromEnum(job.outcome), position.control_tick, position.input_order, 0, 0 } });
+            };
             if (self.runtime_attached) {
                 const head = self.publication_head.load(.monotonic);
                 const entry = &self.publications[@intCast(head % self.publications.len)];
@@ -2049,6 +2056,9 @@ pub const Service = struct {
                 self.orderCheckpoint(.control, .publication_release, .after, 0, 0, head + 1);
                 self.offline(.publication_release, .after, 0, 0, head + 1);
                 self.publicationHook(.after_publication_release, head + 1);
+                if (visibility_diag.enabled) if (visibility_diag.snapshotConfig()) |cfg| if (job.handle.index == cfg.slot and job.handle.generation == cfg.generation) {
+                    visibility_diag.recordControl(cfg, .{ .kind = .released, .frame = position.accepted_control_frame, .data = .{ job.handle.index, job.handle.generation, d.job, batch_id, head + 1, job.ordinal, job.ordinal + job.count, position.control_tick, position.input_order, 0, 0, 0 } });
+                };
                 if (observed) |value| value.effects.publication_published = true;
             }
         } else if (job.outcome == .failed) {
@@ -2410,7 +2420,7 @@ pub const Service = struct {
                 self.test_availability_hook != null or self.test_supply_hook != null or self.test_supply_return_hook != null or
                 self.test_frontier_hook != null or self.test_worker_hook != null or
                 self.test_worker_stage_hook != null or self.test_acceptance_hook != null or
-                self.test_publication_hook != null) return error.InvalidState;
+                self.test_publication_hook != null or self.test_visibility_attempt != null) return error.InvalidState;
         }
         for (self.slots) |*slot| if (slot.occupied) return error.InvalidState;
         for (self.jobs) |*job| if (job.state.load(.acquire) != .free) return error.InvalidState;
@@ -2674,6 +2684,16 @@ pub const Service = struct {
         return self.admitPublicationObserved(frontier, gate, frame, gate_order, null);
     }
     pub fn admitPublicationObserved(self: *Service, frontier: u64, gate: u64, frame: u64, gate_order: u32, observed: ?*render_observation.Attempt) Error!?trace.schema.Admission {
+        if (comptime @import("builtin").is_test) if (self.test_visibility_attempt) |hook| {
+            var local: render_observation.Attempt = .{};
+            const actual = observed orelse &local;
+            // The impl has completed its errdefer before this passive copy.
+            defer hook.call(hook.context, actual);
+            return self.admitPublicationObservedImpl(frontier, gate, frame, gate_order, actual);
+        };
+        return self.admitPublicationObservedImpl(frontier, gate, frame, gate_order, observed);
+    }
+    fn admitPublicationObservedImpl(self: *Service, frontier: u64, gate: u64, frame: u64, gate_order: u32, observed: ?*render_observation.Attempt) Error!?trace.schema.Admission {
         if (observed) |value| value.* = .{ .frontier = frontier, .gate = gate, .frame = frame, .order = gate_order };
         errdefer |err| if (observed) |value| {
             value.result = .failed;

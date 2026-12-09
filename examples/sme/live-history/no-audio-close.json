@@ -1,0 +1,8 @@
+{
+  "auto_events": true,
+  "actions": [
+    {
+      "kind": "close"
+    }
+  ]
+}

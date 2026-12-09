@@ -1,0 +1,86 @@
+{
+  "format": "bugu.sme.foundation-package/v1",
+  "scope": "reproducible-source-foundation-only",
+  "base_commit": "0d1afa49b2a4a054c63c5d1f32da708f6543401d",
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 1068,
+      "sha256": "96fe9a6bfb048caffc33f3000d73afa1dc8e00c9a694e9c159947ebd9691f9c1",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/ASSET-FOUNDATION.md",
+      "bytes": 12044,
+      "sha256": "bc854a6b3e51bb2e54b69ca55c24eba6f3476006ff2fbc7665677f51a03e4d9a",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/project.toml",
+      "bytes": 11920,
+      "sha256": "750cf49274f19412ee66ab26d694c0bd10ce1d5be3d070bdcf4fee24ae20e911",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/LICENSES/assets.toml",
+      "bytes": 12595,
+      "sha256": "db668bb73fe1ce2ca0b1a1edddc619d0e33256aada32e9b92711f5b0eef391c6",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/LICENSES/NOTICE.md",
+      "bytes": 1198,
+      "sha256": "1f55be5fe37df05917f699aba9a689a3f24ed5a527194beec8bcbca5fe4eb399",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/assets/score.json",
+      "bytes": 13980,
+      "sha256": "ba5985ccb7009b8666d0f563aea91b32b2b7ab286e4b9da6ead71c7ebe6550bb",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/assets/generate.py",
+      "bytes": 15730,
+      "sha256": "a59277f25b17bf830495995eae432b960a4e020ff6b4f91831294f977a9229a5",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/assets/verify.py",
+      "bytes": 12727,
+      "sha256": "c19b7d2d1c87598219fbefb32c4a2493c10c3bf003b222835954fc751208c3b9",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/assets/test_assets.py",
+      "bytes": 4064,
+      "sha256": "b2bbaf073bb9d64cadabeb4d9a27fd1876b45ce80c97206641331c7d2ee2e886",
+      "include_in_source_package": true
+    },
+    {
+      "path": "examples/sme/markers/README.md",
+      "bytes": 500,
+      "sha256": "91d20d72d5355f241e1298d40a6593ecc5d7ac25906c064213ad0dcdbf02e275",
+      "include_in_source_package": true
+    }
+  ],
+  "generated_audio_inventory": "examples/sme/LICENSES/assets.toml",
+  "generated_audio_total_bytes": 12768836,
+  "source_files_total_bytes": 85826,
+  "payload_total_bytes": 12854662,
+  "single_audio_file_budget_bytes": 768044,
+  "generated_audio_budget_bytes": 13631488,
+  "package_budget_bytes": 14680064,
+  "package_manifest_self_included": true,
+  "package_manifest_self_hash_excluded": true,
+  "runtime_package": "not-included; no complete runtime package or qualification claimed",
+  "excluded": [
+    "early_runtime_slice.zig",
+    "compiled bank",
+    "runtime outputs",
+    "validation logs",
+    "unlisted files",
+    "cache",
+    "third-party sources"
+  ]
+}

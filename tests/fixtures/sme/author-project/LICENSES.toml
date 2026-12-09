@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: CC0-1.0
+schema_version = 1
+license = "CC0-1.0"
+license_url = "https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+source = "Source-only canonical relayout of the existing TASK-003 minimal-v1 fixture; unchanged generated mathematical silence"
+source_license = "tests/fixtures/sme/minimal-v1/LICENSES.toml"
+scope = "TASK-017-A source roundtrip only; no media generation or bank acceptance"
+
+[[files]]
+path = "audio/silence-mono-48k.f32le"
+sha256 = "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576"
+byte_length = 3840
+
+[[files]]
+path = "project.toml"
+sha256 = "5daec9c31f6815b2ee967977d6563198d0d76fb1048d396f82b9bc828a13cb3e"

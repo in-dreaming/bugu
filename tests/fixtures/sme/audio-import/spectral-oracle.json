@@ -1,0 +1,125 @@
+{
+  "method": "independent direct Blackman-windowed sinc, no production coefficient table or importer",
+  "rates": [
+    {
+      "rate": 8000,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 9.138754750419004e-05,
+      "stop_frequency_count": 0,
+      "worst_stop_gain_db": null,
+      "worst_stop_phase": null,
+      "worst_stop_hz": null,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 3386.71875
+    },
+    {
+      "rate": 11025,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 9.138754750419004e-05,
+      "stop_frequency_count": 0,
+      "worst_stop_gain_db": null,
+      "worst_stop_phase": null,
+      "worst_stop_hz": null,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 4667.32177734375
+    },
+    {
+      "rate": 22050,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 9.138754750419004e-05,
+      "stop_frequency_count": 0,
+      "worst_stop_gain_db": null,
+      "worst_stop_phase": null,
+      "worst_stop_hz": null,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 9334.6435546875
+    },
+    {
+      "rate": 32000,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 9.138754750419004e-05,
+      "stop_frequency_count": 0,
+      "worst_stop_gain_db": null,
+      "worst_stop_phase": null,
+      "worst_stop_hz": null,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 13546.875
+    },
+    {
+      "rate": 44100,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 9.138754750419004e-05,
+      "stop_frequency_count": 0,
+      "worst_stop_gain_db": null,
+      "worst_stop_phase": null,
+      "worst_stop_hz": null,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 18669.287109375
+    },
+    {
+      "rate": 47999,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 9.138754750419004e-05,
+      "stop_frequency_count": 0,
+      "worst_stop_gain_db": null,
+      "worst_stop_phase": null,
+      "worst_stop_hz": null,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 20319.88916015625
+    },
+    {
+      "rate": 48001,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 9.128292202701981e-05,
+      "stop_frequency_count": 2049,
+      "worst_stop_gain_db": -89.78483280351803,
+      "worst_stop_phase": 0.0,
+      "worst_stop_hz": 24000.5,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 20320.3125
+    },
+    {
+      "rate": 88200,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 8.666028990486349e-05,
+      "stop_frequency_count": 2049,
+      "worst_stop_gain_db": -89.77742647730112,
+      "worst_stop_phase": 0.0,
+      "worst_stop_hz": 24058.886718750004,
+      "worst_pass_phase": 0.03125,
+      "worst_pass_hz": 20320.3125
+    },
+    {
+      "rate": 96000,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 8.666517865111239e-05,
+      "stop_frequency_count": 2049,
+      "worst_stop_gain_db": -89.77859466731489,
+      "worst_stop_phase": 0.5,
+      "worst_stop_hz": 24058.59375,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 20320.3125
+    },
+    {
+      "rate": 192000,
+      "phase_count": 256,
+      "pass_frequency_count": 513,
+      "pass_gain_error_db": 8.665934752910632e-05,
+      "stop_frequency_count": 2049,
+      "worst_stop_gain_db": -89.90689796805174,
+      "worst_stop_phase": 0.5,
+      "worst_stop_hz": 24070.3125,
+      "worst_pass_phase": 0.0,
+      "worst_pass_hz": 20320.3125
+    }
+  ]
+}

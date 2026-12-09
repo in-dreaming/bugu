@@ -1,0 +1,113 @@
+{
+  "schema": "bugu.sme.stream-source-package/v1",
+  "scope": "source-only-authored-streamed-offline-intermediate/report-v2-gzip-retained-trace; actual runs recorded separately",
+  "integration_base": "496d0bbd25639a6fc4574bd5915d07d2ceff963e",
+  "resident_prerequisite": "67cff33c2bacc5f3978b941b36dd3a1a48c1bf7b",
+  "stream_core_prerequisite": "cd37a1102ad6cb7c0d4ec2bb6ef813c3302add13",
+  "budget_bytes": 262144,
+  "package_bytes": 260593,
+  "manifest_self_hash_excluded": true,
+  "source_audio_bytes": 12768836,
+  "source_audio_count": 19,
+  "source_audio_inventory_sha256": "db668bb73fe1ce2ca0b1a1edddc619d0e33256aada32e9b92711f5b0eef391c6",
+  "host_fixed_arena_bytes": 268435456,
+  "existing_service_admission_budget_bytes": 201326592,
+  "native_decoder_accounting": "Outside host arena; included in unchanged Service admission allowance and actual public runtime ledger. Neither is RSS.",
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 1068,
+      "sha256": "96fe9a6bfb048caffc33f3000d73afa1dc8e00c9a694e9c159947ebd9691f9c1"
+    },
+    {
+      "path": "build_support/sme_tasks/task-020.zon",
+      "bytes": 527,
+      "sha256": "1455d9f62ab3133e75315043ec94cb2c3665380c90bfd0d78616a7abca5441f5"
+    },
+    {
+      "path": "examples/sme/resident-source-package-v1.json",
+      "bytes": 2740,
+      "sha256": "5ccd9a9bc4331575a6e5391f87f23ec539663299052f7ca05eb409f0975b6079"
+    },
+    {
+      "path": "examples/sme/stream_offline_demo.zig",
+      "bytes": 59588,
+      "sha256": "3e0b3e1e303b209f54f63a8586b8b46613ab5b3bfa0c2c65a19c88f4fda260c0"
+    },
+    {
+      "path": "examples/sme/STREAM-OFFLINE.md",
+      "bytes": 8373,
+      "sha256": "68fa51ab9b2a4449219f305935fb0f5265f45974f5f84a2c292099c13b53cf95"
+    },
+    {
+      "path": "examples/sme/scripts/stream-v1.json",
+      "bytes": 2308,
+      "sha256": "1b3cbec3b427c6c665a6cfbac43e4a622dfc4e4b2c6d5aa38c56914c16bb3d74"
+    },
+    {
+      "path": "examples/sme/scripts/verify_stream.py",
+      "bytes": 57546,
+      "sha256": "c0bca57c8b1c0b0661fbc62dfeaef834a541c9ae3b6cf0a09e926e834381d021"
+    },
+    {
+      "path": "examples/sme/scripts/test_stream_source.py",
+      "bytes": 24615,
+      "sha256": "d5574b16febe1858419bdf5b0109cda7b98ef8bc40acc250e5f494ddf836105a"
+    },
+    {
+      "path": "examples/sme/scripts/test_stream_bundle.py",
+      "bytes": 28326,
+      "sha256": "9e12568240e6aeaa6850a7d8ec00d1c92151baced824d95d83fa4331278596e0"
+    },
+    {
+      "path": "examples/sme/scripts/stream-script-schema-v1.json",
+      "bytes": 2526,
+      "sha256": "51c7dc856810e79d4ab492ac8ce7e5bca28b27f504add20c59b4a4bd95d710be"
+    },
+    {
+      "path": "examples/sme/scripts/stream-report-schema-v2.json",
+      "bytes": 22775,
+      "sha256": "6fd42e619b500c688426528bf6c9122a71787f799c45735c1967ac6415bde4a3"
+    },
+    {
+      "path": "examples/sme/scripts/stream-artifacts-schema-v2.json",
+      "bytes": 941,
+      "sha256": "97807b704556bb62bbf8cc9dad5a3f43ad710053b5e8cfe68a5c9736b06678e9"
+    },
+    {
+      "path": "examples/sme/stream-direct-v1/project.toml",
+      "bytes": 12032,
+      "sha256": "b65235b0655699d8db5803b801f1bbcd21e0d88fd205921c5df646047b15b00c"
+    },
+    {
+      "path": "examples/sme/stream-direct-v1/materialize.py",
+      "bytes": 15373,
+      "sha256": "97cc8d017315fe54a795563631613784882a1464717b5aa72ea5c8dc2749cb36"
+    },
+    {
+      "path": "examples/sme/stream-direct-v1/test_source.py",
+      "bytes": 10351,
+      "sha256": "0dc4b550a1c58ec895b7eae819ef262d30bff9c8a2851821b423317b5024cbd0"
+    },
+    {
+      "path": "examples/sme/stream-direct-v1/README.md",
+      "bytes": 5828,
+      "sha256": "5168f2f58626b6b23caed8c015b622a9dc43ececb72c061b1d332a6179f64060"
+    },
+    {
+      "path": "examples/sme/stream-direct-v1/source-package-v1.json",
+      "bytes": 1507,
+      "sha256": "ee7b513fa8a48709a6871f07bb1b9ed65523a7b5a31aa0e4421c2bc4f2fe0aab"
+    }
+  ],
+  "excluded": [
+    "generated_audio",
+    "compiled_banks",
+    "binaries",
+    "third_party_dependencies",
+    "caches",
+    "runtime_output",
+    "unchanged_resident_and_foundation_payload"
+  ],
+  "trace_runtime_prerequisite": "e5014bb814c6549b8f8957175751845fa7004eaf"
+}

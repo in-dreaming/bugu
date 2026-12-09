@@ -1,0 +1,195 @@
+/** Explicit constant-tempo HTTP/native workflow. PREPARATION ONLY until authorized.
+ * Usage: PRODUCT_EDITOR_ROOT=/absolute/editor node tempo-preparation-workflow.integration.mjs FRESH_ROOT PINS_JSON ORDINARY_KIT_ROOT FROZEN_COUNTS_JSON
+ * PRODUCT_EDITOR_ROOT defaults to the adjacent editor; may point at a relocated kit editor.
+ * PRODUCT_NATIVE_SOURCE_ROOT optionally names the native source directory to seal.
+ * For a source-free relocated kit, set it to /absolute/repo/tools/sme_wav_preparation;
+ * otherwise it defaults to ../sme_wav_preparation relative to PRODUCT_EDITOR_ROOT.
+ * Real workspace_core init/start APIs, HTTP operations, no injected server dependencies.
+ * Independent preparation PCM comparison is in-process integer arithmetic.
+ * Build-render PCM oracles and fresh runtime consumers are separate, not claimed here.
+ * Expectations are authored and sealed BEFORE any server or native invocation.
+ * No production validation helpers, fake executables, fixture graph reuse or browser claims.
+ */
+import assert from 'node:assert/strict';
+import {fork} from 'node:child_process';
+import {readFile,writeFile,mkdir,readdir} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {createHash,randomUUID} from 'node:crypto';
+
+
+assert.equal(process.argv.length,6,'FRESH_ROOT PINS_JSON ORDINARY_KIT_ROOT FROZEN_COUNTS_JSON');
+const here=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(process.argv[2]);
+const editorRoot=path.resolve(process.env.PRODUCT_EDITOR_ROOT||path.join(here,'..'));
+process.umask(0o077);await mkdir(root,{mode:0o700});
+const pins=JSON.parse(await readFile(process.argv[3],'utf8')).executables;
+const inputRoot=path.resolve(process.argv[4]);
+const budget=JSON.parse(await readFile(process.argv[5],'utf8')),counts=budget.operations;
+const hash=b=>createHash('sha256').update(b).digest('hex'),delay=ms=>new Promise(r=>setTimeout(r,ms));
+const persist=(name,value)=>writeFile(path.join(root,name),JSON.stringify(value,null,2)+'\n');
+const json=async file=>JSON.parse(await readFile(file,'utf8'));
+const contexts=[],events=[],builds=[],profiles=[],checkpoints=[],operationCounts=[],preparations=[];
+function deadline(p,ms,label){let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label)),ms);})]).finally(()=>clearTimeout(timer));}
+async function tree(dir){const rows=[];let bytes=0;async function walk(d){for(const e of await readdir(d,{withFileTypes:true})){const f=path.join(d,e.name);assert.ok(e.isDirectory()||e.isFile(),'No links or special files');if(e.isDirectory())await walk(f);else{const b=await readFile(f);bytes+=b.length;rows.push([path.relative(dir,f),hash(b)]);}}}await walk(dir);rows.sort((a,b)=>a[0].localeCompare(b[0]));return {sha256:hash(JSON.stringify(rows)),bytes,files:rows};}
+async function identities(){const base=editorRoot,names=(await readdir(base)).filter(n=>/\.(ts|js|css|html|mjs)$/.test(n));for(const n of await readdir(path.join(base,'web')))if(/\.(ts|js|css|html|mjs)$/.test(n))names.push(`web/${n}`);return Object.fromEntries(await Promise.all(names.sort().map(async n=>[n,hash(await readFile(path.join(base,n)))])));}
+
+assert.equal(budget.schema,'bugu.sme.tempo-preparation-execution-budget/v1');
+assert.equal(budget.automaticRetries,0);assert.equal(budget.maximumNativeInvocations,92);assert.ok(budget.maximumNativeInvocations<=110);assert.equal(budget.unexpectedFailureBudget,0);
+// Frozen 92 calls: each of two BPMs prepares 16 originals (32 calls), then
+// create5 + gain1 + save3 + restore1 + build2 + inspect1 + import1 = 14.
+// Audited server.ts paths: create check/create/init/read/preview; SaveAs save/preview/preview.
+// Saved restore/import each preview only. One default build uses build/runtime.
+// Quality invokes author inspect once; timeline and both ZIP exports invoke no native process.
+// No negative native branches, retries, repeated builds, Live, performance, or device work.
+const exactCounts={'prepare-wav':2,create:5,'set-layer-gain':1,'save-as':3,restore:1,'build-default':2,'inspect-build':1,'inspect-runtime':0,export:0,'export-runtime':0,import:1};
+assert.deepEqual(counts,exactCounts);assert.equal(budget.productionNativeInvocations,92);
+// Parsing/prelaunch seals and integer PCM calculations invoke no native processes.
+await persist('frozen-native-budget.json',budget);
+assert.ok(pins.prepareWavV1,'Pinned preparation executable required');
+const before=await identities(),original=await tree(inputRoot),nativeSourceRoot=path.resolve(process.env.PRODUCT_NATIVE_SOURCE_ROOT||path.join(editorRoot,'../sme_wav_preparation')),nativeSource=await tree(nativeSourceRoot);
+const provenance=await json(path.join(inputRoot,'source-provenance.json'));assert.equal(provenance.license_scope,'user_declarations_not_independently_verified');assert.equal(provenance.sources.length,16);
+for(const [role,pin]of Object.entries(pins)){const b=await readFile(pin.path);assert.equal(hash(b),pin.sha256,role);assert.equal(b.subarray(0,4).toString('hex'),'7f454c46');}
+const selections=[],reviews=[],runtimeExports=[];
+function packageBytes(manifest,buffers){const m=Buffer.from(JSON.stringify(manifest)),h=Buffer.alloc(12);h.write('BUGUSTM1');h.writeUInt32LE(m.length,8);return Buffer.concat([h,m,...buffers]);}
+for(const bpm of [128,150]){
+ const input=inputRoot,m=provenance;
+ const set={bpm,label:'tempo-'+bpm,profile:'graph-constant-tempo-v3',states:['explore','tension','combat','dialogue'],stems:['harmony','bass','motif','percussion']};
+ const bar=bpm===128?90000:76800;set.facts={schema:'bugu.sme.constant-tempo/v1',bpm,sample_rate:48000,ppq:960,meter_numerator:4,meter_denominator:4,bar_ticks:3840,loop_ticks:15360,bar_frames:bar,loop_frames:bar*4,fade_ticks:bpm*2,fade_frames:6000};
+ set.sources=[];
+ for(let i=0;i<16;i++){
+  const row=m.sources[i],scene=set.states[Math.floor(i/4)],stem=set.stems[i%4];
+  assert.equal(typeof row.path,'string');assert.ok(/^audio\/[A-Za-z0-9_-]+\.wav$/.test(row.path));
+  assert.equal(typeof row.license,'string');assert.ok(row.license.length>0&&row.license===row.license.trim()&&!/\p{Cc}/u.test(row.license)&&Buffer.byteLength(row.license)<=1024);
+  const data=await readFile(path.join(input,row.path));
+  assert.equal(row.scene,scene);assert.equal(row.stem,stem);assert.equal(hash(data),row.sha256);assert.equal(data.length,row.bytes);
+  assert.equal(data.length,44+384000*2);assert.equal(data.subarray(0,4).toString(),'RIFF');assert.equal(data.readUInt32LE(4),data.length-8);assert.equal(data.subarray(8,16).toString(),'WAVEfmt ');assert.equal(data.readUInt32LE(16),16);assert.equal(data.readUInt16LE(20),1);assert.equal(data.readUInt16LE(22),1);assert.equal(data.readUInt32LE(24),48000);assert.equal(data.readUInt32LE(28),96000);assert.equal(data.readUInt16LE(32),2);assert.equal(data.readUInt16LE(34),16);assert.equal(data.subarray(36,40).toString(),'data');assert.equal(data.readUInt32LE(40),384000*2);
+  set.sources.push({originalPath:row.path,originalSha256:row.sha256,originalBytes:row.bytes,startFrame:bpm===128?12000:48000,scene,stem,filename:`${scene}-${stem}.wav`,bytes:44+bar*4*2,sha256:hash(preparedOracle(data,bar*4,bpm===128?12000:48000)),license:row.license,sound:`sound-${i}-${stem}`,layer:`layer-${i}-${stem}`,segment:`segment-${Math.floor(i/4)}-${scene}`,capturedPath:`audio/source-${String(i).padStart(2,'0')}.wav`,projectPath:`audio/stem-${i}-${stem}.wav`});
+ }
+ set.manifest={schema:'bugu.sme.stem-upload/constant-tempo-v1',profile:set.profile,bpm,scenes:set.states.map((name,i)=>({name,stems:set.sources.slice(i*4,i*4+4).map(s=>({name:s.stem,filename:s.filename,bytes:s.bytes,sha256:s.sha256,license:s.license}))}))};
+ set.initialLayers=set.sources.map(s=>({id:s.layer,sound:s.sound,gainDb:0,segment:s.segment}));set.editedLayers=structuredClone(set.initialLayers);set.editedLayers[0].gainDb=-6;
+ set.initialEdges=set.states.map((from,i)=>({id:`edge-${i}-${from}`,from,to:set.states[(i+1)%4]}));set.editedEdges=set.initialEdges;
+ set.initialRoute=[...set.states,...set.states,set.states[0]];set.defaultRoute=set.initialRoute;set.customRoute=set.states.slice(0,3);set.expectedStateTrackCounts=[4,4,4,4];
+ set.uploadFile=path.join(root,set.label+'-selected.bin');
+ await persist(set.label+'-default-expected-route.json',set.defaultRoute);selections.push(set);
+}
+const intentions={schema:'bugu.sme.constant-tempo-acceptance/v1',selections,budget,buildNames:selections.flatMap(s=>['default'].map(k=>s.label+'-'+k))};
+await persist('test-intentions.json',intentions);const intentionsSha256=hash(await readFile(path.join(root,'test-intentions.json')));
+// Observe real native launches without replacing the command, argv, or output.
+// The child itself checks PID and process-group absence in its own namespace.
+const entry=path.join(root,'observed-owner.mjs');
+await writeFile(entry,`import cp from 'node:child_process';import {syncBuiltinESMExports} from 'node:module';import {readFile} from 'node:fs/promises';
+const observed=[],original=cp.spawn;cp.spawn=function(command,args,options){if(observed.length>=config.nativeBudget)throw Error('Frozen owner native budget exhausted');if(!Object.values(config.seed.executables).some(p=>p.path===command))throw Error('Unpinned executable');const c=original.call(this,command,args,options);c.once('spawn',()=>{observed.push(c.pid);process.send({nativeSpawn:{pid:c.pid,command,args}});});c.once('close',(code,signal)=>process.send({nativeClose:{pid:c.pid,code,signal}}));return c;};syncBuiltinESMExports();
+const {initWorkspaceFromSeed,startWorkspace}=await import(${JSON.stringify(pathToFileURL(path.join(editorRoot,'workspace_core.mjs')).href)});const config=JSON.parse(await readFile(process.argv[2],'utf8'));if(!config.recoverRun)await initWorkspaceFromSeed(config.workspace,config.seed);const server=await startWorkspace(config.workspace,config.recoverRun);const access=JSON.parse(await readFile(server.handoff,'utf8'));if(access.schema!=='bugu.sme.web-launch-access/v1'||access.origin!==server.origin||access.pid!==process.pid)throw Error('Invalid workspace launch access');const token=new URL(access.url).hash.slice('#token='.length);process.send({origin:server.origin,token,pid:process.pid,runId:server.runId,workRoot:config.workspace+'/runs/'+server.runId+'/work'});
+process.on('message',async m=>{if(m==='stop'){await server.close();const absent=observed.map(pid=>{const gone=id=>{try{process.kill(id,0);return false;}catch(e){return e.code==='ESRCH';}};return {pid,pidAbsent:gone(pid),processGroupAbsent:gone(-pid)};});process.send({custody:absent});process.disconnect();}});
+`);
+await writeFile(path.join(root,'frozen-harness.mjs'),await readFile(fileURLToPath(import.meta.url)));
+const harnessSha256=hash(await readFile(fileURLToPath(import.meta.url))),observerSha256=hash(await readFile(entry));
+await persist('source-freeze.json',{backend:before,pins,pinsFileSha256:hash(await readFile(process.argv[3])),budget,harnessSha256,observerSha256,intentionsSha256,inputIdentity:original,nativeSourceRoot,nativeSource,createdBeforeAnyServer:true});
+const freezeSha256=hash(await readFile(path.join(root,'source-freeze.json')));
+async function api(c,url,body,status=body===undefined?200:202){const r=await fetch(c.origin+url,{method:body===undefined?'GET':'POST',headers:{'X-Bugu-Token':c.token,...(body===undefined?{}:{Origin:c.origin,'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(20000)}),v=await r.json();assert.equal(r.status,status,`${c.name} ${url}: ${JSON.stringify(v)}`);return v;}
+async function launch(name,options={}){
+ assert.ok(contexts.every(c=>c.stopped),'Only one active owner is permitted');
+ const config={nativeBudget:name.endsWith('-create')?41:name.endsWith('-recovery')?4:1,workspace:path.join(root,name+'-workspace'),seed:{executables:pins,projects:[],recipes:[],port:0},...options},configFile=path.join(root,`${name}-config.json`);await writeFile(configFile,JSON.stringify(config)+'\n');
+ const child=fork(entry,[configFile],{stdio:['ignore','pipe','pipe','ipc']});let stdout='',stderr='',stopPromise;child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);
+ const exited=new Promise(resolve=>{child.once('exit',(code,signal)=>resolve({code,signal}));child.once('error',e=>resolve({code:null,signal:null,error:String(e)}));});
+ const c={name,config,child,pid:child.pid,nativeSpawns:[],nativeCloses:[],custody:[],async stop(){if(stopPromise)return stopPromise;stopPromise=(async()=>{
+  let outcome;if(child.exitCode===null&&child.signalCode===null){assert.ok(child.connected,`Lost owner ${child.pid}; preserve its work root`);child.send('stop');outcome=await deadline(exited,960000,`Graceful stop ${name} timed out; preserve owner`);}else outcome=await exited;
+  const redact=v=>c.token?v.split(c.token).join('[REDACTED-LAUNCH-TOKEN]'):v;await writeFile(path.join(root,`${name}-stdout.log`),redact(stdout));await writeFile(path.join(root,`${name}-stderr.log`),redact(stderr));
+  // Redact tokens from persisted owner logs even on an unexpected leak.
+  if(c.token){assert.ok(!stdout.includes(c.token));assert.ok(!stderr.includes(c.token));}
+  const inventory=await tree(config.workRoot||config.workspace);await persist(`${name}-custody.json`,{spawn:c.nativeSpawns,close:c.nativeCloses,custody:c.custody,ownerExit:outcome,workBytes:inventory.bytes});
+  assert.equal(outcome.code,0,`${name}: ${stderr}`);c.stopped=true;assert.ok(inventory.bytes<512*1024*1024,'Work root budget exceeded');
+  assert.deepEqual(c.nativeSpawns.map(x=>x.pid).sort((a,b)=>a-b),c.nativeCloses.map(x=>x.pid).sort((a,b)=>a-b));assert.ok(c.nativeCloses.every(x=>x.code===0&&x.signal===null));assert.equal(c.custody.length,c.nativeSpawns.length);assert.ok(c.custody.every(x=>x.pidAbsent&&x.processGroupAbsent),'Native process/group still active');
+  assert.ok(c.runId,'Owner never reached readiness');assert.deepEqual(await json(path.join(config.workspace,'runs',c.runId,'closed.json')),{schema:'bugu.sme.local-workspace/v1',runId:c.runId});assert.ok(!(await readdir(config.workspace)).includes('active'),'Workspace lease remains');
+  events.push({event:'stopped',owner:name,pid:c.pid,workBytes:inventory.bytes,nativeSpawns:c.nativeSpawns.length,allNativeClosedAndAbsent:true});await persist('events.json',events);
+ })();return stopPromise;}};
+ child.on('message',m=>{if(m.nativeSpawn)c.nativeSpawns.push(m.nativeSpawn);if(m.nativeClose)c.nativeCloses.push(m.nativeClose);if(m.custody)c.custody=m.custody;});contexts.push(c);await persist('owners.json',contexts.map(c=>({name:c.name,pid:c.pid,workRoot:c.config.workRoot})));
+ const ready=new Promise((resolve,reject)=>{child.on('message',m=>{if(m.origin)resolve(m);});child.once('error',reject);});
+ Object.assign(c,await deadline(Promise.race([ready,exited.then(v=>{throw Error(`Owner startup ${name}: ${JSON.stringify(v)} ${stderr}`);})]),30000,`Startup deadline ${name}`));config.workRoot=c.workRoot;c.instanceId=(await api(c,'/api/recovery')).instanceId;assert.equal(c.nativeSpawns.length,0,'Workspace startup must not invoke native');
+ await persist('owners.json',contexts.map(c=>({name:c.name,pid:c.pid,workspace:c.config.workspace,runId:c.runId,workRoot:c.config.workRoot})));
+ events.push({event:'launch',owner:name,pid:c.pid,instanceId:c.instanceId,tokenSha256:hash(c.token)});await persist('events.json',events);return c;
+}
+async function terminal(c,id,succeeds=true){const end=Date.now()+960000;while(Date.now()<end){const r=await api(c,`/api/operations/${id}`);if(r.status!=='running'&&r.receiptStatus!=='pending'){await persist(`${c.name}-${id}.json`,r);events.push({event:'operation',owner:c.name,id,kind:r.kind,status:r.status,diagnostics:r.diagnostics});await persist('events.json',events);if(succeeds)assert.equal(r.status,'succeeded',JSON.stringify(r));return r;}await delay(70);}throw Error(`Operation deadline ${id}; owner retained`);}
+async function counted(c,r,key,n){const launches=c.nativeSpawns.slice(n);assert.equal(launches.length,counts[key],key+' frozen native count');for(const x of launches)assert.ok(Object.values(pins).some(p=>p.path===x.command),'Unpinned native command');operationCounts.push({owner:c.name,id:r.id,key,expected:counts[key],observed:launches.length,launches});await persist('operation-counts.json',operationCounts);return r;}
+const op=async(c,url,body)=>{const n=c.nativeSpawns.length;const r=await terminal(c,(await api(c,url,body)).operationId);let key=url.endsWith('/commands')?body.action.type:url.split('/').at(-1);if(key==='build')key+='-'+(body.route?'custom':'default');return counted(c,r,key,n);};
+function headers(c,bytes,id,name,extra={}){return {'X-Bugu-Token':c.token,Origin:c.origin,'Content-Type':'application/octet-stream','X-Bugu-Request-Id':id,'X-Bugu-Import-Name':encodeURIComponent(name),'X-Bugu-Archive-Sha256':hash(bytes),'X-Bugu-Archive-Bytes':String(bytes.length),'X-Bugu-Instance-Id':c.instanceId,...extra};}
+async function upload(c,bytes,id,{name='Selected sixteen WAVs',extra={},status=202,importZip=false}={}){const r=await fetch(c.origin+(importZip?'/api/projects/import':'/api/projects/from-stems'),{method:'POST',headers:headers(c,bytes,id,name,{...(importZip?{'Content-Type':'application/zip'}:{}),...extra}),body:bytes,signal:AbortSignal.timeout(30000)}),v=await r.json();assert.equal(r.status,status,`${id}: ${JSON.stringify(v)}`);return v;}
+function projected(d){return {states:d.states.map(s=>({id:s.id,segment:s.segment_id,layers:s.layers.map(l=>({id:l.id,sound:l.sound_id,gainDb:l.gain_db,segment:s.segment_id}))})),edges:d.edges,route:d.route,initial:d.initial_state,cue:d.cue_timing?.states};}
+function layers(d){return d.states.flatMap(s=>s.layers.map(l=>({id:l.id,sound:l.sound_id,gainDb:l.gain_db,segment:s.segment_id})));}
+function facts(s){const d=s.draft;return {source:d.draft_sha256,policy:d.policy_sha256,authority:d.authority_sha256,saved:d.saved_revision,revision:d.document_revision,generation:d.generation,dirty:d.dirty,sourceDirty:d.source_dirty,historyDirty:d.history_dirty,canUndo:d.can_undo,canRedo:d.can_redo,projected:projected(d),layout:d.author_layout,script:d.script_sha256,routeBinding:d.route_binding_sha256};}
+function assertIntention(s,set,initial=false){const d=s.draft;assert.deepEqual(d.states.map(s=>s.id),set.states);assert.deepEqual(d.states.map(s=>s.layers.length),set.expectedStateTrackCounts);assert.deepEqual(layers(d),initial?set.initialLayers:set.editedLayers);assert.deepEqual(d.edges,initial?set.initialEdges:set.editedEdges);assert.equal(d.initial_state,set.states[0]);assert.deepEqual(d.route.state_ids,initial?set.initialRoute:set.defaultRoute);assert.deepEqual(d.constant_tempo,set.facts);assert.equal(Boolean(d.cue_timing),false);}
+function bound(s,type,fields={}){return {type,...fields,expectedSourceSha256:s.draft.draft_sha256,expectedPolicySha256:s.draft.policy_sha256};}
+async function command(c,s,action,id){return (await op(c,`/api/sessions/${s.id}/commands`,{requestId:id,expectedRevision:s.revision,action})).session;}
+function gain(s,set,gainDb,expectedGainDb=0){const a=set.sources[0];return bound(s,'set-layer-gain',{stateId:a.scene,segmentId:a.segment,layerId:a.layer,expectedGainDb,gainDb});}
+async function save(c,s,name){const r=await op(c,`/api/sessions/${s.id}/save-as`,{requestId:`save-${name}`,expectedRevision:s.revision,name});assert.equal(r.publication.status,'observed');assert.equal(r.publication.registered,true);assert.equal(r.session.draft.dirty,false);return r.session;}
+const expectedPolicy=set=>({schema:'bugu.sme.scene-author/v3',profile:'bounded-directed-constant-tempo/v1',generator:'bugu.sme.graph-constant-tempo-preview/v1',default_route:'lowest-edge-id/v1',bpm:set.bpm});
+const receiptHash=value=>Array.isArray(value)?Buffer.from(value).toString('ascii'):value;
+async function verifySources(project,set){assert.deepEqual(await json(path.join(project,'author-spec.json')),expectedPolicy(set));const provenance=await json(path.join(project,'source-provenance.json'));assert.equal(provenance.license_scope,'user_declarations_not_independently_verified');assert.equal(provenance.sources.length,16);assert.deepEqual((await readdir(path.join(project,'audio'))).sort(),set.sources.map(s=>path.basename(s.projectPath)).sort());for(const [i,want] of set.sources.entries()){const b=await readFile(path.join(project,want.projectPath)),got=provenance.sources[i];assert.equal(hash(b),want.sha256);assert.equal(b.length,want.bytes);assert.deepEqual(got,{scene:want.scene,stem:want.stem,sound:want.sound,original_path:want.capturedPath,path:want.projectPath,bytes:want.bytes,sha256:want.sha256,license:want.license});}return {project,tree:await tree(project),provenanceSha256:hash(await readFile(path.join(project,'source-provenance.json')))};}
+async function build(c,s,set,kind){assertIntention(s,set);const route=kind==='default'?set.defaultRoute:set.customRoute,name=`${set.label}-${kind}`,expectedRoute=path.join(root,`${set.label}-${kind==='default'?'default':'custom'}-expected-route.json`),body={requestId:`build-${name}`,expectedRevision:s.revision,...(kind==='default'?{}:{route:{stateIds:route,expectedSourceSha256:s.draft.draft_sha256,expectedPolicySha256:s.draft.policy_sha256}})};const r=await op(c,`/api/sessions/${s.id}/build`,body),dir=path.join(c.config.workRoot,'operations',r.id);assertIntention(r.session,set);const response=await fetch(c.origin+r.artifact.url,{headers:{'X-Bugu-Token':c.token}});assert.equal(response.status,200);const wav=Buffer.from(await response.arrayBuffer());assert.equal(hash(wav),r.artifact.sha256);assert.equal(wav.subarray(8,12).toString(),'WAVE');const b={name,bpm:set.bpm,mode:kind,status:r.status,profile:set.profile,project:path.join(dir,'input-project'),bundle:path.join(dir,'bundle'),render:path.join(dir,'render'),expectedRoute,intendedStateIds:route,expectedLayers:set.editedLayers,expectedStateTrackCounts:set.expectedStateTrackCounts,sourceSha256:s.draft.draft_sha256,policySha256:s.draft.policy_sha256,wavSha256:r.artifact.sha256,routeAudition:r.artifact.routeAudition};builds.push(b);await persist('builds.json',builds);await verifySources(b.project,set);return r.session;}
+async function restore(c,prior,previous,set,label){assert.notEqual(c.pid,previous.pid);assert.notEqual(c.token,previous.token);assert.notEqual(c.instanceId,previous.instanceId);const view=await api(c,'/api/recovery');assert.equal(view.diskRecovery.status,'available');assert.deepEqual(view.diskRecovery.issues,[]);assert.deepEqual(await readdir(path.join(c.config.workRoot,'operations')),[]);await upload(c,await readFile(set.uploadFile),`stale-${label}`,{extra:{'X-Bugu-Instance-Id':previous.instanceId},status:409});assert.deepEqual(await readdir(path.join(c.config.workRoot,'operations')),[]);const candidate=view.diskRecovery.candidates.find(x=>x.id===prior.id);assert.ok(candidate&&!candidate.blocked,JSON.stringify(view));const body={candidateId:prior.id,requestId:`restore-${label}`},r=await op(c,'/api/recovery/restore',body);assert.deepEqual(facts(r.session),facts(prior));assert.equal(r.session.artifact,null);assert.equal(r.session.validation.status,'not_run');assertIntention(r.session,set);checkpoints.push({label,priorOwner:previous.name,owner:c.name,sessionId:r.session.id,facts:facts(r.session),noAutoBuildOrArtifact:true});await persist('checkpoints.json',checkpoints);return r.session;}
+async function downloaded(c,info,name){const r=await fetch(c.origin+info.url,{headers:{'X-Bugu-Token':c.token}});assert.equal(r.status,200);const b=Buffer.from(await r.arrayBuffer());assert.equal(hash(b),info.sha256);assert.equal(b.length,info.bytes);assert.ok(!b.includes(Buffer.from(c.token)));const p=path.join(root,name);await writeFile(p,b);return {path:p,bytes:b};}
+const binding=s=>({requestId:'binding-'+randomUUID(),expectedRevision:s.revision,artifactId:s.artifact.id,expectedSourceSha256:s.draft.draft_sha256,expectedPolicySha256:s.draft.policy_sha256});
+async function inspect(c,s,b){const before=await api(c,`/api/sessions/${s.id}`),q=await op(c,`/api/sessions/${s.id}/inspect-build`,binding(s)),t=await op(c,`/api/sessions/${s.id}/inspect-runtime`,binding(s));assert.equal(q.buildQuality.summary.sources,16);assert.equal(q.buildQuality.storedMediaProvenanceChecked,true);assert.deepEqual(q.buildQuality.constantTempo,s.draft.constant_tempo);assert.equal(t.runtimeTimeline.timing,'constant-tempo');assert.deepEqual(t.runtimeTimeline.constantTempo,s.draft.constant_tempo);assert.equal(t.runtimeTimeline.routeMode,b.mode);assert.deepEqual(t.runtimeTimeline.occurrences.map(o=>o.stateId),b.intendedStateIds);assert.deepEqual(await api(c,`/api/sessions/${s.id}`),before);const output=path.join(root,b.name+'-timeline.json');await writeFile(output,JSON.stringify(t.runtimeTimeline,null,2)+'\n');reviews.push({build:b,quality:q.buildQuality,output,timeline:t.runtimeTimeline});await persist('reviews.json',reviews);}
+// Independent PCM oracle: integer numerator/32768, nearest with ties to even.
+// Every integer PCM16 input divided by 32768 is exactly representable in f32.
+function rne(n){const negative=n<0,a=Math.abs(n),q=Math.floor(a/32768),r=a%32768;const v=q+(r>16384||r===16384&&q%2===1?1:0);return negative?-v:v;}
+function preparedOracle(raw,frames,start){const out=Buffer.alloc(44+frames*2);raw.copy(out,0,0,44);out.writeUInt32LE(out.length-8,4);out.writeUInt32LE(frames*2,40);for(let i=0;i<frames;i++)out.writeInt16LE(rne(raw.readInt16LE(44+(start+i)*2)*32767),44+i*2);return out;}
+// Preparation transport forbids project-only X-Bugu-Import-Name.
+function preparationHeaders(c,bytes,id){return {'X-Bugu-Token':c.token,Origin:c.origin,'Content-Type':'application/octet-stream','Content-Length':String(bytes.length),'X-Bugu-Request-Id':id,'X-Bugu-Instance-Id':c.instanceId,'X-Bugu-Archive-Sha256':hash(bytes),'X-Bugu-Archive-Bytes':String(bytes.length)};}
+function preparationEnvelope(request,original){const m=Buffer.from(JSON.stringify(request)),h=Buffer.alloc(12);h.write('BUGUWAV1');h.writeUInt32LE(m.length,8);return Buffer.concat([h,m,original]);}
+async function prepareSelection(c,set){
+ const buffers=[];
+ for(const [i,source]of set.sources.entries()){
+  const raw=await readFile(path.join(inputRoot,source.originalPath));assert.equal(hash(raw),source.originalSha256);
+  const request={schema:'bugu.sme.wav-preparation-request/constant-tempo-v1',profile:'mono48k-four-bar-constant-tempo/v1',filename:path.basename(source.originalPath),license:source.license,original_bytes:raw.length,original_sha256:hash(raw),start_frame_48k:source.startFrame,channel_policy:'mono_or_stereo_mean/v1',quantization:'pcm16_symmetric32767_rne/v1',acknowledged:true,bpm:set.bpm};
+  const expected=preparedOracle(raw,set.facts.loop_frames,source.startFrame),body=preparationEnvelope(request,raw),n=c.nativeSpawns.length;
+  const response=await fetch(c.origin+'/api/audio/prepare-wav',{method:'POST',headers:preparationHeaders(c,body,`prepare-${set.bpm}-${i}`),body,signal:AbortSignal.timeout(30000)}),accepted=await response.json();assert.equal(response.status,202,JSON.stringify(accepted));
+  const operation=await terminal(c,accepted.operationId);await counted(c,operation,'prepare-wav',n);
+  const calls=c.nativeSpawns.slice(n);assert.deepEqual(calls.map(x=>x.command),[pins.prepareWavV1.path,pins.prepareWavV1.path]);assert.deepEqual(calls.map(x=>x.args[0]),['prepare','verify']);
+  const v=operation.wavPreparation;assert.equal(v.schema,'bugu.sme.web-wav-preparation/v1');assert.deepEqual(v.request,request);assert.equal(v.nativeManifest.schema,'bugu.sme.wav-preparation-manifest/constant-tempo-v1');assert.equal(v.nativeManifest.scope.musical_quality_gates_passed,false);assert.equal(v.nativeManifest.original.rights_verified,false);assert.equal(v.nativeManifest.original.license,source.license);assert.equal(v.nativeManifest.selection.frames,set.facts.loop_frames);assert.equal(v.nativeManifest.selection.start_frame,source.startFrame);assert.equal(v.nativeManifest.selection.end_frame,source.startFrame+set.facts.loop_frames);
+  const downloads={};for(const [kind,info]of Object.entries(v.downloads))downloads[kind]=await downloaded(c,info,`${set.label}-${i}-${kind}.${kind==='manifest'?'json':kind==='package'?'zip':'wav'}`);
+  assert.deepEqual(downloads.original.bytes,raw,'Original changed');assert.deepEqual(downloads.derived.bytes,expected,'Independent sample-for-sample crop/RNE mismatch');assert.deepEqual(JSON.parse(downloads.manifest.bytes),v.nativeManifest);
+  const operationRoot=path.join(c.config.workRoot,'operations',operation.id);
+  for(const action of ['prepare','verify']){const r=await json(path.join(operationRoot,'wav-'+action+'.stdout.log'));assert.equal(r.schema,'bugu.sme.wav-preparation-result/constant-tempo-v1');assert.equal(r.action,action);assert.equal(r.verified,true);assert.equal(r.prepared_frames,set.facts.loop_frames);assert.equal(r.original_sha256,hash(raw));assert.equal(r.prepared_sha256,hash(expected));}
+  assert.equal(source.bytes,expected.length);assert.equal(source.sha256,hash(expected),'Prelaunch independent expectation changed');buffers.push(downloads.derived.bytes);
+  preparations.push({bpm:set.bpm,index:i,operationId:operation.id,request,originalSha256:hash(raw),expectedSha256:hash(expected),samplesCompared:set.facts.loop_frames,downloads:Object.fromEntries(Object.entries(downloads).map(([k,v])=>[k,v.path])),nativeCalls:calls});await persist('preparations.json',preparations);
+ }
+ set.manifest.scenes=set.states.map((name,i)=>({name,stems:set.sources.slice(i*4,i*4+4).map(s=>({name:s.stem,filename:s.filename,bytes:s.bytes,sha256:s.sha256,license:s.license}))}));
+ const upload=packageBytes(set.manifest,buffers);set.uploadSha256=hash(upload);await writeFile(set.uploadFile,upload);await persist(set.label+'-selected-sources.json',set);
+}
+
+try{
+ for(const set of selections){
+  const a=await launch(set.label+'-create');await prepareSelection(a,set);const start=a.nativeSpawns.length;
+  const created=await terminal(a,(await upload(a,await readFile(set.uploadFile),'create-'+set.bpm)).operationId);
+  await counted(a,created,'create',start);assert.equal(created.publication.registered,true);assert.equal(created.stemCheck.status,'passed');
+  const createDir=path.join(a.config.workRoot,'operations',created.id),preflightRecord=await json(path.join(createDir,'stem-check-receipt.json')),preflight=preflightRecord.nativeReceipt,stageReceipt=await json(path.join(createDir,'create.stdout.log'));
+  assert.equal(preflightRecord.schema,'bugu.sme.stem-check-receipt/v1');assert.equal(preflightRecord.archiveSha256,set.uploadSha256);assert.deepEqual(preflightRecord.result,created.stemCheck);
+  assert.equal(preflight.schema,'bugu.sme.stem-preflight/constant-tempo-v1');assert.equal(preflight.scope,'constant_tempo_inputs_not_published');assert.equal(preflight.published,false);assert.equal(preflight.runtime_executed,false);assert.deepEqual(preflight.constant_tempo,set.facts);
+  assert.equal(stageReceipt.schema,'bugu.sme.create-scene-result/constant-tempo-v1');assert.equal(stageReceipt.scope,'ordinary_project_not_runtime_qualified');assert.deepEqual(stageReceipt.constant_tempo,set.facts);
+  assert.equal(stageReceipt.source_count,16);assert.equal(stageReceipt.source_bytes,set.sources.reduce((n,x)=>n+x.bytes,0));
+  const stagePolicy=await readFile(path.join(createDir,'recipe-stage','constant-tempo-author.json'));assert.deepEqual(JSON.parse(stagePolicy),expectedPolicy(set));assert.ok(!(await readdir(path.join(createDir,'recipe-stage'))).includes('scene-author-v1.json'));assert.equal(receiptHash(stageReceipt.spec_sha256),hash(stagePolicy));
+  for(const key of ['recipe_sha256','project_sha256','spec_sha256','script_sha256'])assert.equal(receiptHash(stageReceipt[key]),preflight[key]);
+  assert.equal(preflight.sources.length,16);for(const [i,x]of preflight.sources.entries()){const want=set.sources[i];assert.deepEqual(x,{scene_index:Math.floor(i/4),stem_index:i%4,scene:want.scene,stem:want.stem,sound:want.sound,original_path:want.capturedPath,path:want.projectPath,bytes:want.bytes,sha256:want.sha256,sample_rate_hz:48000,channels:1,source_frames:set.facts.loop_frames});}
+  let s=created.session;assertIntention(s,set,true);const createdProject=path.join(a.config.workRoot,created.project.location);await verifySources(createdProject,set);
+  const initial=s.draft.draft_sha256;s=await command(a,s,gain(s,set,-6,0),'gain');const edited=s.draft.draft_sha256;assert.notEqual(initial,edited);
+  s=await save(a,s,set.label+'-saved');assertIntention(s,set);const saved=s;await a.stop();
+  const b=await launch(set.label+'-recovery',{workspace:a.config.workspace,recoverRun:a.runId});s=await restore(b,s,a,set,'saved');assert.deepEqual(s.draft.constant_tempo,saved.draft.constant_tempo);
+  s=await build(b,s,set,'default');await inspect(b,s,builds.at(-1));
+  const custom=builds.at(-1);
+  const re=await op(b,`/api/sessions/${s.id}/export-runtime`,binding(s));const runtimeFile=await downloaded(b,re.runtimeExport,set.label+'-runtime.zip');
+  const entry={name:custom.name,zip:runtimeFile.path,extract:path.join(root,set.label+'-consumer'),export:re.runtimeExport,session:s,pins,build:custom,forbidden:[root,editorRoot,'#token=','X-Bugu-Token']};entry.inputPath=path.join(root,set.label+'-consumer-input.json');await writeFile(entry.inputPath,JSON.stringify(entry,null,2)+'\n');runtimeExports.push(entry);await persist('handoffs.json',runtimeExports);
+  const ex=await op(b,`/api/sessions/${s.id}/export`,binding(s));const portable=await downloaded(b,ex.portableExport,set.label+'-portable.zip');const exportSession=s;await b.stop();
+  const c=await launch(set.label+'-import'),n=c.nativeSpawns.length;
+  const imported=await terminal(c,(await upload(c,portable.bytes,'import-'+set.bpm,{importZip:true})).operationId);await counted(c,imported,'import',n);assert.deepEqual(facts(imported.session),facts(exportSession));assert.deepEqual(imported.session.draft.constant_tempo,set.facts);assert.equal(imported.session.artifact,null);assertIntention(imported.session,set);
+  const importedProject=path.join(c.config.workRoot,imported.project.location);await verifySources(importedProject,set);await c.stop();
+  profiles.push({bpm:set.bpm,createdProject,importedProject,portable:portable.path,portableExport:ex.portableExport,constantTempo:set.facts,gainSaveAsRecovered:true});await persist('profiles.json',profiles);
+ }
+ assert.deepEqual(await identities(),before);assert.deepEqual(await tree(inputRoot),original);assert.deepEqual(await tree(nativeSourceRoot),nativeSource);assert.equal(hash(await readFile(path.join(root,'test-intentions.json'))),intentionsSha256);
+ assert.equal(hash(await readFile(fileURLToPath(import.meta.url))),harnessSha256);assert.equal(hash(await readFile(entry)),observerSha256);assert.equal(hash(await readFile(path.join(root,'source-freeze.json'))),freezeSha256);
+ assert.equal(hash(await readFile(process.argv[3])),(await json(path.join(root,'source-freeze.json'))).pinsFileSha256);assert.equal(preparations.length,32);
+ const total=contexts.reduce((n,c)=>n+c.nativeSpawns.length,0);assert.equal(total,budget.productionNativeInvocations);assert.equal(contexts.length,6);assert.deepEqual(builds.map(b=>b.name),intentions.buildNames);
+ assert.equal(operationCounts.length,52);assert.equal(operationCounts.reduce((n,r)=>n+r.observed,0),total);assert.equal(reviews.length,2);assert.equal(runtimeExports.length,2);
+ for(const [role,pin]of Object.entries(pins))assert.equal(hash(await readFile(pin.path)),pin.sha256,role);
+ await persist('report.json',{status:'passed',launchMode:'workspace-core',editorRoot,intentions,pins,backend:before,profiles,builds,reviews,runtimeExports,operationCounts,productionNativeInvocations:total,allOwnersAndNativeClosedAndAbsent:true,independentPreparationPcmOracleRun:true,preparations,renderPcmOracleRun:false,musicalQualityClaimed:false,deviceAudioOrListeningClaimed:false,heldBoundaryProofRun:false,browserExecution:false});
+}catch(e){await persist('failure.json',{error:String(e),stack:e.stack,events,builds,profiles});throw e;}finally{const cleanup=[];for(const c of contexts){try{await c.stop();cleanup.push({pid:c.pid,status:'stopped'});}catch(e){cleanup.push({pid:c.pid,status:'unconfirmed',error:String(e)});}}await persist('cleanup.json',cleanup);assert.ok(cleanup.every(x=>x.status==='stopped'));}

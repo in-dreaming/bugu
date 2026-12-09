@@ -4,6 +4,7 @@
 const std = @import("std");
 const v1 = @import("runtime_contract.zig");
 const trace = @import("sme-trace");
+pub const details = @import("runtime_observer_details.zig");
 
 pub const version: u16 = 1;
 pub const publication_capacity: usize = 3;
@@ -110,6 +111,13 @@ comptime {
 /// the host to stop/join its reader before destroying/reusing this allocation.
 /// Copying a Handle does not create another ownership reference.
 pub const Storage = struct {
+    const DetailCell = struct { publication: details.Publication, snapshot: details.Details };
+    pub const DetailSampler = struct {
+        context: *anyopaque,
+        // Borrowed for this call only; Storage never retains the runtime pointer.
+        sample: *const fn (*anyopaque, *details.Details) details.SampleState,
+    };
+
     pub const PollHook = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
     const State = enum(u8) { unused, open, closed };
     allocator: std.mem.Allocator,
@@ -125,6 +133,8 @@ pub const Storage = struct {
     head: std.atomic.Value(u64),
     tail: std.atomic.Value(u64),
     cells: [publication_capacity]Frame,
+    detail_cells: ?*[publication_capacity]DetailCell,
+    details_enabled: bool,
     pending: [record_capacity]?Record,
     pending_count: usize,
     input_begin: u64,
@@ -161,14 +171,26 @@ pub const Storage = struct {
         if (@import("builtin").is_test) self.test_poll_hook = null;
         return self;
     }
+    pub fn requiredBytesWithDetails() usize {
+        return requiredBytes() + @sizeOf([publication_capacity]DetailCell);
+    }
+    pub fn createWithDetails(allocator: std.mem.Allocator, max_owned_bytes: usize) !*Storage {
+        if (max_owned_bytes < requiredBytesWithDetails()) return error.ObserverBudgetExceeded;
+        const self = try create(allocator, requiredBytes());
+        errdefer self.destroy() catch unreachable;
+        self.detail_cells = try allocator.create([publication_capacity]DetailCell);
+        // Metadata alone is readable until the paired publisher samples a cell.
+        return self;
+    }
     pub fn usage(self: *const Storage) Usage {
-        return .{ .host_storage_bytes = requiredBytes(), .output_buffer_bytes = @sizeOf(Frame), .publisher_attached = self.publisher_attached.load(.acquire), .reader_attached = self.reader_attached.load(.acquire) };
+        return .{ .host_storage_bytes = if (self.detail_cells != null) requiredBytesWithDetails() else requiredBytes(), .output_buffer_bytes = @sizeOf(Frame), .publisher_attached = self.publisher_attached.load(.acquire), .reader_attached = self.reader_attached.load(.acquire) };
     }
     pub fn destroy(self: *Storage) !void {
         if (self.publisher_attached.load(.acquire) or self.reader_attached.load(.acquire)) return error.ObserverInUse;
         if (self.reader_guard.cmpxchgStrong(false, true, .acquire, .monotonic) != null) return error.ObserverBusy;
         // Host externally serializes destroy with subscribe and new call entry.
         const allocator = self.allocator;
+        if (self.detail_cells) |cells| allocator.destroy(cells);
         allocator.destroy(self);
     }
     fn claimReader(self: *Storage) !void {
@@ -181,11 +203,19 @@ pub const Storage = struct {
     /// Internal Control-owner seam. MusicRuntime validates affinity and serializes
     /// its own attachment. Only fully released storage may start a new session.
     pub fn attach(self: *Storage, context: u64, input_begin: u64, schedule_begin: u64) !Handle {
+        return self.attachMode(context, input_begin, schedule_begin, false);
+    }
+    pub fn attachWithDetails(self: *Storage, context: u64, input_begin: u64, schedule_begin: u64) !Handle {
+        return self.attachMode(context, input_begin, schedule_begin, true);
+    }
+    fn attachMode(self: *Storage, context: u64, input_begin: u64, schedule_begin: u64, enabled: bool) !Handle {
+        if (enabled and self.detail_cells == null) return error.DetailsUnavailable;
         try self.claimReader();
         defer self.reader_guard.store(false, .release);
         if (context == 0) return error.InvalidContext;
         if (self.publisher_attached.load(.acquire) or self.reader_attached.load(.acquire)) return error.ObserverInUse;
         if (self.last_incarnation == std.math.maxInt(u64)) return error.ObserverIdentityExhausted;
+        self.details_enabled = enabled;
         self.last_incarnation += 1;
         self.handle = .{ .context = context, .storage_id = self.storage_id, .incarnation = self.last_incarnation };
         self.head.store(0, .monotonic);
@@ -230,6 +260,9 @@ pub const Storage = struct {
     /// Only the attached Control publisher calls this. No allocation, wait,
     /// canonical sequence allocation, resource receipt or renderer access.
     pub fn publish(self: *Storage, status: v1.StatusV1, operation: Operation, tick: ?u64) void {
+        self.publishWithDetails(status, operation, tick, null);
+    }
+    pub fn publishWithDetails(self: *Storage, status: v1.StatusV1, operation: Operation, tick: ?u64, sampler: ?DetailSampler) void {
         std.debug.assert(self.publisher_attached.load(.monotonic));
         if (self.sequence == std.math.maxInt(u64)) {
             self.loss.counters_exhausted = true;
@@ -248,6 +281,12 @@ pub const Storage = struct {
         cell.header = .{ .subscription = self.handle, .sequence = self.sequence, .operation = operation, .control_tick = tick, .status = status, .input_begin = self.input_begin, .schedule_begin = self.schedule_begin, .record_count = @intCast(self.pending_count), .offered_records = self.record_sequence, .loss = self.loss, .canonical_history_incomplete = !status.complete or self.input_begin != 0 or self.schedule_begin != 0 };
         for (&cell.records, 0..) |*row, i| row.* = if (i < self.pending_count) self.pending[i] else null;
         self.pending_count = 0;
+        if (self.details_enabled) {
+            const extra = &self.detail_cells.?[head % publication_capacity];
+            extra.publication = .{ .subscription = self.handle, .sequence = self.sequence, .sample_state = .not_sampled };
+            if (sampler) |value| extra.publication.sample_state = value.sample(value.context, &extra.snapshot);
+        }
+        // One release publishes the original Frame and its optional sidecar.
         self.head.store(head + 1, .release);
     }
     fn dropPending(self: *Storage) void {
@@ -268,9 +307,18 @@ pub const Storage = struct {
     /// fail Busy. Output is untouched on Empty/Closed/error. There is no runtime
     /// pointer dereference; this remains valid after MusicRuntime destruction.
     pub fn poll(self: *Storage, handle: Handle, output: *Frame) !Poll {
+        return self.pollMode(handle, output, null, null);
+    }
+    /// Caller owns all output buffers. On a frame, metadata always updates;
+    /// snapshot updates ONLY when sample_state==sampled. No follow-up reread.
+    pub fn pollWithDetails(self: *Storage, handle: Handle, output: *Frame, publication: *details.Publication, snapshot: *details.Details) !Poll {
+        return self.pollMode(handle, output, publication, snapshot);
+    }
+    fn pollMode(self: *Storage, handle: Handle, output: *Frame, publication: ?*details.Publication, snapshot: ?*details.Details) !Poll {
         try self.claimReader();
         defer self.reader_guard.store(false, .release);
         try self.validateReader(handle);
+        if (publication != null and !self.details_enabled) return error.DetailsUnavailable;
         const tail = self.tail.load(.monotonic);
         // Acquire Closed BEFORE the final head check: a close observed after an
         // empty-head check could otherwise skip the last queued publication.
@@ -281,6 +329,12 @@ pub const Storage = struct {
             const cell = &self.cells[tail % publication_capacity];
             output.header = cell.header;
             for (&output.records, &cell.records) |*destination, row| destination.* = row;
+            if (publication) |out| {
+                const extra = &self.detail_cells.?[tail % publication_capacity];
+                out.* = extra.publication;
+                if (extra.publication.sample_state == .sampled) snapshot.?.* = extra.snapshot;
+            }
+            // Release both paired buffers only after both copies finish.
             self.tail.store(tail + 1, .release);
             return .frame;
         }

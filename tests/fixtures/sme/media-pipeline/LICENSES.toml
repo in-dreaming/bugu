@@ -1,0 +1,6 @@
+schema = "bugu.fixture-license/v1"
+source = "Original generated analytic waveforms; generate.py in this directory"
+license = "CC0-1.0"
+copyright = "2026 Bugu SME contributors"
+command = "python3 tests/fixtures/sme/media-pipeline/generate.py"
+manifest = "manifest.json"

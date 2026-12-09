@@ -4,11 +4,18 @@
 [submodule "third_party/in_dreaming_gpu"]
 	path = third_party/in_dreaming_gpu
 	url = https://github.com/in-dreaming/gpu.git
-
+[submodule "third_party/freetype"]
+	path = third_party/freetype
+	url = https://github.com/freetype/freetype.git
+[submodule "third_party/noto_cjk"]
+	path = third_party/noto_cjk
+	url = https://github.com/notofonts/noto-cjk.git
+[submodule "third_party/unicodetools"]
+	path = third_party/unicodetools
+	url = https://github.com/unicode-org/unicodetools.git
 [submodule "third_party/ogg"]
 	path = third_party/ogg
 	url = https://github.com/xiph/ogg.git
-
 [submodule "third_party/opus"]
 	path = third_party/opus
 	url = https://github.com/xiph/opus.git

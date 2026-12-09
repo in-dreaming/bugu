@@ -1,10 +1,15 @@
 .{
     .schema_version = 1,
     .task_id = "TASK-006",
-    .modules = .{
-        .{ .name = "sme-virtual-voice", .root_source_file = "src/mixer/virtual_voice.zig", .imports = .{.{ .name = "sme-bank", .module = "sme-bank" }} },
-    },
-    .audio_imports = .{
-        .{ .name = "sme-virtual-voice", .module = "sme-virtual-voice" },
-    },
+    .modules = .{ .{ .name = "sme-optional-resident-owner-fixture", .root_source_file = "tests/fixtures/sme/optional-resident-owner/fixture.zig", .imports = .{
+        .{ .name = "bugu_audio", .module = "bugu_audio" },
+        .{ .name = "sme-bank", .module = "sme-bank" },
+        .{ .name = "sme-compiler", .module = "sme-compiler" },
+        .{ .name = "sme-media-pipeline", .module = "sme-media-pipeline" },
+        .{ .name = "sme-layer-curve-fixture", .module = "sme-layer-curve-fixture" },
+        .{ .name = "sme-runtime-layer-gain-fixture", .module = "sme-runtime-layer-gain-fixture" },
+        .{ .name = "sme-logic-compiler", .module = "sme-logic-compiler" },
+    } }, .{ .name = "sme-virtual-voice", .root_source_file = "src/mixer/virtual_voice.zig", .imports = .{.{ .name = "sme-bank", .module = "sme-bank" }} } },
+    .audio_imports = .{.{ .name = "sme-virtual-voice", .module = "sme-virtual-voice" }},
+    .checks = .{ .{ .name = "sme-runtime-optional-layer-lowlevel-check", .tests = .{"tests/sme/runtime_optional_layer_lowlevel_test.zig"} }, .{ .name = "sme-virtual-voice-occupancy-check", .tests = .{"tests/sme/virtual_voice_occupancy_test.zig"} }, .{ .name = "sme-runtime-optional-layer-owner-check", .tests = .{"tests/sme/runtime_optional_layer_owner_test.zig"} }, .{ .name = "sme-voice-budget-trace-check", .tests = .{"tests/sme/voice_budget_trace_test.zig"} }, .{ .name = "sme-virtual-voice-check", .tests = .{"tests/sme/virtual_voice_test.zig"} } },
 }

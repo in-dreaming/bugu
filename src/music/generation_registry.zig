@@ -10,6 +10,16 @@ pub const Identity = struct { build_id: u64, content_hash: [32]u8 };
 /// Identity-only startup reservation. The LoadTransaction remains the actual
 /// payload owner until final adoption; this value reserves no storage or media.
 pub const InitialReservation = struct { identity: Identity, generation: music.AssetGeneration };
+/// Actual active withdrawal identity, recorded only after all registry credits return.
+/// This is not a backend/Worker/physical retirement certificate.
+pub const WithdrawnBinding = struct { handle: Handle, identity: Identity, generation: music.AssetGeneration };
+pub const StoppedReservation = struct {
+    serial: u64,
+    previous: WithdrawnBinding,
+    handle: Handle,
+    identity: Identity,
+    generation: music.AssetGeneration,
+};
 pub const Observation = struct {
     retained_bytes: u64,
     coverage: Coverage,
@@ -68,6 +78,9 @@ pub fn Registry(comptime Payload: type) type {
         active: ?Handle = null,
         initial_reservation: ?InitialReservation = null,
         high_water: u64 = 0,
+        last_withdrawn_active: ?WithdrawnBinding = null,
+        stopped_reservation: ?StoppedReservation = null,
+        next_stopped_reservation: u64 = 1,
         next_admission: u64 = 1,
         admission: ?Admission = null,
 
@@ -84,6 +97,7 @@ pub fn Registry(comptime Payload: type) type {
             return identity.build_id != 0 and !std.mem.allEqual(u8, &identity.content_hash, 0);
         }
         fn adopt(self: *Self, payload: *Payload, identity: Identity, generation: music.AssetGeneration, candidate: bool) Error!Handle {
+            if (self.stopped_reservation != null) return error.InvalidState;
             if (!identityValid(identity)) return error.InvalidIdentity;
             for (self.entries) |entry| if (entry) |value| {
                 if (value.payload == payload) return error.InvalidState;
@@ -102,7 +116,7 @@ pub fn Registry(comptime Payload: type) type {
         /// Exact serialized-Control preflight before another owner's fallible
         /// attachment. No identity, ownership or admission is reserved here.
         pub fn validateInitialAdoption(self: *const Self, identity: Identity, generation: music.AssetGeneration) Error!void {
-            if (self.active != null or self.count() != 0 or self.high_water != 0 or self.initial_reservation != null) return error.InvalidState;
+            if (self.active != null or self.count() != 0 or self.high_water != 0 or self.initial_reservation != null or self.stopped_reservation != null) return error.InvalidState;
             if (!identityValid(identity) or !generation.isValid()) return error.InvalidIdentity;
             for (self.incarnations) |incarnation| if (incarnation != std.math.maxInt(u64)) return;
             return error.RegistryFull;
@@ -118,7 +132,7 @@ pub fn Registry(comptime Payload: type) type {
         /// work. The first ID preserves authored startup compatibility; retries
         /// consume fresh monotonic IDs even if an earlier attempt was aborted.
         pub fn reserveInitialIdentity(self: *Self, identity: Identity, authored: music.AssetGeneration) Error!InitialReservation {
-            if (self.active != null or self.count() != 0 or self.initial_reservation != null) return error.InvalidState;
+            if (self.active != null or self.count() != 0 or self.initial_reservation != null or self.stopped_reservation != null) return error.InvalidState;
             if (!identityValid(identity) or !authored.isValid()) return error.InvalidIdentity;
             var available = false;
             for (self.incarnations) |incarnation| available = available or incarnation != std.math.maxInt(u64);
@@ -145,6 +159,67 @@ pub fn Registry(comptime Payload: type) type {
             self.initial_reservation = null;
             self.active = handle;
             return handle;
+        }
+        /// Serialized Control only. Caller must separately prove actual owner,
+        /// Worker and renderer retirement. A reservation owns no payload.
+        pub fn reserveStoppedIdentity(self: *Self, previous: WithdrawnBinding, identity: Identity) Error!StoppedReservation {
+            if (self.active != null or self.count() != 0 or self.admission != null or self.initial_reservation != null or self.stopped_reservation != null) return error.InvalidState;
+            if (self.last_withdrawn_active == null or !std.meta.eql(self.last_withdrawn_active.?, previous)) return error.InvalidState;
+            if (!identityValid(identity)) return error.InvalidIdentity;
+            const same_build = previous.identity.build_id == identity.build_id;
+            const same_hash = std.mem.eql(u8, &previous.identity.content_hash, &identity.content_hash);
+            if (same_build != same_hash) return error.InvalidIdentity;
+            if (same_hash) return error.SameContent;
+            if (self.high_water == std.math.maxInt(u64) or self.next_stopped_reservation == std.math.maxInt(u64)) return error.IdentityExhausted;
+            var slot: ?usize = null;
+            for (self.incarnations, 0..) |incarnation, i| {
+                if (incarnation != std.math.maxInt(u64)) {
+                    slot = i;
+                    break;
+                }
+            }
+            const index = slot orelse return error.RegistryFull;
+            const value: StoppedReservation = .{
+                .serial = self.next_stopped_reservation,
+                .previous = previous,
+                .handle = .{ .index = @intCast(index), .incarnation = self.incarnations[index] + 1 },
+                .identity = identity,
+                .generation = @enumFromInt(self.high_water + 1),
+            };
+            // All error checks precede consumption. Cancel never rolls these back.
+            self.incarnations[index] = value.handle.incarnation;
+            self.high_water = value.generation.value();
+            self.next_stopped_reservation += 1;
+            self.stopped_reservation = value;
+            return value;
+        }
+        pub fn validateStoppedReservation(self: *const Self, value: StoppedReservation) Error!void {
+            if (self.stopped_reservation == null or !std.meta.eql(self.stopped_reservation.?, value)) return error.InvalidState;
+            if (self.active != null or self.count() != 0 or self.admission != null or self.initial_reservation != null) return error.InvalidState;
+            if (self.last_withdrawn_active == null or !std.meta.eql(self.last_withdrawn_active.?, value.previous)) return error.InvalidState;
+            if (value.handle.index >= capacity or self.entries[value.handle.index] != null or self.incarnations[value.handle.index] != value.handle.incarnation) return error.InvalidState;
+            if (!value.generation.isValid() or self.high_water != value.generation.value() or !identityValid(value.identity)) return error.InvalidIdentity;
+        }
+        pub fn cancelStoppedIdentity(self: *Self, value: StoppedReservation) Error!void {
+            try self.validateStoppedReservation(value);
+            self.stopped_reservation = null;
+        }
+        pub fn validateStoppedAdoption(self: *const Self, payload: *Payload, value: StoppedReservation) Error!void {
+            try self.validateStoppedReservation(value);
+            // Explicit payload uniqueness, even though empty-registry is stronger.
+            for (self.entries) |entry| if (entry) |owned| {
+                if (owned.payload == payload) return error.InvalidState;
+            };
+        }
+        /// Last fallible registry step. No search, allocation, identity increment
+        /// or ordinary failure occurs after the first entry write.
+        /// Owner must hold real Control exclusion across its complete suffix.
+        pub fn adoptReservedStopped(self: *Self, payload: *Payload, value: StoppedReservation) Error!Handle {
+            try self.validateStoppedAdoption(payload, value);
+            self.entries[value.handle.index] = .{ .payload = payload, .identity = value.identity, .generation = value.generation, .candidate = false };
+            self.stopped_reservation = null;
+            self.active = value.handle;
+            return value.handle;
         }
         pub fn adoptCandidate(self: *Self, payload: *Payload, identity: Identity) Error!Handle {
             if (self.active == null) return error.InvalidState;
@@ -262,6 +337,7 @@ pub fn Registry(comptime Payload: type) type {
             if (self.active) |active| if (std.meta.eql(active, handle)) {
                 // No live candidate may outlive its exact source ownership.
                 for (self.entries) |other| if (other) |value| if (value.candidate) return error.OwnershipPending;
+                self.last_withdrawn_active = .{ .handle = handle, .identity = entry.identity, .generation = entry.generation };
                 self.active = null;
             };
             const payload = entry.payload;

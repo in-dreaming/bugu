@@ -1,6 +1,7 @@
 //! Generation storage extracted from the same public MusicRuntime owner.
 //! Worker preparation and Control activation remain separate transactions.
 const std = @import("std");
+const live_diag = @import("graph_live_diagnostic.zig");
 const rt = @import("bugu_audio").runtime;
 const bank = @import("sme-bank");
 const planner = @import("sme-planner");
@@ -8,6 +9,7 @@ const director = @import("sme-director");
 const clock = @import("sme-clock");
 const s = bank.schema;
 const streaming = @import("sme-streaming");
+const visibility_diag = streaming.LiveVisibilityDiagnostic;
 const opus = @import("sme-opus");
 const generation_registry = @import("sme-generation-admission").registry;
 pub const GenerationRegistry = generation_registry.Registry(Generation);
@@ -129,8 +131,21 @@ pub const ServiceCustody = struct {
 // state. Worker preparation never attaches it or publishes Ready.
 pub const PolicyGenerationLease = struct { payload: *Generation, registry: generation_registry.Handle, runtime_generation: u64, authored_generation: u64, bank_content_hash: [32]u8 };
 
+/// Test-only observation of the original strict tail predicate. Never an input.
+pub const TailProofDiagnostic = struct {
+    pub const Reason = enum { not_run, state, source_bounds, frame_cut, consumption_cut, coordinate, visible, final_race, ready };
+    counts: [std.meta.fields(Reason).len]u64 = @splat(0),
+    last_reason: Reason = .not_run,
+    observed_frame: u64 = 0,
+    onset: u64 = 0,
+    needed: u64 = 0,
+    layer: u16 = 0,
+    consumed: u64 = 0,
+    visible: u64 = 0,
+};
 pub const Generation = struct {
-    const Retirement = enum(u8) { active, requested, closing, acknowledged };
+    visibility_tail_context: if (visibility_diag.enabled) visibility_diag.Record else void = if (visibility_diag.enabled) .{ .kind = .tail, .frame = 0 } else {},
+    test_tail_proof: if (@import("builtin").is_test) TailProofDiagnostic else void = if (@import("builtin").is_test) .{} else {},
     allocator: std.mem.Allocator,
     loaded: bank.MusicBank,
     /// Opt-in exact input image for streamed reload history. Empty on ordinary
@@ -141,6 +156,10 @@ pub const Generation = struct {
     runtime_generation: u64 = 0,
     /// Immutable preparation choice, retained across shared-Service adoption.
     fill_pcm_mode: planner.FillPcmMode = .full_span,
+    /// Explicit preparation provenance only. The Music owner still enforces
+    /// its narrow constructor/request/lifecycle contract and real Control
+    /// capacity admission. All legacy preparation paths leave this false.
+    resident_optional_layers: bool = false,
     // Identity published by Control before source work; binding custody acquired
     // and returned on Worker. Both remain owned through acknowledged retirement.
     source_identity: ?source_provider.IdentityV2 = null,
@@ -187,6 +206,298 @@ pub const Generation = struct {
     play_custody_bound: bool = false,
     play_custody_funded: bool = false,
     play_custody_control_thread: std.Thread.Id = undefined,
+
+    /// These fields describe private activation provenance, not runtime authority.
+    /// Registered history is irreversible even after real registry withdrawal.
+    frontier_activation_config: ?Config = null,
+    frontier_activation_generation: u64 = 0,
+    frontier_ever_registered: bool = false,
+    // Irreversible history of an actual Service window open, not a custody
+    // counter. Closing a window cannot make its generation fresh again.
+    frontier_windows_ever_opened: bool = false,
+    frontier_applied: bool = false,
+    frontier_serial: u64 = 0,
+    frontier_proposal: ?ResidentFrontierProposal = null,
+
+    pub const ResidentFrontier = struct { render_frame: u64, transport_epoch: u64, device_epoch: u64 };
+    pub const ResidentFrontierToken = struct { generation: *const Generation, serial: u64 };
+    const ResidentFrontierKind = enum { plain, optional, graph, stream };
+    const ResidentFrontierProposal = struct { serial: u64, frontier: ResidentFrontier, kind: ResidentFrontierKind };
+
+    /// Prepare on an exclusively owned, activated but NEVER registered resident
+    /// candidate. This is not permission to publish, rebind, or mutate a live owner.
+    /// The owner must hold the real whole-claim and retain it through publication.
+    fn tailProofResult(self: *Generation, reason: TailProofDiagnostic.Reason) bool {
+        if (visibility_diag.enabled) if (visibility_diag.snapshotConfig()) |cfg| {
+            // Final coherence failures may concern any layer, not the last one inspected.
+            if (reason == .final_race) {
+                @memset(self.visibility_tail_context.data[0..8], 0);
+                self.visibility_tail_context.data[11] = 768;
+            }
+            self.visibility_tail_context.data[10] = @intFromEnum(reason);
+            visibility_diag.recordControl(cfg, self.visibility_tail_context);
+        };
+        if (live_diag.enabled) live_diag.recordAttempt(.{ .kind = "tail_result", .reason = @tagName(reason) });
+        if (@import("builtin").is_test) {
+            self.test_tail_proof.last_reason = reason;
+            self.test_tail_proof.counts[@intFromEnum(reason)] += 1;
+        }
+        return reason == .ready;
+    }
+    const Retirement = enum(u8) { active, requested, closing, acknowledged };
+    pub fn prepareResidentFrontier(self: *Generation, frontier: ResidentFrontier) !ResidentFrontierToken {
+        return self.prepareResidentFrontierKind(frontier, .plain);
+    }
+    /// Explicit private optional candidate path; never widens the plain API.
+    pub fn prepareResidentOptionalFrontier(self: *Generation, frontier: ResidentFrontier) !ResidentFrontierToken {
+        return self.prepareResidentFrontierKind(frontier, .optional);
+    }
+    /// Explicit resident graph/policy candidate path; not graph installation
+    /// authority and never widens the plain or optional preparation methods.
+    pub fn prepareResidentGraphFrontier(self: *Generation, frontier: ResidentFrontier) !ResidentFrontierToken {
+        return self.prepareResidentFrontierKind(frontier, .graph);
+    }
+    /// Explicit private V2 stream candidate path. This grants neither Service
+    /// exclusivity nor owner publication authority; the owner proves both.
+    pub fn prepareStreamFrontier(self: *Generation, frontier: ResidentFrontier) !ResidentFrontierToken {
+        return self.prepareResidentFrontierKind(frontier, .stream);
+    }
+    fn prepareResidentFrontierKind(self: *Generation, frontier: ResidentFrontier, kind: ResidentFrontierKind) !ResidentFrontierToken {
+        try self.validateResidentFrontierFresh(kind);
+        if (frontier.transport_epoch <= 1 or frontier.device_epoch == 0) return error.InvalidState;
+        const config = self.frontier_activation_config.?;
+        _ = try std.math.add(u64, frontier.render_frame, config.quantum_frames);
+        const serial = try std.math.add(u64, self.frontier_serial, 1);
+        // Fixed private proposal only; no timeline or Director field is changed.
+        self.frontier_proposal = .{ .serial = serial, .frontier = frontier, .kind = kind };
+        self.frontier_serial = serial;
+        return .{ .generation = self, .serial = serial };
+    }
+    /// Revalidate BEFORE the owner's last fallible registry adoption operation.
+    /// A stale/cross-candidate token never changes candidate or proposal storage.
+    pub fn validateResidentFrontier(self: *const Generation, token: ResidentFrontierToken) !void {
+        return self.validateResidentFrontierKind(token, .plain);
+    }
+    pub fn validateResidentOptionalFrontier(self: *const Generation, token: ResidentFrontierToken) !void {
+        return self.validateResidentFrontierKind(token, .optional);
+    }
+    pub fn validateResidentGraphFrontier(self: *const Generation, token: ResidentFrontierToken) !void {
+        return self.validateResidentFrontierKind(token, .graph);
+    }
+    pub fn validateStreamFrontier(self: *const Generation, token: ResidentFrontierToken) !void {
+        return self.validateResidentFrontierKind(token, .stream);
+    }
+    fn validateResidentFrontierKind(self: *const Generation, token: ResidentFrontierToken, kind: ResidentFrontierKind) !void {
+        if (token.generation != self or token.serial == 0) return error.InvalidState;
+        const proposal = self.frontier_proposal orelse return error.InvalidState;
+        if (proposal.serial != token.serial or self.frontier_serial != token.serial or proposal.kind != kind) return error.InvalidState;
+        try self.validateResidentFrontierFresh(kind);
+    }
+    /// No-allocation publication suffix. Caller has retained all real owner
+    /// guards since validation. Generation.registered MUST follow this operation;
+    /// registry adoption may already have happened, but self.registry is still
+    /// null. An invalid suffix invocation is an all-mode invariant violation,
+    /// never an ordinary error describing an already adopted binding as undone.
+    pub fn applyResidentFrontier(self: *Generation, token: ResidentFrontierToken) void {
+        self.applyResidentFrontierKind(token, .plain);
+    }
+    pub fn applyResidentOptionalFrontier(self: *Generation, token: ResidentFrontierToken) void {
+        self.applyResidentFrontierKind(token, .optional);
+    }
+    pub fn applyResidentGraphFrontier(self: *Generation, token: ResidentFrontierToken) void {
+        self.applyResidentFrontierKind(token, .graph);
+    }
+    pub fn applyStreamFrontier(self: *Generation, token: ResidentFrontierToken) void {
+        self.applyResidentFrontierKind(token, .stream);
+    }
+    fn applyResidentFrontierKind(self: *Generation, token: ResidentFrontierToken, kind: ResidentFrontierKind) void {
+        self.validateResidentFrontierKind(token, kind) catch @panic("invalid fresh resident frontier publication");
+        const frontier = self.frontier_proposal.?.frontier;
+        const d = self.director.?;
+        d.current_frame = frontier.render_frame;
+        d.last_commit_frame = frontier.render_frame;
+        d.transport_epoch = frontier.transport_epoch;
+        for (d.parameters[0..d.tables.parameters.len]) |*parameter| parameter.start_frame = frontier.render_frame;
+        self.transport.anchor_render = frontier.render_frame;
+        self.transport.transport_epoch = frontier.transport_epoch;
+        self.transport.device_epoch = frontier.device_epoch;
+        // Relative segment elapsed time/bar remain the authenticated initial 0.
+        // No selector/parameter value/history/seed or global chronology is reset.
+        self.frontier_applied = true;
+        self.frontier_proposal = null;
+    }
+    fn sameView(left: anytype, right: @TypeOf(left)) bool {
+        inline for (std.meta.fields(@TypeOf(left))) |field| {
+            const x = @field(left, field.name);
+            const y = @field(right, field.name);
+            switch (@typeInfo(@TypeOf(x))) {
+                .pointer => |pointer| {
+                    if (pointer.size == .slice) {
+                        if (x.ptr != y.ptr or x.len != y.len) return false;
+                    } else if (!std.meta.eql(x, y)) return false;
+                },
+                else => if (!std.meta.eql(x, y)) return false,
+            }
+        }
+        return true;
+    }
+    /// Actual decoded Platform equality applies to every explicit stage kind. It does
+    /// not grant the optional content profile or invent Control admission.
+    pub fn validateResidentStagePlatform(self: *const Generation, admitted: rt.virtual_voice.Admission) !void {
+        try validateResidentPlatform(&self.loaded, admitted);
+    }
+    fn validateResidentFrontierFresh(self: *const Generation, kind: ResidentFrontierKind) !void {
+        if (self.resident_optional_layers != (kind == .optional)) return error.UnsupportedCapability;
+        if (kind == .optional) {
+            const owner = self.layer_owner orelse return error.InvalidState;
+            if (self.layer_director_scratch == null or self.layer_controller_leases != 0) return error.InvalidState;
+            // This scratch is allocated but undefined until the actual gain
+            // transaction copies the Director. Its bytes are NOT a freshness proof.
+            try owner.validateFresh(&self.loaded);
+        } else if (self.layer_owner != null or self.layer_director_scratch != null) return error.UnsupportedCapability;
+        const config = self.frontier_activation_config orelse return error.InvalidState;
+        if (self.frontier_applied or self.frontier_ever_registered or self.registry != null or self.registry_handle != null or
+            self.runtime_generation == 0 or self.runtime_generation != self.frontier_activation_generation or
+            self.hasControlLeases() or self.preparation_failure != null or self.retirement.load(.acquire) != .active or
+            self.close_failed.load(.acquire) or self.close_cursor != 0 or self.closed_sources.load(.acquire) != 0) return error.InvalidState;
+        if (self.play_custody_bound or self.play_custody_funded or self.fill_pcm_mode != .full_span) return error.UnsupportedCapability;
+        if (kind == .stream) {
+            try self.validateStreamFrontierSources(config);
+        } else if (self.service != null or self.service_custody != null or self.sources.len != 0 or self.source_identity != null or self.source_binding != null or
+            self.windowCount() != 0 or self.readiness != null) return error.UnsupportedCapability;
+        if (kind == .graph) {
+            try self.validateResidentGraphFresh();
+        } else if (self.policies != null or self.stinger_history.len != 0 or self.loaded.bus_graph != null or s.policyEnabled(self.loaded.metadata)) return error.UnsupportedCapability;
+        if (@import("builtin").is_test) if (self.test_live_bootstrap != null) return error.InvalidState;
+        // A preallocated, uninitialized/unbound play anchor is allowed. Never
+        // inspect its undefined contents; funding is separately preflighted by
+        // the owner using the exact reserved registry handle.
+        if (self.owners.len != self.loaded.tables.sounds.len) return error.InvalidState;
+        for (self.owners, self.loaded.tables.sounds) |*owner, sound| {
+            if (owner.stream_token != (kind == .stream and sound.storage == .streaming) or owner.play_custody != null or owner.retired.load(.acquire) or owner.referenceCount() != 1) return error.InvalidState;
+        }
+        const d = self.director orelse return error.InvalidState;
+        const solver = self.solver orelse return error.InvalidState;
+        if (self.scratch_plan == null or config.context == 0 or config.quantum_frames == 0) return error.InvalidState;
+        const tables = self.loaded.tables;
+        const state_index = self.loaded.metadata.initial_state;
+        const segment_index = tables.themes[tables.states[state_index].theme].initial_segment;
+        const profile = tables.platforms[self.loaded.metadata.profile];
+        if (!sameView(d.tables, tables) or !std.meta.eql(d.profile, profile) or d.bank_build_id != buildId(self.loaded.content_hash) or
+            d.context != config.context or d.seed != config.seed or d.asset_generation != self.runtime_generation or d.transport_epoch != 1 or
+            d.committed_state != state_index or d.committed_segment != segment_index or d.entered_bar != 0 or d.current_bar != 0 or
+            d.current_frame != 0 or d.last_commit_frame != 0 or d.request_epoch != 1 or d.last_position != null or
+            d.last_request_id != 0 or d.last_bound_plan_id != 0 or d.last_stop_tick != null or d.last_pause_tick != null or
+            d.desired != null or d.paused or d.resident_started or d.rule_fallback_used or d.suspension_nonce != 0 or
+            d.suspended_target_entry != null or d.pause_acceptance != null or d.resume_acceptance != null) return error.InvalidState;
+        for (&d.parameters, &d.values, 0..) |*parameter, *value, i| {
+            const initial = if (i < tables.parameters.len) try bank.selection_validation.quantize(tables.parameters[i].initial) else 0;
+            if (parameter.value != initial or parameter.target != initial or parameter.start != initial or parameter.start_frame != 0 or parameter.duration != 0 or value.* != initial) return error.InvalidState;
+        }
+        for (&d.contexts, 0..) |*value, i| {
+            const initial: director.logic.Value = if (i < tables.contexts.len) blk: {
+                const context = tables.contexts[i];
+                break :blk switch (context.kind) {
+                    .boolean => .{ .boolean = context.initial_integer != 0 },
+                    .integer => .{ .integer = context.initial_integer },
+                    .scalar => .{ .scalar = try bank.selection_validation.quantize(context.initial_scalar) },
+                    .id => .{ .id = context.initial_id },
+                };
+            } else .{ .boolean = false };
+            if (!std.meta.eql(value.*, initial)) return error.InvalidState;
+        }
+        for (&d.selectors, 0..) |*value, i| {
+            const initial = if (i < tables.selectors.len) director.selector.State.init(tables.selectors[i]) else director.selector.State{};
+            if (!std.meta.eql(value.*, initial)) return error.InvalidState;
+        }
+        for (&d.last_left_bar) |value| if (value != null) return error.InvalidState;
+        for (&d.pending) |*value| {
+            // intent and choice are undefined until active: never read them.
+            if (value.active or value.provenance != .selector or value.selector_index != 0 or value.target_state != 0 or value.token != null or
+                value.superseded or value.accepted_frame != 0 or value.resident_eligibility.valid) return error.InvalidState;
+            for (&value.resident_eligibility.bits) |bits| if (bits != 0) return error.InvalidState;
+        }
+        if (!sameView(solver.tables, tables) or !std.meta.eql(solver.profile, profile) or solver.generation != self.runtime_generation or
+            solver.bank_build_id != d.bank_build_id or solver.last_plan_id != 0 or solver.failure_reason != .none or solver.retry_after != null or
+            solver.require_actual_pcm or solver.failed_candidate_paths != null) return error.InvalidState;
+        for (solver.issued) |*issued| {
+            if (issued.active or issued.plan_id != 0 or issued.plan_epoch != 0) return error.InvalidState;
+            for (&issued.digest) |byte| if (byte != 0) return error.InvalidState;
+        }
+        // Planner candidate/scratch/best and Generation scratch_plan bytes are
+        // intentionally undefined after init; last_plan_id/issued prove no plan
+        // was issued without examining allocator poison as a freshness marker.
+        if (!sameView(self.transport.map, solver.maps[tables.segments[segment_index].tempo]) or
+            self.transport.anchor_render != 0 or self.transport.anchor_elapsed != 0 or self.transport.paused or
+            self.transport.transport_epoch != 1 or self.transport.device_epoch != 1) return error.InvalidState;
+    }
+
+    /// Pure checks over a fully prepared, still private V2 source candidate.
+    /// Provider callbacks, decoder work and ownership changes already happened;
+    /// this must not perform I/O or allocate inside the publication suffix.
+    /// Attached-Service idle and exact candidate-credit exception are separate
+    /// owner proofs, not inferred from generation-local fields here.
+    fn validateStreamFrontierSources(self: *const Generation, config: Config) !void {
+        const service = self.service orelse return error.InvalidState;
+        const custody = self.service_custody orelse return error.InvalidState;
+        if (self.owns_service or custody.service != service or !custody.accepting or custody.generation_leases == 0 or
+            self.sources.len == 0 or self.frontier_windows_ever_opened or self.windowCount() != 0) return error.InvalidState;
+        const readiness = self.readiness orelse return error.InvalidState;
+        // activate initializes only these two members. The remaining snapshot
+        // arrays/profile are intentionally undefined until a real collection.
+        if (readiness.complete or readiness.count != 0) return error.InvalidState;
+        const identity = self.source_identity orelse return error.InvalidState;
+        try identity.validate();
+        if (identity.context != config.context or identity.runtime_generation != self.runtime_generation or
+            identity.authored_generation != self.loaded.metadata.generation or !std.mem.eql(u8, &identity.bank_hash, &self.loaded.content_hash)) return error.InvalidBinding;
+        const binding = if (self.source_binding) |*value| value else return error.InvalidState;
+        if (!std.meta.eql(binding.identity, identity) or !binding.token.matches(identity)) return error.InvalidBinding;
+        var stream_count: usize = 0;
+        for (self.loaded.tables.sounds, 0..) |sound, index| {
+            if (sound.storage != .streaming) continue;
+            if (stream_count >= self.sources.len) return error.InvalidState;
+            const record = &self.sources[stream_count];
+            stream_count += 1;
+            if (record.sound_index != index) return error.InvalidState;
+            const provider = record.provider orelse return error.InvalidState;
+            switch (provider) {
+                .v1 => return error.UnsupportedCapability,
+                .v2 => |owned| if (owned != &self.source_binding.?) return error.InvalidBinding,
+            }
+            const opened = record.opened orelse return error.InvalidState;
+            if (opened.token == 0 or opened.encoded_bytes != sound.blob_length) return error.InvalidSource;
+            const asset = if (record.asset) |*value| value else return error.InvalidState;
+            if (asset.retired.load(.acquire) or asset.references.load(.acquire) != 1 or asset.sound_index != index or
+                !std.meta.eql(asset.sound, sound) or !std.meta.eql(asset.codec, self.loaded.tables.codecs[sound.codec]) or
+                asset.source.context != @as(*anyopaque, @ptrCast(record)) or asset.source.read_at != SourceRecord.read or asset.source.length != opened.encoded_bytes) return error.InvalidState;
+            const chunks = self.loaded.tables.chunks[sound.chunks.first..][0..sound.chunks.count];
+            const seeks = self.loaded.tables.seeks[sound.seeks.first..][0..sound.seeks.count];
+            if (asset.chunks.ptr != chunks.ptr or asset.chunks.len != chunks.len or asset.seeks.ptr != seeks.ptr or asset.seeks.len != seeks.len) return error.InvalidState;
+            try asset.validate(service.profile);
+        }
+        if (stream_count != self.sources.len) return error.InvalidState;
+    }
+
+    /// Match independently-owned numeric policies to the real validated bank.
+    /// A graph stage is prepared resident-stinger capability, not merely a
+    /// non-null pointer or unused policy pool. No allocation or DSP execution.
+    fn validateResidentGraphFresh(self: *const Generation) !void {
+        if (self.loaded.bus_graph == null or !s.policyEnabled(self.loaded.metadata)) return error.UnsupportedCapability;
+        try validateCapability(&self.loaded, false, .resident_stinger_v1, .{}, .full_span, false, .{}, false);
+        const policies = self.policies orelse return error.InvalidState;
+        const tables = self.loaded.tables;
+        if (tables.policy_configs.len != 1) return error.InvalidState;
+        const config = tables.policy_configs[0];
+        if (policies.generation != self.loaded.metadata.generation or policies.sample_rate != s.sample_rate or
+            policies.sample_rate != config.sample_rate_hz or policies.max_stingers != config.max_stingers or
+            policies.stingers.len != tables.stinger_policies.len or policies.acoustics.len != 0 or
+            policies.ducks.len != tables.automation_duck_presets.len or self.stinger_history.len != policies.stingers.len) return error.InvalidState;
+        for (policies.stingers, tables.stinger_policies, self.stinger_history) |*owned, row, *history| {
+            const expected: bank.music_policy_adapter.Stinger = .{ .id = row.key.id, .segment = row.segment, .cue = row.cue, .policy = try bank.music_policy_adapter.stingerPolicy(row, tables) };
+            if (!std.meta.eql(owned.*, expected) or history.last != null) return error.InvalidState;
+        }
+        for (policies.ducks, tables.automation_duck_presets) |*owned, row| if (!std.meta.eql(owned.*, row)) return error.InvalidState;
+    }
 
     pub fn allocatePlayCustody(self: *Generation) !void {
         if (self.play_custody != null) return;
@@ -387,6 +698,8 @@ pub const Generation = struct {
     }
     pub fn registered(self: *Generation, registry: *GenerationRegistry, handle: generation_registry.Handle) void {
         std.debug.assert(self.registry == null and !self.hasControlLeases());
+        self.frontier_ever_registered = true;
+        self.frontier_proposal = null;
         self.registry = registry;
         self.registry_handle = handle;
         self.assertControlCredits();
@@ -514,16 +827,37 @@ pub const Generation = struct {
     /// The caller owns the already-copied host configuration through Worker
     /// preparation. No curve binding changes the compiled bank wire or identity.
     pub fn prepareContentCrossfade(allocator: std.mem.Allocator, compiled: []const u8, allow_streaming: bool, profile: v1.PolicySupportV1, bindings: runtime_layers.ConfigV1, fill_pcm_mode: planner.FillPcmMode, release_reservation: bool, crossfades: crossfade_contract.ConfigV1) !*Generation {
+        return prepareContentImpl(allocator, compiled, allow_streaming, profile, bindings, fill_pcm_mode, release_reservation, crossfades, null);
+    }
+    /// Worker content preparation for the explicit resident-optional owner.
+    /// `admitted` is the immutable typed snapshot copied from the caller's real
+    /// Control admission; this function validates content, not Control custody.
+    /// It never creates a provider/Service or invents a profile from an ID.
+    /// Runtime identity and the initial all-real reservation still use their
+    /// existing later Control transactions. No optional pressure-start exists.
+    pub fn prepareContentResidentOptionalLayers(allocator: std.mem.Allocator, compiled: []const u8, bindings: runtime_layers.ConfigV1, admitted: rt.virtual_voice.Admission) !*Generation {
+        return prepareContentImpl(allocator, compiled, false, .disabled, bindings, .full_span, false, .{}, admitted);
+    }
+    /// Initial resident load compatibility wrapper. Match the original full
+    /// preparation path's real authored identity assignment, with no Service.
+    pub fn prepareResidentOptionalLayers(allocator: std.mem.Allocator, compiled: []const u8, bindings: runtime_layers.ConfigV1, admitted: rt.virtual_voice.Admission) !*Generation {
+        const result = try prepareContentResidentOptionalLayers(allocator, compiled, bindings, admitted);
+        errdefer result.destroy();
+        try result.assignRuntimeIdentity(result.loaded.metadata.generation);
+        return result;
+    }
+    fn prepareContentImpl(allocator: std.mem.Allocator, compiled: []const u8, allow_streaming: bool, profile: v1.PolicySupportV1, bindings: runtime_layers.ConfigV1, fill_pcm_mode: planner.FillPcmMode, release_reservation: bool, crossfades: crossfade_contract.ConfigV1, resident_optional: ?rt.virtual_voice.Admission) !*Generation {
         try bindings.validate();
         try crossfades.validate();
         var loaded = try bank.MusicBank.load(allocator, compiled);
         errdefer loaded.deinit();
+        if (resident_optional) |admitted| try validateResidentOptionalContent(&loaded, admitted);
         try crossfades.validateTables(loaded.tables);
         // Resolve every explicit binding against genuine compiled metadata
         // before opening any provider. Empty/default support is unchanged.
         const layer_owner = if (bindings.bindings.len != 0) try runtime_layers.Owner.create(allocator, &loaded, bindings) else null;
         errdefer if (layer_owner) |owner| owner.destroy() catch unreachable;
-        try validateCapability(&loaded, allow_streaming, profile, bindings, fill_pcm_mode, release_reservation, crossfades);
+        try validateCapability(&loaded, allow_streaming, profile, bindings, fill_pcm_mode, release_reservation, crossfades, resident_optional != null);
         var policies: ?bank.music_policy_adapter.Owned = if (s.policyEnabled(loaded.metadata)) try bank.music_policy_adapter.Owned.init(allocator, loaded.metadata, loaded.tables, s.sample_rate) else null;
         errdefer if (policies) |*value| value.deinit();
         const history = try allocator.alloc(StingerHistory, if (policies) |value| value.stingers.len else 0);
@@ -569,7 +903,7 @@ pub const Generation = struct {
         const records = try allocator.alloc(SourceRecord, stream_count);
         errdefer allocator.free(records);
         const result = try allocator.create(Generation);
-        result.* = .{ .allocator = allocator, .loaded = loaded, .fill_pcm_mode = effective_fill_mode, .owners = owners, .sources = records, .policies = policies, .layer_owner = layer_owner, .stinger_history = history };
+        result.* = .{ .allocator = allocator, .loaded = loaded, .fill_pcm_mode = effective_fill_mode, .resident_optional_layers = resident_optional != null, .owners = owners, .sources = records, .policies = policies, .layer_owner = layer_owner, .stinger_history = history };
         var next: usize = 0;
         for (loaded.tables.sounds, 0..) |sound, i| if (sound.storage == .streaming) {
             records[next] = .{ .sound_index = @intCast(i) };
@@ -729,6 +1063,7 @@ pub const Generation = struct {
             } else return error.ResourceLimitExceeded;
             const loop: ?streaming.Loop = if (segment.loop_end > segment.loop_start) .{ .start = try std.math.add(u64, layer.source_start, segment.loop_start), .end = try std.math.add(u64, layer.source_start, segment.loop_end) } else null;
             const handle = try service.open(try self.streamAsset(layer.sound), .{ .generation = self.runtime_generation, .transport_epoch = transport_epoch, .group = request_id, .layer = layer.key.id, .start_cursor = start, .loop = loop, .deadline_frame = deadline, .priority = .imminent_target_fill });
+            self.frontier_windows_ever_opened = true;
             slot.* = .{ .request_id = request_id, .binding = .{ .sound = sound.key.id, .layer = layer.key.id, .segment = segment.key.id, .cue = cue.key.id, .occurrence = occurrence, .source_cursor = start, .handle = handle } };
         }
         return failed;
@@ -781,6 +1116,7 @@ pub const Generation = struct {
             const start = try std.math.add(u64, layer.source_start, paused.cursor);
             const loop: ?streaming.Loop = if (segment.loop_end > segment.loop_start) .{ .start = try std.math.add(u64, layer.source_start, segment.loop_start), .end = try std.math.add(u64, layer.source_start, segment.loop_end) } else null;
             const handle = try service.open(try self.streamAsset(layer.sound), .{ .generation = self.runtime_generation, .transport_epoch = transport_epoch, .group = group.generation, .layer = layer.key.id, .start_cursor = start, .loop_epoch = paused.loop_epoch, .loop = loop, .deadline_frame = deadline, .priority = .imminent_target_fill, .operation = .seek });
+            self.frontier_windows_ever_opened = true;
             destination.* = .{ .request_id = request_id, .binding = .{ .sound = sound.key.id, .layer = layer.key.id, .segment = segment.key.id, .cue = 0, .source_cursor = start, .handle = handle } };
         }
     }
@@ -815,6 +1151,7 @@ pub const Generation = struct {
             } else return error.ResourceLimitExceeded;
             const loop: ?streaming.Loop = if (segment.loop_end > segment.loop_start) .{ .start = try std.math.add(u64, layer.source_start, segment.loop_start), .end = try std.math.add(u64, layer.source_start, segment.loop_end) } else null;
             const handle = try service.open(try self.streamAsset(layer.sound), .{ .generation = self.runtime_generation, .transport_epoch = transport_epoch, .group = request_id, .layer = layer.key.id, .start_cursor = start, .loop_epoch = loop_epoch, .loop = loop, .deadline_frame = deadline, .priority = .imminent_target_fill, .operation = .seek });
+            self.frontier_windows_ever_opened = true;
             destination.* = .{ .request_id = request_id, .scope = scope, .binding = .{ .sound = sound.key.id, .layer = layer.key.id, .segment = segment.key.id, .cue = 0, .source_cursor = start, .handle = handle } };
         }
     }
@@ -947,6 +1284,10 @@ pub const Generation = struct {
     /// Exact retained initial cold candidate only. Ordinary entry helpers keep
     /// excluding bound windows. No replacement handles or global relaxation.
     pub fn validateRetainedColdStartBindings(self: *Generation, request_id: u64, entry: EntryWindow, group: rt.GroupHandle, bindings: *const [4]planner.StreamBinding) !void {
+        return self.validateRetainedColdStartBindingsCounted(request_id, entry, group, bindings);
+    }
+    pub fn validateRetainedColdStartBindingsCounted(self: *Generation, request_id: u64, entry: EntryWindow, group: rt.GroupHandle, bindings: []const planner.StreamBinding) !void {
+        if (bindings.len < 1 or bindings.len > 4) return error.InvalidState;
         const service = self.service orelse return error.InvalidState;
         var seen: [4]bool = @splat(false);
         var count: usize = 0;
@@ -962,7 +1303,30 @@ pub const Generation = struct {
             seen[index] = true;
             count += 1;
         };
-        if (count != 4) return error.InvalidState;
+        if (count != bindings.len) return error.InvalidState;
+    }
+    /// Exact unpublished four-track target custody for the dedicated scene edge.
+    pub fn validateRetainedSceneEdgeBindings(self: *Generation, request_id: u64, entry: EntryWindow, group: rt.GroupHandle, bindings: *const [4]planner.StreamBinding) !void {
+        return self.validateRetainedSceneEdgeBindingsCounted(request_id, entry, group, bindings);
+    }
+    pub fn validateRetainedSceneEdgeBindingsCounted(self: *Generation, request_id: u64, entry: EntryWindow, group: rt.GroupHandle, bindings: []const planner.StreamBinding) !void {
+        if (bindings.len < 1 or bindings.len > 4) return error.InvalidState;
+        const service = self.service orelse return error.InvalidState;
+        var seen: [4]bool = @splat(false);
+        var count: usize = 0;
+        for (self.windows) |slot| if (slot) |window| {
+            if (!window.ownedBy(.request, request_id)) continue;
+            if (window.retiring or !entry.matches(window.binding) or
+                window.group == null or !window.group.?.eql(group)) return error.InvalidState;
+            const index = for (bindings, 0..) |binding, i| {
+                if (std.meta.eql(binding, window.binding)) break i;
+            } else return error.InvalidState;
+            if (seen[index]) return error.InvalidState;
+            if (try service.failure(window.binding.handle) != .none) return error.SourceReadFailed;
+            seen[index] = true;
+            count += 1;
+        };
+        if (count != bindings.len) return error.InvalidState;
     }
     /// Explicit bound-linear path only. Borrow the already-playing group's
     /// exact handles for Planner's source-tail key; no Window, consumer, decoder
@@ -970,6 +1334,16 @@ pub const Generation = struct {
     /// ReadinessSnapshot verifies it against the real Service identity, while
     /// Planner compares the genuine current PCM interval with the exit cue.
     pub fn linearCrossfadeEntryBindings(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64) ![]const planner.StreamBinding {
+        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, null);
+    }
+    pub fn retainedSceneEdgeBindings(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64, target: *const [4]planner.StreamBinding) ![]const planner.StreamBinding {
+        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, target);
+    }
+    pub fn retainedSceneEdgeBindingsCounted(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64, target: []const planner.StreamBinding) ![]const planner.StreamBinding {
+        if (target.len < 1 or target.len > 4) return error.InvalidState;
+        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, target);
+    }
+    fn linearCrossfadeBindings(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64, retained: ?[]const planner.StreamBinding) ![]const planner.StreamBinding {
         const service = self.service orelse return error.InvalidState;
         if (request_id == 0 or source_group.generation == 0) return error.InvalidState;
         const t = self.loaded.tables;
@@ -983,7 +1357,10 @@ pub const Generation = struct {
         if (exit.segment >= t.segments.len or t.segments[exit.segment].key.id != source_segment) return error.InvalidMusicGraph;
         const segment = t.segments[exit.segment];
         if (segment.storage != .streaming or self.groupWindowCount(source_group) != segment.layers.count) return error.InvalidState;
-        var count = (try self.entryBindings(request_id)).len;
+        var count = if (retained) |bindings| retained: {
+            @memcpy(self.binding_scratch[0..bindings.len], bindings);
+            break :retained bindings.len;
+        } else (try self.entryBindings(request_id)).len;
         for (t.layers[segment.layers.first..][0..segment.layers.count]) |layer| {
             const window = try self.liveGroupWindow(source_group, source_segment, layer.key.id);
             if (window.binding.sound != t.sounds[layer.sound].key.id) return error.InvalidState;
@@ -1126,11 +1503,18 @@ pub const Generation = struct {
     /// already expose [observed.frame, onset_frame + fade_frames) to Render.
     /// Concurrent progress yields false; no wait, allocation or source reset.
     pub fn linearCrossfadeSourceTailReady(self: *Generation, source_group: rt.GroupHandle, source_segment: u64, transport_epoch: u64, source_incarnation: u64, observed: rt.MusicGroupObservation, onset_frame: u64, fade_frames: u32) !bool {
+        if (visibility_diag.enabled) self.visibility_tail_context = .{ .kind = .tail, .frame = observed.frame, .data = .{ 0, 0, 0, 0, 0, 0, 0, 0, onset_frame, observed.frame, 0, 768 } };
+        if (live_diag.enabled) live_diag.recordAttempt(.{ .kind = "tail_begin", .render = observed.frame, .data = .{ onset_frame, fade_frames, observed.cursor, observed.loop_epoch, source_group.generation, 0, 0, 0 } });
         const service = self.service orelse return error.InvalidState;
+        if (@import("builtin").is_test) {
+            self.test_tail_proof.observed_frame = observed.frame;
+            self.test_tail_proof.onset = onset_frame;
+            self.test_tail_proof.needed = (onset_frame +| fade_frames) -| observed.frame;
+        }
         if (!service.runtime_attached or source_group.generation == 0 or transport_epoch == 0 or source_incarnation != 1 or fade_frames == 0 or
             !observed.group.eql(source_group) or observed.generation != self.runtime_generation or observed.transport_epoch != transport_epoch or
             observed.source_incarnation != source_incarnation or observed.layer_count == 0 or observed.layer_count > rt.music_group.max_layers) return error.InvalidState;
-        if (observed.paused or observed.state != .playing or onset_frame < observed.frame) return false;
+        if (observed.paused or observed.state != .playing or onset_frame < observed.frame) return self.tailProofResult(.state);
         const segment = for (self.loaded.tables.segments) |candidate| {
             if (candidate.key.id == source_segment) break candidate;
         } else return error.InvalidMusicGraph;
@@ -1140,13 +1524,20 @@ pub const Generation = struct {
         const fade_end = try std.math.add(u64, onset_frame, fade_frames);
         const needed = fade_end - observed.frame;
         const source_end = if (expected_loop) |loop| loop.end else segment.frames;
-        if (observed.cursor >= source_end or needed > source_end - observed.cursor) return false;
+        if (observed.cursor >= source_end or needed > source_end - observed.cursor) return self.tailProofResult(.source_bounds);
         const sequence = service.observation_sequence.load(.acquire);
-        if (sequence & 1 != 0 or service.observation_frame.load(.acquire) != observed.frame) return false;
+        if (sequence & 1 != 0 or service.observation_frame.load(.acquire) != observed.frame) return self.tailProofResult(.frame_cut);
         var sources: [rt.music_group.max_layers]streaming.Source = undefined;
         var ordinals: [rt.music_group.max_layers]u64 = undefined;
         for (self.loaded.tables.layers[segment.layers.first..][0..segment.layers.count], 0..) |layer, index| {
+            if (@import("builtin").is_test) self.test_tail_proof.layer = @intCast(index);
             const window = try self.liveGroupWindow(source_group, source_segment, layer.key.id);
+            if (visibility_diag.enabled) {
+                self.visibility_tail_context.data[0] = window.binding.handle.index;
+                self.visibility_tail_context.data[1] = window.binding.handle.generation;
+                self.visibility_tail_context.data[2] = layer.key.id;
+                self.visibility_tail_context.data[11] = 775;
+            }
             const sound = self.loaded.tables.sounds[layer.sound];
             if (sound.storage != .streaming or window.binding.sound != sound.key.id or observed.layers[index].state != .real or
                 observed.layers[index].stream_generation != window.binding.handle.generation) return error.InvalidState;
@@ -1164,25 +1555,50 @@ pub const Generation = struct {
             } else null;
             if (!std.meta.eql(source.identity.loop, expected_source_loop)) return error.InvalidState;
             const consumed = source.ring.consumed.load(.acquire);
-            if (consumed != source.ring.control_consumed.load(.acquire)) return false;
-            const coordinate = source.ring.coordinate(consumed) orelse return false;
+            const control_consumed = source.ring.control_consumed.load(.acquire);
+            if (visibility_diag.enabled) {
+                self.visibility_tail_context.data[3] = source.ring.produced.load(.acquire);
+                self.visibility_tail_context.data[5] = consumed;
+                self.visibility_tail_context.data[6] = control_consumed;
+                self.visibility_tail_context.data[7] = consumed +| needed;
+                self.visibility_tail_context.data[11] |= 232;
+            }
+            if (consumed != control_consumed) {
+                if (visibility_diag.enabled) {
+                    self.visibility_tail_context.data[4] = source.ring.renderProduced();
+                    self.visibility_tail_context.data[11] |= 16 | 8192;
+                }
+                return self.tailProofResult(.consumption_cut);
+            }
+            const coordinate = source.ring.coordinate(consumed) orelse return self.tailProofResult(.coordinate);
             const cursor = try std.math.add(u64, layer.source_start, observed.cursor);
-            if (coordinate.cursor != cursor or coordinate.loop_epoch != observed.loop_epoch or needed > source.ring.capacity_frames) return false;
+            if (coordinate.cursor != cursor or coordinate.loop_epoch != observed.loop_epoch or needed > source.ring.capacity_frames) return self.tailProofResult(.coordinate);
             const required_end = try std.math.add(u64, consumed, needed);
             const visible = source.ring.renderProduced();
-            if (visible < required_end) return false;
+            if (visibility_diag.enabled) {
+                self.visibility_tail_context.data[4] = visible;
+                self.visibility_tail_context.data[7] = required_end;
+                self.visibility_tail_context.data[11] |= 16;
+            }
+            if (@import("builtin").is_test) {
+                self.test_tail_proof.consumed = consumed;
+                self.test_tail_proof.visible = visible;
+            }
+            if (live_diag.enabled) live_diag.recordAttempt(.{ .kind = "source_window", .render = observed.frame, .data = .{ layer.key.id, consumed, visible, needed, required_end, onset_frame, 0, 0 } });
+            if (visible < required_end) return self.tailProofResult(.visible);
             // The last rendered sample, not the exclusive terminal coordinate,
             // must remain in this media/loop epoch. Equality at the boundary is
             // a separate scheduler/terminal-order qualification obligation.
-            const last = source.ring.coordinate(required_end - 1) orelse return false;
-            if (last.loop_epoch != observed.loop_epoch or last.cursor != try std.math.add(u64, cursor, needed - 1)) return false;
+            const last = source.ring.coordinate(required_end - 1) orelse return self.tailProofResult(.coordinate);
+            if (last.loop_epoch != observed.loop_epoch or last.cursor != try std.math.add(u64, cursor, needed - 1)) return self.tailProofResult(.coordinate);
             sources[index] = source;
             ordinals[index] = consumed;
         }
         for (sources[0..observed.layer_count], ordinals[0..observed.layer_count]) |source, consumed| {
-            if (source.ring.stopped.load(.acquire) or source.ring.consumed.load(.acquire) != consumed) return false;
+            if (source.ring.stopped.load(.acquire) or source.ring.consumed.load(.acquire) != consumed) return self.tailProofResult(.final_race);
         }
-        return sequence == service.observation_sequence.load(.acquire) and service.observation_frame.load(.acquire) == observed.frame;
+        const coherent = sequence == service.observation_sequence.load(.acquire) and service.observation_frame.load(.acquire) == observed.frame;
+        return self.tailProofResult(if (coherent) .ready else .final_race);
     }
     /// Called only for an exact path the Planner just evaluated. This reads
     /// real failure facts for its required occurrence keys, not timing or rank.
@@ -1459,6 +1875,46 @@ pub const Generation = struct {
     pub fn prefetchChronologyActiveWindowsLiveV1(self: *Generation, excluded: ?WindowKey, frame: u64, active: ?rt.GroupHandle) !?streaming.stream.LiveObservationDeferV1 {
         return self.prefetchSelectedWindowsPolicy(null, excluded, false, frame, true, active, true);
     }
+    /// Explicit scene profile only: the owner authenticates this exact group
+    /// from an executed phase. Fresh target and outgoing-tail windows are not
+    /// relabelled as initial or active supply.
+    pub fn prefetchExecutedSceneGroupLiveV1(self: *Generation, frame: u64, group: rt.GroupHandle) !?streaming.stream.LiveObservationDeferV1 {
+        return self.prefetchExecutedSceneGroupImpl(frame, group, 4);
+    }
+    pub fn prefetchExecutedSceneGroupCountedLiveV1(self: *Generation, frame: u64, group: rt.GroupHandle, segment_id: u64) !?streaming.stream.LiveObservationDeferV1 {
+        const segment = for (self.loaded.tables.segments) |candidate| {
+            if (candidate.key.id == segment_id) break candidate;
+        } else return error.InvalidState;
+        if (segment.layers.count < 1 or segment.layers.count > 4 or self.groupWindowCount(group) != segment.layers.count) return error.InvalidState;
+        // Preflight every actual authored member before making any supply call.
+        // This derives the incoming count from its executed segment, never the
+        // initial/source count and never the still-retiring outgoing group.
+        for (self.loaded.tables.layers[segment.layers.first..][0..segment.layers.count]) |layer| {
+            const window = try self.liveGroupWindow(group, segment_id, layer.key.id);
+            if (window.binding.sound != self.loaded.tables.sounds[layer.sound].key.id) return error.InvalidState;
+        }
+        return self.prefetchExecutedSceneGroupImpl(frame, group, segment.layers.count);
+    }
+    fn prefetchExecutedSceneGroupImpl(self: *Generation, frame: u64, group: rt.GroupHandle, expected_count: usize) !?streaming.stream.LiveObservationDeferV1 {
+        if (expected_count < 1 or expected_count > 4) return error.InvalidState;
+        const service = self.service orelse return error.InvalidState;
+        var first_defer: ?streaming.stream.LiveObservationDeferV1 = null;
+        var count: usize = 0;
+        for (self.windows) |entry| if (entry) |window| {
+            if (window.group == null or !window.group.?.eql(group)) continue;
+            if (window.retiring) return error.InvalidState;
+            count += 1;
+            if (try service.failure(window.binding.handle) != .none) return error.SourceReadFailed;
+            switch (try service.prefetchActiveLiveV1(window.binding.handle, frame)) {
+                .submitted => {},
+                .deferred => |value| if (first_defer == null) {
+                    first_defer = value;
+                },
+            }
+        };
+        if (count != expected_count) return error.InvalidState;
+        return first_defer;
+    }
     fn prefetchSelectedWindows(self: *Generation, selected: ?WindowKey, excluded: ?WindowKey, entry_only: bool, frame: u64, live: bool, active: ?rt.GroupHandle) !?streaming.stream.LiveObservationDeferV1 {
         return self.prefetchSelectedWindowsPolicy(selected, excluded, entry_only, frame, live, active, false);
     }
@@ -1490,6 +1946,16 @@ pub const Generation = struct {
             } else _ = try service.prefetch(window.binding.handle, frame);
         };
         return first_defer;
+    }
+    /// Control-only exact ownership observation. An extra retiring or unbound
+    /// window fails even when the requested group already owns four live ones.
+    pub fn exclusivelyOwnsGroupWindows(self: *const Generation, group: rt.GroupHandle, expected: u32) bool {
+        var count: u32 = 0;
+        for (self.windows) |entry| if (entry) |window| {
+            if (window.retiring or window.group == null or !std.meta.eql(window.group.?, group)) return false;
+            count += 1;
+        };
+        return count == expected;
     }
     pub fn windowCount(self: *const Generation) u32 {
         var count: u32 = 0;
@@ -1587,6 +2053,8 @@ pub const Generation = struct {
         self.solver = solver;
         self.scratch_plan = plan;
         self.transport = clock.Clock.init(solver.maps[self.loaded.tables.segments[initial_segment].tempo], 0);
+        self.frontier_activation_config = config;
+        self.frontier_activation_generation = self.runtime_generation;
     }
 
     pub fn destroy(self: *Generation) void {
@@ -1635,13 +2103,53 @@ fn restoreIndex(values: anytype, id: u64) !u32 {
 fn buildId(hash: [32]u8) u64 {
     return std.mem.readInt(u64, hash[0..8], .little) | 1;
 }
-fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profile: v1.PolicySupportV1, bindings: runtime_layers.ConfigV1, fill_pcm_mode: planner.FillPcmMode, release_reservation: bool, crossfades: crossfade_contract.ConfigV1) !void {
+/// Additional admission for one explicit preparation path, after the real bank
+/// decoder validated tables and media. Exact typed equality is intentional:
+/// matching IDs or a caller-supplied hash alone do not identify a Platform.
+fn validateResidentPlatform(value: *const bank.MusicBank, admitted: rt.virtual_voice.Admission) !void {
+    const t = value.tables;
+    if (value.metadata.profile >= t.platforms.len) return error.ProfileMismatch;
+    const actual = t.platforms[value.metadata.profile];
+    const checked = try rt.virtual_voice.admitWithPlatform(actual, admitted.voice);
+    if (!std.meta.eql(actual, admitted.platform) or
+        !std.mem.eql(u8, &checked.hash, &admitted.hash)) return error.ProfileMismatch;
+}
+fn validateResidentOptionalContent(value: *const bank.MusicBank, admitted: rt.virtual_voice.Admission) !void {
+    try validateResidentPlatform(value, admitted);
+    const t = value.tables;
+    if (value.bus_graph != null or s.policyEnabled(value.metadata) or
+        t.fill_steps.len != 0 or t.stinger_policies.len != 0 or
+        t.automation_duck_presets.len != 0 or t.acoustic_policy_profiles.len != 0 or
+        t.acoustic_policy_inputs.len != 0) return error.UnsupportedCapability;
+    for (t.sounds) |sound| if (sound.storage != .resident) return error.UnsupportedCapability;
+    for (t.segments) |segment| {
+        if (segment.storage != .resident or segment.emergency != 0 or segment.fallback_segment != s.none)
+            return error.UnsupportedCapability;
+    }
+    for (t.selectors) |selector| {
+        if (selector.exhaustion == .fallback or selector.fallback_segment != s.none)
+            return error.UnsupportedCapability;
+    }
+    for (t.transitions) |transition| {
+        if (transition.fallback != .reject or transition.fallback_segment != s.none or
+            transition.fade_ticks != 0 or transition.overlap_frames != 0)
+            return error.UnsupportedCapability;
+    }
+    for (t.transition_paths) |path| {
+        if (path.handoff != .continuous and path.handoff != .hard_cut)
+            return error.UnsupportedCapability;
+    }
+}
+fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profile: v1.PolicySupportV1, bindings: runtime_layers.ConfigV1, fill_pcm_mode: planner.FillPcmMode, release_reservation: bool, crossfades: crossfade_contract.ConfigV1, allow_resident_optional: bool) !void {
     // The explicit support profile validates every used feature before opening
     // sources. An admitted graph must later pass real Control/Render bootstrap;
     // unsupported records never fall back to the legacy aggregate bus path.
     const t = value.tables;
     const allow_bound_gain = bindings.bindings.len != 0;
     const allow_linear_crossfade = crossfades.bindings.len != 0;
+    if (allow_resident_optional and (allow_streaming or profile != .disabled or
+        fill_pcm_mode != .full_span or release_reservation or allow_linear_crossfade))
+        return error.UnsupportedCapability;
     if (allow_linear_crossfade and (!allow_streaming or !release_reservation or
         profile != .disabled or value.bus_graph != null or s.policyEnabled(value.metadata) or
         t.fill_steps.len != 0)) return error.UnsupportedCapability;
@@ -1722,7 +2230,7 @@ fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profi
         if ((bound_gain_fill or allow_linear_crossfade) and segment.fallback_segment != s.none) return error.UnsupportedCapability;
         if ((!allow_streaming and segment.storage != .resident) or segment.layers.count == 0 or segment.layers.count > rt.music_group.max_layers) return error.UnsupportedCapability;
         for (t.layers[segment.layers.first..][0..segment.layers.count]) |layer| {
-            if (layer.source_start != 0 or (!allow_bound_gain and layer.gain_curve != s.none) or layer.required != 1 or layer.bus != (if (value.bus_graph) |graph| graph.adapter.music_bus else @as(u32, 0)) or t.sounds[layer.sound].frames != segment.frames or layer.gain_db > 12) return error.UnsupportedCapability;
+            if (layer.source_start != 0 or (!allow_bound_gain and layer.gain_curve != s.none) or (if (allow_resident_optional) layer.required > 1 else layer.required != 1) or layer.bus != (if (value.bus_graph) |graph| graph.adapter.music_bus else @as(u32, 0)) or t.sounds[layer.sound].frames != segment.frames or layer.gain_db > 12) return error.UnsupportedCapability;
         }
     }
     for (t.transitions) |rule| {

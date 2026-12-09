@@ -1,13 +1,26 @@
 .{
     .schema_version = 1,
     .task_id = "TASK-013",
+    .audio_imports = .{ .{ .name = "sme-bus-graph", .module = "sme-bus-graph" }, .{ .name = "sme-bus-runtime", .module = "sme-bus-runtime" } },
     .modules = .{
-        .{ .name = "sme-bus-graph", .root_source_file = "src/mixer/bus_graph.zig", .imports = .{ .{ .name = "sme-channels", .module = "sme-channels" }, .{ .name = "sme-sidechain", .module = "sme-sidechain" } } },
         .{ .name = "sme-bus-runtime", .root_source_file = "src/runtime/bus_runtime.zig", .imports = .{ .{ .name = "sme-duck-runtime", .module = "sme-duck-runtime" }, .{ .name = "sme-layer-graph-clock", .module = "sme-layer-graph-clock" }, .{ .name = "sme-bus-graph", .module = "sme-bus-graph" }, .{ .name = "sme-sidechain", .module = "sme-sidechain" }, .{ .name = "sme-channels", .module = "sme-channels" } } },
+        .{ .name = "sme-bus-graph-compiler", .root_source_file = "tools/sme_compiler/bus_graphs.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-compiler", .module = "sme-compiler" }, .{ .name = "sme-bus-compiler", .module = "sme-bus-compiler" } } },
+        .{ .name = "sme-bus-bank-fixture", .root_source_file = "tests/fixtures/sme/bus_bank/fixture.zig", .imports = .{ .{ .name = "sme-bank", .module = "sme-bank" }, .{ .name = "sme-compiler", .module = "sme-compiler" }, .{ .name = "sme-media-pipeline", .module = "sme-media-pipeline" }, .{ .name = "sme-tempo", .module = "sme-tempo" }, .{ .name = "sme-selection-compiler", .module = "sme-selection-compiler" }, .{ .name = "sme-transition-compiler", .module = "sme-transition-compiler" }, .{ .name = "sme-bus-graph-compiler", .module = "sme-bus-graph-compiler" }, .{ .name = "sme-channels", .module = "sme-channels" } } },
+        .{ .name = "sme-bus-fixtures", .root_source_file = "tests/fixtures/sme/buses/oracles.zig" },
         .{ .name = "sme-sidechain", .root_source_file = "src/mixer/sidechain.zig", .imports = .{ .{ .name = "sme-duck-lifetime", .module = "sme-duck-lifetime" }, .{ .name = "sme-channels", .module = "sme-channels" } } },
+        .{ .name = "sme-bus-graph", .root_source_file = "src/mixer/bus_graph.zig", .imports = .{ .{ .name = "sme-channels", .module = "sme-channels" }, .{ .name = "sme-sidechain", .module = "sme-sidechain" } } },
     },
-    .audio_imports = .{
-        .{ .name = "sme-bus-graph", .module = "sme-bus-graph" },
-        .{ .name = "sme-bus-runtime", .module = "sme-bus-runtime" },
+    .checks = .{
+        .{ .name = "sme-compiled-bus-runtime-check", .tests = .{"tests/sme/compiled_bus_runtime_test.zig"} },
+        .{ .name = "sme-production-merge-check", .tests = .{ "tests/sme/production_merge_test.zig", "tests/sme/public_graph_capability_test.zig" } },
+        .{ .name = "sme-integrated-trace-check", .tests = .{"tests/sme/integrated_trace_test.zig"} },
+        .{ .name = "sme-bus-trace-check", .tests = .{"tests/sme/bus_trace_test.zig"} },
+        .{ .name = "sme-bus-runtime-dsp-check", .tests = .{"tests/sme/bus_runtime_dsp_test.zig"} },
+        .{ .name = "sme-bus-mixer-integration-check", .tests = .{"tests/sme/bus_mixer_integration_test.zig"} },
+        .{ .name = "sme-bus-runtime-integration-check", .tests = .{"tests/sme/bus_runtime_integration_test.zig"} },
+        .{ .name = "sme-bus-runtime-state-check", .tests = .{"tests/sme/bus_runtime_state_test.zig"} },
+        .{ .name = "sme-bus-bank-check", .tests = .{"tests/sme/bus_bank_test.zig"} },
+        .{ .name = "sme-sidechain-check", .tests = .{"tests/sme/sidechain_test.zig"} },
+        .{ .name = "sme-bus-graph-check", .tests = .{"tests/sme/bus_graph_test.zig"} },
     },
 }

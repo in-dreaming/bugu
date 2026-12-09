@@ -40,6 +40,8 @@ pub const Host = struct {
     storage: *observer.Storage,
     subscription: ?observer.Handle,
     frame: observer.Frame,
+    details: ?*observer.details.Details,
+    details_publication: ?observer.details.Publication,
     last_sequence: u64,
     skipped_publications: u64,
     saw_debug_loss: bool,
@@ -49,15 +51,26 @@ pub const Host = struct {
         return std.math.add(usize, @sizeOf(Host), observer.Storage.requiredBytes());
     }
     pub fn create(allocator: std.mem.Allocator, max_owned_bytes: usize) !*Host {
-        const required = try requiredBytes();
+        return createMode(allocator, max_owned_bytes, false);
+    }
+    pub fn requiredBytesWithDetails() !usize {
+        return std.math.add(usize, @sizeOf(Host) + @sizeOf(observer.details.Details), observer.Storage.requiredBytesWithDetails());
+    }
+    pub fn createWithDetails(allocator: std.mem.Allocator, max_owned_bytes: usize) !*Host {
+        return createMode(allocator, max_owned_bytes, true);
+    }
+    fn createMode(allocator: std.mem.Allocator, max_owned_bytes: usize, enabled: bool) !*Host {
+        const required = if (enabled) try requiredBytesWithDetails() else try requiredBytes();
         if (max_owned_bytes < required) return error.ObserverBudgetExceeded;
-        const storage = try observer.Storage.create(allocator, observer.Storage.requiredBytes());
+        const storage = if (enabled) try observer.Storage.createWithDetails(allocator, observer.Storage.requiredBytesWithDetails()) else try observer.Storage.create(allocator, observer.Storage.requiredBytes());
         errdefer storage.destroy() catch unreachable;
         const self = try allocator.create(Host);
+        errdefer allocator.destroy(self);
         // No by-value maximal host/frame construction on the caller stack.
         @memset(std.mem.asBytes(self), 0);
         self.allocator = allocator;
         self.storage = storage;
+        self.details = if (enabled) try allocator.create(observer.details.Details) else null;
         self.subscription = null;
         self.footer = null;
         for (&self.frame.records) |*row| row.* = null;
@@ -73,11 +86,21 @@ pub const Host = struct {
         self.footer = null;
     }
     pub fn poll(self: *Host) !observer.Poll {
+        return self.pollMode(false);
+    }
+    pub fn pollV2(self: *Host) !observer.Poll {
+        return self.pollMode(true);
+    }
+    fn pollMode(self: *Host, with_details: bool) !observer.Poll {
+        if (with_details and self.details == null) return error.DetailsUnavailable;
         const handle = self.subscription orelse return error.StaleObserver;
-        const result = try self.storage.poll(handle, &self.frame);
+        var publication: observer.details.Publication = undefined;
+        const result = if (with_details) try self.storage.pollWithDetails(handle, &self.frame, &publication, self.details.?) else try self.storage.poll(handle, &self.frame);
         switch (result) {
             .frame => {
                 const header = self.frame.header;
+                self.details_publication = if (with_details) publication else null;
+                if (with_details and (!std.meta.eql(publication.subscription, header.subscription) or publication.sequence != header.sequence)) return error.InvalidOrder;
                 if (header.version != observer.version or header.owned_value_bytes != @sizeOf(observer.Frame)) return error.SnapshotVersionMismatch;
                 if (!std.meta.eql(header.subscription, handle)) return error.StaleObserver;
                 if (header.sequence <= self.last_sequence or header.record_count > observer.record_capacity) return error.InvalidOrder;
@@ -107,6 +130,7 @@ pub const Host = struct {
         if (self.subscription != null) try self.disconnect();
         try self.storage.destroy();
         const allocator = self.allocator;
+        if (self.details) |value| allocator.destroy(value);
         allocator.destroy(self);
     }
 };

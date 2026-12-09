@@ -1,0 +1,110 @@
+version = 1
+license = "MIT"
+copyright = "Copyright (c) 2026 in dreaming"
+source = "Original analytic Bugu fixtures; no recorded media or third-party implementation"
+generator = "python3 tests/fixtures/sme/audio-quality/generate_oracle.py"
+standard_url = "https://www.itu.int/rec/R-REC-BS.1770-5-202311-I/en"
+
+[[files]]
+path = "generate_oracle.py"
+sha256 = "a38475f22ed74e4d88063c6e1198d7187d9c4cf51ae847671c82d61ecdb864a6"
+
+[[files]]
+path = "quality-policy.toml"
+sha256 = "9d87d5e7e0b46e49f55efeebaddc4cd2ac216332fb10c98ce05328943e78dade"
+
+[[files]]
+path = "oracle.json"
+sha256 = "69eed76776b0b8d2c233df768db5c78993e453acd6fd4fca63323e901a157d96"
+
+[[files]]
+path = "fixture.zig"
+sha256 = "11bef93db697528d28e7a0ff0e3186cee4bed472cd73b2c7a4ed8e937d187081"
+
+[[files]]
+path = "silence.f32le"
+sha256 = "e2cc2a1fa6131cf4d86faa3baf78851f35a36853e2467c257b3df9d89e85cce5"
+
+[[files]]
+path = "sine997.f32le"
+sha256 = "4a4ccf6fbb7ad87ecf8826209033e18e9ffae4cd7b80b72368c2f0ae41540f6e"
+
+[[files]]
+path = "stereo997.f32le"
+sha256 = "3a7a16d9d4646052bc2897a43f8f9c49b649f9b1b779f4fe2813bbdb8dd8f88e"
+
+[[files]]
+path = "dc.f32le"
+sha256 = "ef0a4a0e520c35d611749c1378801338e9da20700d121247a60dddf95160754b"
+
+[[files]]
+path = "intersample.f32le"
+sha256 = "e93d7f6505d8b8be6ca2d4ab818fb92163bf0d92325e942fa5cdfbeb1d2cfd70"
+
+[[files]]
+path = "impulse.f32le"
+sha256 = "434bb69d49f93b095cf8b273d994799f233c0b53aeaf61c2060fe4fac5474241"
+
+[[files]]
+path = "high_periodic.f32le"
+sha256 = "fae0597989c31be03adf5ea9c2bdfa6be51122742d82d46d7cef566c258271be"
+
+[[files]]
+path = "gated.f32le"
+sha256 = "760c71020009d335221e01af5a770fd213e9750eb8bd118cb1a575466dcfa582"
+
+[[files]]
+path = "surround_5_1_ch0.f32le"
+sha256 = "f7bf27336350350d70e6d93c1257bd0089952348f62271c9780fd116fdd496ca"
+
+[[files]]
+path = "surround_5_1_ch1.f32le"
+sha256 = "b6cdd5947fa4159bcd09570e8c95511a3309eaf63b55e98d57d23c668eb47f9d"
+
+[[files]]
+path = "surround_5_1_ch2.f32le"
+sha256 = "0a5431c2b99fe3b4e6a91c42c543abe2ddda784253339e3a956d397a3c391200"
+
+[[files]]
+path = "surround_5_1_ch3.f32le"
+sha256 = "2206f54ea95d716dee1e8eb8b36a436b620fd1c358a3cafcd7b320bba93064ad"
+
+[[files]]
+path = "surround_5_1_ch4.f32le"
+sha256 = "84c0f5307e91701339ded8655d3432e7240c148b36f4c0698059823f7d12aff9"
+
+[[files]]
+path = "surround_5_1_ch5.f32le"
+sha256 = "d9e913ad73b06b3f83b4eb0af9199dbd950ac5c3c48f85bc1d931d1f11926be8"
+
+[[files]]
+path = "surround_7_1_ch0.f32le"
+sha256 = "02ba0a5ca2634419bb86090695547bbbef1869314c5551d57b5a3bc1a54d7591"
+
+[[files]]
+path = "surround_7_1_ch1.f32le"
+sha256 = "428e0aff5a0cf91cb0d23b9e99baaeb30f714c09c35406c3cccea301b4799a0d"
+
+[[files]]
+path = "surround_7_1_ch2.f32le"
+sha256 = "c7aa74344a324fc16b8c69cfdd90b432204b1d476db98c3b2094d825ca9ccc0d"
+
+[[files]]
+path = "surround_7_1_ch3.f32le"
+sha256 = "3d4f1a432d19c9ba72954b13323b52bf4e3a2526ff46690c1ba5c56fecc2735d"
+
+[[files]]
+path = "surround_7_1_ch4.f32le"
+sha256 = "cacfdf9adf45ed46ff03619779a1d8cab125bdee20abc8f514b266224436e971"
+
+[[files]]
+path = "surround_7_1_ch5.f32le"
+sha256 = "9daf6c8c3e3fc8091c582593ca7b037a261996cd9118fb89a9662ddb531489bc"
+
+[[files]]
+path = "surround_7_1_ch6.f32le"
+sha256 = "02a186a306bfe3999347de146dca1894e100489ac19d60c3ab816d0fb68042ec"
+
+[[files]]
+path = "surround_7_1_ch7.f32le"
+sha256 = "e174a9c535e5554000ea8894774d3966c60a8e8d9a2a029bb1a13ed9a250be49"

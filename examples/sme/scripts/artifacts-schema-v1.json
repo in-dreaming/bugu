@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "files",
+    "listed_bytes",
+    "output_budget_bytes",
+    "self_hash_excluded",
+    "resident_execution_passed",
+    "result",
+    "all_requested_gates_verified"
+  ],
+  "properties": {
+    "schema": {
+      "const": "bugu.sme.resident-artifacts/v1"
+    },
+    "files": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "bytes",
+          "sha256"
+        ],
+        "properties": {
+          "name": {
+            "enum": [
+              "input-script.json",
+              "resident-state.bin",
+              "output.wav",
+              "report.json"
+            ]
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    },
+    "listed_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "output_budget_bytes": {
+      "const": 16777216
+    },
+    "self_hash_excluded": {
+      "const": true
+    },
+    "resident_execution_passed": {
+      "type": "boolean"
+    },
+    "result": {
+      "enum": [
+        "failed",
+        "partial",
+        "passed"
+      ]
+    },
+    "all_requested_gates_verified": {
+      "type": "boolean"
+    }
+  }
+}

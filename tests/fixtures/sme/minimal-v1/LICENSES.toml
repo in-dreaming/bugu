@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: CC0-1.0
+schema_version = 1
+inventory_kind = "historical_snapshot"
+inventory_note = "Hashes and lengths below preserve the earlier fixture/source documentation snapshot; they are not an inventory of current tool or README bytes. See CURRENT_INVENTORY.toml for the current independently hashed files."
+license = "CC0-1.0"
+license_url = "https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+copyright = "2026 Bugu Engine contributors; rights waived to the extent applicable"
+source = "Generated mathematical silence; no third-party recording or sample library"
+source_url = "urn:bugu:sme:task003:generated-silence-mono-48000-960-v1"
+generation_command = "python3 tests/fixtures/sme/minimal-v1/generate_media.py --regenerate"
+verification_command = "python3 tests/fixtures/sme/minimal-v1/generate_media.py --verify"
+tool_versions = ["Python 3.12.14", "ffmpeg 7.1.5-0+deb13u1", "libopus 1.5.2"]
+scope = "Prevalidated musical IR fixture with actual TASK-010 decoder/scanner quality records; no full source compiler or whole-bank review acceptance"
+
+[[files]]
+path = "silence-mono-48k.f32le"
+license = "CC0-1.0"
+sha256 = "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576"
+byte_length = 3840
+
+[[files]]
+path = "silence-mono-48k.opus"
+license = "CC0-1.0"
+sha256 = "871e0dab619e4740420c60cac672a369522019a441e282e70b98936cd6ebad14"
+byte_length = 476
+
+[[files]]
+path = "media-report.json"
+license = "CC0-1.0"
+sha256 = "f2534311ce8bef245f0a8595acd608eea01696433d6242e4136a0c0f710c8bee"
+byte_length = 10221
+
+[[files]]
+path = "media-manifest.json"
+license = "CC0-1.0"
+sha256 = "d14fb70e44dcdc5fd7e8df57d0fdc49cd1dcd9c4271d8eec744d3e014eb34e13"
+byte_length = 2137
+
+[[files]]
+path = "generate_media.py"
+license = "CC0-1.0"
+sha256 = "65e54d0f12b8ffd5b6d9be39d9d97048b47ae2bb13c5bf7d9d46a33c7af5afe0"
+byte_length = 17217
+
+[[files]]
+path = "README.md"
+provenance_note = "Historical documentation bytes before the current-versus-legacy generator correction."
+license = "CC0-1.0"
+sha256 = "292036be63f399a91c692e8681b6488941f2be048ea967dac66e6adc1d68da8b"
+byte_length = 9733
+[[files]]
+path = "fixture.zig"
+provenance_note = "Historical source snapshot; current fixture imports a separate current-layout hex golden. Old hash retained, not rewritten."
+license = "CC0-1.0"
+sha256 = "45981a2b3e62a7f37d59d21acb5775babf33550adabe19e7dd6de50cba826340"
+byte_length = 10248
+
+[[files]]
+path = "generate_bank.zig"
+provenance_note = "Historical source snapshot; do not attribute old bank/project generation to the current hex-only tool."
+license = "CC0-1.0"
+sha256 = "bc1126c246fe51edc51b774c852738e02e6191f9dce82a7e01fc7bfcef7f0e53"
+byte_length = 2226
+
+[[files]]
+path = "project.toml"
+license = "CC0-1.0"
+sha256 = "5a865165a926bffd283bece6c2341e38e5fbb77652d25da0885da01b887964a7"
+byte_length = 28215
+
+[[files]]
+path = "minimal-v1.smebank"
+license = "CC0-1.0"
+sha256 = "1e21491c6790ec4e0bcbe467190867bb82ec8c458df76dcf18bf240d73b72299"
+byte_length = 14024
+
+[[files]]
+path = "source_writer.zig"
+license = "CC0-1.0"
+sha256 = "0a0a116e09f865bda8d659c39de829d27ddf45a742bc7a6bc29b1340713eb9ff"
+byte_length = 5602
+
+[[files]]
+path = "quality-records.json"
+license = "CC0-1.0"
+sha256 = "c2593a6cd4be3d2a59e1ff20c423a0d75b9e80db9a533e63c7d936131f6029cc"
+byte_length = 16751

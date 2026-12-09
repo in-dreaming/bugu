@@ -1,0 +1,18 @@
+{
+  "profile": "bugu-opus-fixed24-cbr20-v1",
+  "purpose": "Regression SHA256 of real pinned Bugu encoder output from committed source PCM; repeated/chunked output and all target-native runs must match",
+  "source_pcm_manifest": "manifest.json",
+  "encoder": "libopus 1.6.1 fixed-point ENABLE_RES24; libogg 1.3.6",
+  "native_execution": "x86_64-linux-gnu; Windows native equality unverified",
+  "encoded_sha256": {
+    "mono": "a7fc934296eca204a6b5c2900beb22a8cedabf04fd95518d2c473f6d293a2660",
+    "stereo": "1f823c51f1c98405e8de1f1431feadb19756271093a6d7bcf3930ceac532cd70",
+    "surround51": "3ebc4782e40ee89dd4efc04e03dcf974cafdf4357bb06509d02f293d37dba36c",
+    "surround71": "64bcff906566f170ab613516374e8e598883da9d2fc831570d5df998bffff1ba"
+  },
+  "continuous_independent_decode_max_abs_fs": 0.0002,
+  "indexed_seek_preroll_frames": 11520,
+  "indexed_seek_max_abs_fs": 0.0002,
+  "seek_coordinates": "exact logical audible frames; tolerance is decoder-state convergence, not tolerance for frame-position error",
+  "header_gain": "Zig f64 postdecode; seek tolerance scales by gain factor for nonzero OpusHead gain"
+}

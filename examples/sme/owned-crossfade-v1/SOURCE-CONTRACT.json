@@ -1,0 +1,21 @@
+{
+  "schema": "bugu.sme.owned-crossfade-source-contract/v1",
+  "generation": 205,
+  "platform_name_index": 31,
+  "platform_sha256": "d5661068b6ed28f1b1427dfc7a4d212fbda6e6dc31b343bffd70425ce7bc3430",
+  "platform_hash_basis": "source-derived typed field sequence; compiled bank verification pending",
+  "source_audio_bytes": 6144352,
+  "decoded_reference_bytes": 12288000,
+  "streams": 8,
+  "states": 2,
+  "segments": 2,
+  "required_stems_per_segment": 4,
+  "source_exit_frame": 96000,
+  "fade_ticks": 240,
+  "fade_frames": 6000,
+  "release_high_frames": 6144,
+  "target_entry_frame": 0,
+  "curve": "linear",
+  "generated_bank_sha256": null,
+  "runtime_verified": false
+}

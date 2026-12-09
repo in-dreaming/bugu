@@ -1,0 +1,59 @@
+{
+  "auto_events": false,
+  "actions": [
+    {
+      "kind": "play",
+      "ready": true
+    },
+    {
+      "kind": "pop",
+      "at_ms": 250
+    },
+    {
+      "kind": "pop",
+      "at_ms": 250
+    },
+    {
+      "kind": "pop",
+      "at_ms": 250
+    },
+    {
+      "kind": "pop",
+      "at_ms": 250
+    },
+    {
+      "kind": "ack",
+      "command_id": 1,
+      "at_ms": 500
+    },
+    {
+      "kind": "stop",
+      "at_ms": 550
+    },
+    {
+      "kind": "pop",
+      "at_ms": 750
+    },
+    {
+      "kind": "pop",
+      "at_ms": 750
+    },
+    {
+      "kind": "pop",
+      "at_ms": 750
+    },
+    {
+      "kind": "pop",
+      "at_ms": 750
+    },
+    {
+      "kind": "ack",
+      "command_id": 2,
+      "at_ms": 1000
+    },
+    {
+      "kind": "close",
+      "at_ms": 1100
+    }
+  ]
+}

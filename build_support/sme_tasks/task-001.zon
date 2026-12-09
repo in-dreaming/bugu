@@ -1,0 +1,15 @@
+.{
+    .schema_version = 1,
+    .task_id = "TASK-001",
+    // This independently registered harness proves facade/module ID identity.
+    .modules = .{
+        .{
+            .name = "sme-contract-identity",
+            .root_source_file = "tests/sme/contract_identity_test.zig",
+            .imports = .{.{ .name = "music", .module = "music" }},
+        },
+    },
+    .checks = .{
+        .{ .name = "sme-contract", .tests = .{ "tests/sme/contract_test.zig", "tests/sme/contract_identity_test.zig" } },
+    },
+}

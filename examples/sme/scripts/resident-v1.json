@@ -1,0 +1,17 @@
+{
+  "schema": "bugu.sme.resident-script/v1",
+  "sample_rate": 48000,
+  "quantum_frames": 256,
+  "control_block_frames": 4096,
+  "seed": 20,
+  "total_frames": 2097152,
+  "actions": [
+    {"action_id": 1, "at_frame": 0, "deadline_frame": 8192, "operation": "start", "state": "explore", "expected": {"request_id": 1, "terminal": "executed", "committed_state": "explore"}},
+    {"action_id": 2, "at_frame": 65536, "deadline_frame": 458752, "operation": "set_state", "state": "tension", "expected": {"request_id": 2, "terminal": "executed", "committed_state": "tension"}},
+    {"action_id": 3, "at_frame": 524288, "deadline_frame": 917504, "operation": "set_state", "state": "combat", "expected": {"request_id": 3, "terminal": "executed", "committed_state": "combat"}},
+    {"action_id": 4, "at_frame": 983040, "deadline_frame": 1310720, "operation": "set_state", "state": "dialogue", "expected": {"request_id": 4, "terminal": "executed", "committed_state": "dialogue"}},
+    {"action_id": 5, "at_frame": 1376256, "deadline_frame": 1409024, "operation": "capture", "expected": {"request_id": null, "terminal": "capture_ready", "committed_state": "dialogue"}},
+    {"action_id": 6, "at_frame": 1441792, "deadline_frame": 1835008, "operation": "set_state", "state": "explore", "expected": {"request_id": 5, "terminal": "executed", "committed_state": "explore"}},
+    {"action_id": 7, "at_frame": 1900544, "deadline_frame": 1933312, "operation": "restore", "expected": {"request_id": 6, "terminal": "executed", "committed_state": "dialogue"}}
+  ]
+}

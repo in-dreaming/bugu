@@ -1,0 +1,76 @@
+{
+  "schema": "bugu.sme.resident-source-package/v1",
+  "scope": "source-only-authored-resident-offline-intermediate",
+  "base_commit": "8d53e5a2df662e05a2ecc7bfc15eeaf25560c48e",
+  "budget_bytes": 131072,
+  "package_bytes": 111710,
+  "manifest_self_hash_excluded": true,
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 1068,
+      "sha256": "96fe9a6bfb048caffc33f3000d73afa1dc8e00c9a694e9c159947ebd9691f9c1"
+    },
+    {
+      "path": "build_support/sme_tasks/task-020.zon",
+      "bytes": 527,
+      "sha256": "1455d9f62ab3133e75315043ec94cb2c3665380c90bfd0d78616a7abca5441f5"
+    },
+    {
+      "path": "examples/sme/resident_offline_demo.zig",
+      "bytes": 36386,
+      "sha256": "8f71ad7e4f0c0f3cb425cf5a30bcf1b8e07c0dac906131e21c28d1f2a32ed053"
+    },
+    {
+      "path": "examples/sme/RESIDENT-OFFLINE.md",
+      "bytes": 10613,
+      "sha256": "d2ded5f2ef62d8033a667886cd18e5a84256eef2c0ef473f82d9e00a4f144472"
+    },
+    {
+      "path": "examples/sme/scripts/artifacts-schema-v1.json",
+      "bytes": 1527,
+      "sha256": "e99ad916f398dd9641d91d43cc2979ce696cc25638659b00f6c95c0312ecb0d3"
+    },
+    {
+      "path": "examples/sme/scripts/report-schema-v1.json",
+      "bytes": 26242,
+      "sha256": "197bb4f75a1e5a55cf8763c28859bf464872fe439c600dfa0fcc1c2cb130d64b"
+    },
+    {
+      "path": "examples/sme/scripts/resident-v1.json",
+      "bytes": 1541,
+      "sha256": "8beaa81d3e4f89ecdb5b776e023100bef678ba2b9824ef8c9e782c50f3c67fed"
+    },
+    {
+      "path": "examples/sme/scripts/schema-v1.json",
+      "bytes": 4531,
+      "sha256": "414bac8f0fd779acef8e5c6b19237217cd96de59312aad6937aaec096e9e7f05"
+    },
+    {
+      "path": "examples/sme/scripts/test_resident_bundle.py",
+      "bytes": 6538,
+      "sha256": "55823e235989720e4dfc0a07bcfaa96429e9d194828972174af63cb9ba54f67f"
+    },
+    {
+      "path": "examples/sme/scripts/test_resident_source.py",
+      "bytes": 3335,
+      "sha256": "b8d7d3ae4f3a68708f982a57b18c9e8f864377266c318a3a3e617582d29e0ae0"
+    },
+    {
+      "path": "examples/sme/scripts/verify_resident.py",
+      "bytes": 16662,
+      "sha256": "8be3e2f87ae92423566f5d582e65e0cee72f7e282d8922ed3e09aecaab4d27cb"
+    }
+  ],
+  "excluded": [
+    "generated_audio",
+    "compiled_banks",
+    "binaries",
+    "third_party_dependencies",
+    "caches",
+    "runtime_output",
+    "previous_foundation_source_payload"
+  ],
+  "license": "Repository LICENSE; generated audio licensing remains in unchanged examples/sme/LICENSES/assets.toml",
+  "verification": "Initial e48efe2 real ReleaseSafe execution passed resident actions/PCM/cleanup; this revision adds independent interval/schedule verification and explicit incomplete schedule coverage. Exact final runs are separate execution evidence."
+}

@@ -88,8 +88,38 @@ pub const MarkerTarget = struct {
     id: u64,
     target: union(enum) { cue: u32, anchor: u32 },
 };
+/// Explicit compiler call option for the five-tempo retained source catalog.
+/// This is not inferred from media or source tempo and is not author-policy authority.
+pub const ConstantTempoBpm = enum(u32) {
+    bpm120 = 120, bpm125 = 125, bpm128 = 128, bpm144 = 144, bpm150 = 150,
+    pub fn fromBpm(bpm: u32) Error!ConstantTempoBpm {
+        return switch (bpm) { 120 => .bpm120, 125 => .bpm125, 128 => .bpm128, 144 => .bpm144, 150 => .bpm150, else => error.InvalidStorageDecision };
+    }
+};
+pub const ConstantTempoLibrary = struct {
+    bpm: ConstantTempoBpm,
+    loop_frames: u64,
+    pub fn validate(self: ConstantTempoLibrary) Error!void {
+        const frames: u64 = switch (self.bpm) { .bpm120 => 384000, .bpm125 => 368640, .bpm128 => 360000, .bpm144 => 320000, .bpm150 => 307200 };
+        if (self.loop_frames != frames) return error.InvalidStorageDecision;
+    }
+    fn validateWav(self: ConstantTempoLibrary, bytes: []const u8) Error!void {
+        try self.validate();
+        const data_bytes = self.loop_frames * 2;
+        if (bytes.len != data_bytes + 44) return error.InvalidStorageDecision;
+        if (!std.mem.eql(u8, bytes[0..4], "RIFF") or !std.mem.eql(u8, bytes[8..16], "WAVEfmt ") or !std.mem.eql(u8, bytes[36..40], "data")) return error.InvalidStorageDecision;
+        if (std.mem.readInt(u32, bytes[4..8], .little) != data_bytes + 36 or std.mem.readInt(u32, bytes[16..20], .little) != 16 or std.mem.readInt(u16, bytes[20..22], .little) != 1 or std.mem.readInt(u16, bytes[22..24], .little) != 1 or std.mem.readInt(u32, bytes[24..28], .little) != 48000 or std.mem.readInt(u32, bytes[28..32], .little) != 96000 or std.mem.readInt(u16, bytes[32..34], .little) != 2 or std.mem.readInt(u16, bytes[34..36], .little) != 16 or std.mem.readInt(u32, bytes[40..44], .little) != data_bytes) return error.InvalidStorageDecision;
+    }
+};
 pub const SoundOptions = struct {
     sound: u32,
+    /// Explicit bounded scene-library retention; never inferred for orphan sounds.
+    unarranged_streaming_library: bool = false,
+    constant_tempo_library: ?ConstantTempoLibrary = null,
+    fixed_meter_library: bool = false,
+    /// Only a separately source-validated authored-timing producer supplies this.
+    /// This is a media shape constraint, never proof of timing/runtime admission.
+    authored_timing_library_frames: ?u64 = null,
     import: importer.Options = .{},
     policy: quality.QualityPolicyV1 = .{},
     marker_targets: []const MarkerTarget = &.{},
@@ -240,6 +270,22 @@ pub const Pipeline = struct {
             var keep_bytes = false;
             defer if (!keep_bytes) allocator.free(bytes);
             if (bytes.len == 0 or bytes.len > remaining or bytes.len > options.import.limits.encoded_bytes) return error.ResourceLimitExceeded;
+            if (options.fixed_meter_library) {
+                const expected_frames: u64 = 288000;
+                if (bytes.len != expected_frames * 2 + 44 or !std.mem.eql(u8, bytes[0..4], "RIFF") or !std.mem.eql(u8, bytes[8..16], "WAVEfmt ") or !std.mem.eql(u8, bytes[36..40], "data") or std.mem.readInt(u32, bytes[4..8], .little) != expected_frames*2+36 or std.mem.readInt(u32, bytes[16..20], .little) != 16 or std.mem.readInt(u16, bytes[20..22], .little) != 1 or std.mem.readInt(u16, bytes[22..24], .little) != 1 or std.mem.readInt(u32, bytes[24..28], .little) != 48000 or std.mem.readInt(u32, bytes[28..32], .little) != 96000 or std.mem.readInt(u16, bytes[32..34], .little) != 2 or std.mem.readInt(u16, bytes[34..36], .little) != 16 or std.mem.readInt(u32, bytes[40..44], .little) != expected_frames*2) return error.InvalidStorageDecision;
+                const loop = options.import.loop orelse return error.InvalidStorageDecision;
+                if (loop.start != 0 or loop.end != expected_frames or loop.play_count != 0 or options.import.markers.len != 0 or options.marker_targets.len != 0) return error.InvalidStorageDecision;
+            }
+            if (options.authored_timing_library_frames) |expected_frames| {
+                if (expected_frames == 0 or expected_frames > 384000 or bytes.len != expected_frames * 2 + 44 or !std.mem.eql(u8, bytes[0..4], "RIFF") or !std.mem.eql(u8, bytes[8..16], "WAVEfmt ") or !std.mem.eql(u8, bytes[36..40], "data") or std.mem.readInt(u32, bytes[4..8], .little) != expected_frames*2+36 or std.mem.readInt(u32, bytes[16..20], .little) != 16 or std.mem.readInt(u16, bytes[20..22], .little) != 1 or std.mem.readInt(u16, bytes[22..24], .little) != 1 or std.mem.readInt(u32, bytes[24..28], .little) != 48000 or std.mem.readInt(u32, bytes[28..32], .little) != 96000 or std.mem.readInt(u16, bytes[32..34], .little) != 2 or std.mem.readInt(u16, bytes[34..36], .little) != 16 or std.mem.readInt(u32, bytes[40..44], .little) != expected_frames*2) return error.InvalidStorageDecision;
+                const loop = options.import.loop orelse return error.InvalidStorageDecision;
+                if (loop.start != 0 or loop.end != expected_frames or loop.play_count != 0 or options.import.markers.len != 0 or options.marker_targets.len != 0) return error.InvalidStorageDecision;
+            }
+            if (options.constant_tempo_library) |selected| {
+                try selected.validateWav(bytes);
+                const loop = options.import.loop orelse return error.InvalidStorageDecision;
+                if (loop.start != 0 or loop.end != selected.loop_frames or loop.play_count != 0 or options.import.markers.len != 0 or options.marker_targets.len != 0) return error.InvalidStorageDecision;
+            }
             total_source += bytes.len;
             if (source.import) |declaration| {
                 if (!std.mem.eql(u8, &declaration.source_hash, &hash(bytes))) return self.expectationMismatch(ast, source, .source_hash);
@@ -361,7 +407,15 @@ pub const Pipeline = struct {
             const m = maybe_media.?;
             const audio = m.audio;
             const options = self.optionsFor(option_indexes, @intCast(i));
-            const storage = assigned_storage[i] orelse return error.InvalidStorageDecision;
+            const storage = assigned_storage[i] orelse library: {
+                if (!options.unarranged_streaming_library and options.constant_tempo_library == null and !options.fixed_meter_library and options.authored_timing_library_frames == null) return error.InvalidStorageDecision;
+                const expected_frames: u64 = if (options.authored_timing_library_frames) |frames| frames else if (options.fixed_meter_library) 288000 else if (options.constant_tempo_library) |selected| selected.loop_frames else 384000;
+                const declared_loop = audio.loop orelse return error.InvalidStorageDecision;
+                if (audio.layout != .mono or audio.channels != 1 or audio.channel_mask != 4 or audio.report.source_rate_hz != 48_000 or audio.report.source_frames != expected_frames or audio.report.target_rate_hz != 48_000 or audio.frames != expected_frames or declared_loop.start != 0 or declared_loop.end != expected_frames) return error.InvalidStorageDecision;
+                const result = try s.storageDecision(&.{.{ .frames = audio.frames, .channels = audio.channels }}, profile.resident_limit_bytes, .streaming, false);
+                assigned_loop[i] = .{ .start = declared_loop.start, .end = declared_loop.end };
+                break :library result.storage;
+            };
             const loop = assigned_loop[i];
             const normalized_report = try quality.scan(allocator, .{ .samples = audio.samples, .layout = audio.layout, .channel_mask = audio.report.channel_mask, .source_hash = audio.report.source_hash, .profile_hash = profile.profile_hash, .loop = loop }, options.policy);
             self.observe(sound.key.id, normalized_report);
@@ -469,6 +523,14 @@ pub const Pipeline = struct {
         errdefer allocator.free(indexes);
         @memset(indexes, null);
         for (self.sound_options, 0..) |options, i| {
+            if (options.authored_timing_library_frames) |frames| {
+                if (frames == 0 or frames > 384000 or options.unarranged_streaming_library or options.fixed_meter_library or options.constant_tempo_library != null) return error.InvalidStorageDecision;
+            }
+            if (options.fixed_meter_library and (options.unarranged_streaming_library or options.constant_tempo_library != null)) return error.InvalidStorageDecision;
+            if (options.constant_tempo_library) |selected| {
+                try selected.validate();
+                if (options.unarranged_streaming_library) return error.InvalidStorageDecision;
+            }
             if (options.sound >= ast.tables.sounds.len or options.marker_targets.len > options.import.limits.markers) return error.InvalidReference;
             try quality.validatePolicy(options.policy);
             const import_maximum: importer.Limits = .{};

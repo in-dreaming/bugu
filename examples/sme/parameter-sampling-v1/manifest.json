@@ -1,0 +1,16 @@
+{
+  "license": "CC0-1.0",
+  "source_example": "../parameter-preview-v1/linear",
+  "assets": [
+    {
+      "path": "audio/alignment.wav",
+      "size_bytes": 4844,
+      "sha256": "d8ca3bfb656c980abb8b6e115b37bac1a89f4d152a3b6c6f94b59fe949a67a83"
+    },
+    {
+      "path": "audio/analytic-stem.wav",
+      "size_bytes": 4844,
+      "sha256": "0395d92e3ee5624d8f230989074fedb7052cd6293d716d70cd27378312677b24"
+    }
+  ]
+}

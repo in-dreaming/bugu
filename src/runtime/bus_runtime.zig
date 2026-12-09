@@ -1,12 +1,13 @@
 //! TASK013 prepared graph ownership and immutable render command artifacts.
 const std = @import("std");
+pub const debug_targets = @import("bus_debug_targets.zig");
 pub const duck_runtime = @import("sme-duck-runtime");
 pub const duck_lifetime = duck_runtime.life;
 pub const bg = @import("sme-bus-graph");
 pub const graph_clock = @import("sme-layer-graph-clock");
 pub const sc = @import("sme-sidechain");
 pub const ch = @import("sme-channels");
-pub const Error = duck_runtime.Error || bg.Error || sc.Error || ch.Error || std.mem.Allocator.Error || error{ StaleGraph, StaleRoute, StaleBatch, GraphBusy, PreparedCapacity, ConflictingTargets, InvalidState, GenerationExhausted, LayerLaneConflict, InvalidLayerLane };
+pub const Error = debug_targets.Error || duck_runtime.Error || bg.Error || sc.Error || ch.Error || std.mem.Allocator.Error || error{ StaleGraph, StaleRoute, StaleBatch, GraphBusy, PreparedCapacity, ConflictingTargets, InvalidState, GenerationExhausted, LayerLaneConflict, InvalidLayerLane };
 pub const graph_capacity = 4;
 pub const route_capacity = 128;
 pub const batch_capacity = 64;
@@ -125,7 +126,9 @@ pub const Catalog = struct {
     buses: [bg.max_buses]BusCatalog = undefined,
     bus_count: u8 = 0,
     targets: [bg.max_targets]CatalogTarget = undefined,
+    debug_resolved: [debug_targets.capacity]debug_targets.Resolved = undefined,
     target_count: u16 = 0,
+    debug_target_count: u16 = 0,
     /// Copied once while the graph is quiescent; never contains live DSP state.
     /// One bus/effect entry and two entries per edge (send and route group).
     owners: [ownership_capacity]TargetOwner = undefined,
@@ -160,12 +163,19 @@ pub const Catalog = struct {
     }
     /// Preparation-only: caller has not published the graph to Render yet.
     fn init(graph: *const bg.Graph) !Catalog {
+        comptime {
+            if (debug_targets.capacity != bg.max_edges + bg.max_effects) @compileError("debug target capacity must match graph owners");
+        }
         var result: Catalog = .{ .output_layout = graph.buses[graph.output_index].layout, .latency_frames = graph.snapshot().latency_frames, .state_bytes = graph.snapshot().state_bytes, .profile = graph.profile };
         result.bus_count = graph.bus_count;
         for (graph.buses[0..graph.bus_count], 0..) |bus, i| {
             result.buses[i] = .{ .id = bus.id, .layout = bus.layout, .input_latency = bus.input_latency, .output_latency = bus.output_latency };
             result.addOwner(.{ .bus = bus.id }, bus.id);
-            for (graph.effects[bus.first_effect..][0..bus.effect_count]) |effect| {
+            for (graph.effects[bus.first_effect..][0..bus.effect_count], 0..) |effect, effect_offset| {
+                if (effect.state == .lowpass) {
+                    result.debug_resolved[result.debug_target_count] = .{ .kind = .lowpass_hz, .index = @intCast(@as(usize, bus.first_effect) + effect_offset), .target_id = effect.id, .owner_bus = bus.id };
+                    result.debug_target_count += 1;
+                }
                 result.addOwner(.{ .effect = effect.id }, bus.id);
                 if (effect.state == .compressor) {
                     result.buses[i].effect_id = effect.id;
@@ -173,8 +183,10 @@ pub const Catalog = struct {
                 }
             }
         }
-        for (graph.edges[0..graph.edge_count]) |edge| {
+        for (graph.edges[0..graph.edge_count], 0..) |edge, edge_index| {
             const bus = graph.buses[edge.source].id;
+            result.debug_resolved[result.debug_target_count] = .{ .kind = .send_gain, .index = @intCast(edge_index), .destination_index = edge.destination, .target_id = edge.id, .owner_bus = bus };
+            result.debug_target_count += 1;
             result.addOwner(.{ .send = edge.id }, bus);
             // Include zero to preserve prior alias rejection for invalid route
             // requests on ordinary edges. The registry still rejects group 0.
@@ -281,7 +293,10 @@ pub const PreparedGraph = struct {
     catalog: Catalog,
     active: std.atomic.Value(bool) = .init(false),
     activated: bool = false,
+    retired_frame: std.atomic.Value(u64) = .init(std.math.maxInt(u64)),
     routes_sealed: bool = false,
+    /// Only stage prepare establishes this real owner-held reference.
+    stage_owner: ?*anyopaque = null,
     /// Atomic DSP-key reservations. Render never scans mutable Control-owned
     /// lifetime identities while deciding whether a generic operation aliases.
     tracked_duck_keys: [duck_lifetime.capacity]std.atomic.Value(u64) = @splat(.init(0)),
@@ -289,6 +304,7 @@ pub const PreparedGraph = struct {
     layer_lane_count: u8 = 0,
     origin: u64 = 0,
     observations: [bg.max_buses]ObservationCell = @splat(.{}),
+    debug_current: debug_targets.Cell = .{},
 };
 pub const Trial = struct {
     automations: [bg.max_buses]sc.Automation = undefined,
@@ -632,6 +648,37 @@ pub const Manager = struct {
         self.batches[index] = result;
         return .{ .context = self.identity, .index = @intCast(index), .generation = gen };
     }
+    /// Caller holds serialized Control ownership and this graph's existing lease.
+    /// Embedded storage adds no allocation, retained graph reference, or free path.
+    pub fn enableDebugTargets(self: *Manager, handle: Handle) Error!u64 {
+        return (try self.get(handle)).debug_current.enable();
+    }
+    pub fn disableDebugTargets(self: *Manager, handle: Handle, token: u64) Error!void {
+        try (try self.get(handle)).debug_current.disable(token);
+    }
+    pub fn observeDebugTargets(self: *const Manager, handle: Handle, token: u64, output: *debug_targets.Snapshot) Error!void {
+        const slot = try self.get(handle);
+        try slot.debug_current.read(token, handle.generation, slot.catalog.debug_target_count, output);
+    }
+    /// Render-only O(N), once per graph publication, never once per bus. Catalog
+    /// indices were resolved before publication; no linear live ID lookups.
+    fn publishDebugTargets(slot: *PreparedGraph, handle: Handle, frame: u64) void {
+        if (slot.debug_current.begin(frame, handle.generation, slot.catalog.debug_target_count) == null) return;
+        for (slot.catalog.debug_resolved[0..slot.catalog.debug_target_count], 0..) |row, index| {
+            const packed_value = switch (row.kind) {
+                .send_gain => blk: {
+                    const edge = &slot.graph.edges[row.index];
+                    break :blk debug_targets.pack(edge.gain.current, edge.route_gain.current);
+                },
+                .lowpass_hz => blk: {
+                    const effect = &slot.graph.effects[row.index];
+                    break :blk debug_targets.pack(effect.state.lowpass.cutoff.current, effect.wet.current);
+                },
+            };
+            slot.debug_current.put(index, packed_value);
+        }
+        slot.debug_current.end();
+    }
     /// Render-owner only. Payload uses atomics so bounded readers never race plain writes.
     pub fn publish(self: *Manager, handle: Handle, frame: u64) void {
         const slot = self.get(handle) catch unreachable;
@@ -694,6 +741,7 @@ pub const Manager = struct {
             for (&cell.words, words) |*word, value| word.store(value, .seq_cst);
             _ = cell.sequence.fetchAdd(1, .seq_cst);
         }
+        publishDebugTargets(slot, handle, frame);
     }
     /// Control-owner read; graph remains leased throughout this bounded acquisition.
     pub fn observe(self: *const Manager, handle: Handle, bus_id: u32) !Observation {
@@ -790,7 +838,10 @@ pub const Manager = struct {
     }
     pub fn releaseGraph(self: *Manager, handle: Handle) !void {
         const slot = try self.get(handle);
-        if (slot.references != 0 or slot.active.load(.acquire)) return error.GraphBusy;
+        if (slot.stage_owner != null or slot.references != 0 or slot.active.load(.acquire)) return error.GraphBusy;
+        self.destroyGraphSlot(handle, slot);
+    }
+    fn destroyGraphSlot(self: *Manager, handle: Handle, slot: *PreparedGraph) void {
         for (&self.routes) |*entry| if (entry.*) |r| {
             if (r.graph.eql(handle)) {
                 std.debug.assert(r.references == 0);

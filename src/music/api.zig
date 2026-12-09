@@ -6,15 +6,23 @@ pub const PublicReplayV1 = @import("public_replay.zig");
 pub const LiveSemanticFormat = @import("live_semantic_format.zig");
 pub const ChunkRecordingV1 = trace.chunk_recording;
 pub const RuntimeObserverV1 = @import("runtime_observer.zig");
+pub const RuntimeObserverDetailsV1 = @import("runtime_observer_details_v1.zig");
+pub const RuntimeObserverDetailsV2 = @import("runtime_observer_details_v2.zig");
+pub const RuntimeObserverDetailsV3 = @import("runtime_observer_details.zig");
 pub const DeviceRecoveryV1 = @import("device_recovery.zig");
 pub const RuntimeDebugBridgeV1 = @import("debug_bridge.zig");
 pub const RuntimeDebugWireV1 = @import("debug_wire_v1.zig");
+pub const RuntimeDebugWireV2 = @import("debug_wire_v2.zig");
 pub const RuntimeDebugLocalProviderV1 = @import("debug_local_endpoint.zig");
+pub const RuntimeDebugLocalSocketV1 = @import("debug_local_socket.zig");
+pub const RuntimeDebugLocalWindowsV1 = @import("debug_local_windows.zig");
 pub const ResidentReloadV1 = @import("resident_reload_contract.zig");
 pub const MusicReloadPollV1 = ResidentReloadV1.Poll;
 pub const MusicReloadOptionsV1 = ResidentReloadV1.Options;
 pub const MusicRetainedGenerationV1 = ResidentReloadV1.Retained;
 pub const MusicRuntime = @import("resident_runtime.zig").MusicRuntime;
+pub const authored_scene_timing = @import("authored_scene_timing.zig");
+pub const OwnedStreamStageSessionV1 = @import("resident_runtime.zig").OwnedStreamStageSessionV1;
 pub const MusicRuntimeConfig = @import("resident_runtime.zig").Config;
 pub const MusicRuntimeSnapshot = @import("resident_runtime.zig").Snapshot;
 const runtime_contract = @import("runtime_contract.zig");
@@ -25,6 +33,10 @@ pub const resident_fill_hard_cut_v1 = runtime_contract.resident_fill_hard_cut_v1
 pub const MusicLayerGainConfigV1 = @import("runtime_layer_contract.zig").ConfigV1;
 pub const MusicLayerGainBindingV1 = @import("runtime_layer_contract.zig").BindingV1;
 pub const MusicPolicySupportV1 = runtime_contract.PolicySupportV1;
+pub const MusicResidentStageEnvelopeV1 = @import("runtime_resident_stage_contract.zig").EnvelopeV1;
+pub const MusicResidentStageRequestV1 = @import("runtime_resident_stage_contract.zig").RequestV1;
+pub const MusicResidentStageKindV1 = @import("runtime_resident_stage_contract.zig").KindV1;
+pub const MusicPolicyEnvelopeV1 = runtime_contract.PolicyEnvelopeV1;
 pub const MusicDuckLifetimeV1 = runtime_contract.DuckLifetimeV1;
 pub const MusicStingerLifetimeV1 = runtime_contract.StingerLifetimeV1;
 pub const MusicRuntimeCapacityV1 = runtime_contract.CapacityV1;
@@ -119,6 +131,7 @@ pub const ScheduleTraceV2 = contract.ScheduleTraceV2;
 pub const trace = @import("sme-trace");
 pub const replay = trace.replay;
 pub const telemetry = trace.metrics;
+pub const StressProfilingV1 = @import("stress_profiling.zig");
 
 /// Implemented musical query and control components. The bounded resident owner
 /// above is extended by TASK014 without introducing a second public runtime.
@@ -170,3 +183,11 @@ test "Live chronology source suites" {
     testing.refAllDecls(@import("live_chronology.zig"));
     testing.refAllDecls(@import("live_chronology_format.zig"));
 }
+
+// Explicit fixed resident graph-stage API; not a legacy ConfigV1 extension.
+pub const MusicResidentGraphEnvelopeV1 = MusicRuntime.ResidentGraphEnvelopeV1;
+pub const MusicResidentGraphTransitionTicketV1 = MusicRuntime.ResidentGraphTransitionTicketV1;
+pub const MusicResidentGraphTransitionResultV1 = MusicRuntime.ResidentGraphTransitionResultV1;
+
+/// Compile-time disabled outside the independent graph Live diagnostic executable.
+pub const GraphLiveDiagnostic = @import("graph_live_diagnostic.zig");

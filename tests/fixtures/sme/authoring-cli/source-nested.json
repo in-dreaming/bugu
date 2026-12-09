@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "command": "validate",
+  "success": false,
+  "project_id": null,
+  "project_hash": null,
+  "diagnostics": [
+    {
+      "code": "source.InvalidFieldType",
+      "severity": "error",
+      "file": "project.toml",
+      "line": 18,
+      "column": 41,
+      "location_kind": "field",
+      "table": "tempo_meters",
+      "record_index": 0,
+      "object_id": null,
+      "field": "groups.count",
+      "message_key": "source.invalid_field_type",
+      "args": {}
+    }
+  ],
+  "outputs": []
+}

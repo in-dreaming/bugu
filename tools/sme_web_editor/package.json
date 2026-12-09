@@ -1,0 +1,15 @@
+{
+  "name": "bugu-local-scene-editor",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.3.0"
+  },
+  "scripts": {
+    "build": "node build-web.mjs",
+    "dev": "node --max-old-space-size=512 start.mjs launch.json",
+    "test": "node --test tests/*.test.mjs",
+    "workspace": "node --max-old-space-size=512 workspace.mjs"
+  }
+}

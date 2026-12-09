@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "command": "validate",
+  "success": false,
+  "project_id": null,
+  "project_hash": null,
+  "diagnostics": [
+    {
+      "code": "source.InvalidSource",
+      "severity": "error",
+      "file": "project.toml",
+      "line": 15,
+      "column": 5,
+      "location_kind": "field",
+      "table": "author_metadata",
+      "record_index": 0,
+      "object_id": null,
+      "field": "value",
+      "message_key": "source.invalid_source",
+      "args": {}
+    }
+  ],
+  "outputs": []
+}
