@@ -1,0 +1,37 @@
+{
+  "budget_bytes": 131072,
+  "compiler_bank_budget_bytes": 16777216,
+  "compiler_blob_budget_bytes": 8388608,
+  "files": [
+    {
+      "bytes": 12032,
+      "path": "examples/sme/stream-direct-v1/project.toml",
+      "sha256": "b65235b0655699d8db5803b801f1bbcd21e0d88fd205921c5df646047b15b00c"
+    },
+    {
+      "bytes": 15373,
+      "path": "examples/sme/stream-direct-v1/materialize.py",
+      "sha256": "97cc8d017315fe54a795563631613784882a1464717b5aa72ea5c8dc2749cb36"
+    },
+    {
+      "bytes": 10351,
+      "path": "examples/sme/stream-direct-v1/test_source.py",
+      "sha256": "0dc4b550a1c58ec895b7eae819ef262d30bff9c8a2851821b423317b5024cbd0"
+    },
+    {
+      "bytes": 5828,
+      "path": "examples/sme/stream-direct-v1/README.md",
+      "sha256": "5168f2f58626b6b23caed8c015b622a9dc43ececb72c061b1d332a6179f64060"
+    }
+  ],
+  "foundation_manifest_sha256": "10103fb41f57a9a77725ad40203b2dab39eac89d9266cff3498df9517b623914",
+  "manifest_self_hash_excluded": true,
+  "package_bytes": 45091,
+  "profile_description": "Lantern Circuit stream-direct-v1: 48000 Hz mono; authored streaming; resident cap 8388608; bank cap 16777216; blob cap 8388608; chunk cap 262144; table cap 4096",
+  "schema": "bugu.sme.stream-direct-source-package/v1",
+  "scope": "source-only-author-project-and-materializer; no compiler/runtime qualification",
+  "single_audio_budget_bytes": 768044,
+  "source_audio_budget_bytes": 13631488,
+  "source_audio_total_bytes": 12768836,
+  "staged_project_budget_bytes": 14680064
+}

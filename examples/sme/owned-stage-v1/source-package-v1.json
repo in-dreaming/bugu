@@ -30,7 +30,7 @@
   "original_generator_audio_budget_bytes": 13631488,
   "original_generator_audio_count": 19,
   "original_generator_audio_total_bytes": 12768836,
-  "package_bytes": 58197,
+  "package_bytes": 58198,
   "pinned_dependencies": [
     {
       "bytes": 15373,
@@ -88,9 +88,9 @@
       "sha256": "790a3f291d746c844dc28040cc63bc3f71233bc3190d255458ae5134b31ff862"
     },
     {
-      "bytes": 39756,
+      "bytes": 46677,
       "path": "tools/sme_compiler/media_pipeline.zig",
-      "sha256": "cf96275c6202aa12b2df301a6a7332deb458f186ce62c540ee7de92ca86c7aea"
+      "sha256": "9dcafaefbba4ad5afd8735d5b0c119c96ad4ce69ced11654f326f7a562a74c57"
     },
     {
       "bytes": 42876,
@@ -108,9 +108,9 @@
       "sha256": "4cd2676c65ef68387f52e71f75c2c89f47e0bddaaf1fba5905a241d4c7ba53d1"
     },
     {
-      "bytes": 8691,
+      "bytes": 12500,
       "path": "tools/sme_authoring/core/pipeline.zig",
-      "sha256": "a79a7ca3d11e2a8897ae59abdd849872ad189c279eefb4993ce4dcba4159103b"
+      "sha256": "9b6829f576b329892a088cabe9e74aafd2656916f75d1dc9e5a28714cb06a9db"
     },
     {
       "bytes": 5756,

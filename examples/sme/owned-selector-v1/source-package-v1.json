@@ -40,9 +40,9 @@
       "sha256": "e2fbb79f033a33b73dcd8eaaa950bd8a804dfe5aab0721a8dc930d32d9f708b8"
     },
     {
-      "bytes": 8309,
+      "bytes": 8310,
       "path": "examples/sme/owned-stage-v1/source-package-v1.json",
-      "sha256": "585b1534a6272ead14de0d6a719594ae24647f393851768b12b9c65b5899ddcd"
+      "sha256": "04171e13144487aa15bb07e3e560f5aef3627d17d0baaa24c89f431d1052d7ce"
     },
     {
       "bytes": 12595,
