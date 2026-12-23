@@ -76,6 +76,9 @@ pub const Host = struct {
     bank: ?music.MusicBankRefV1 = null,
     receipts: [64]f.Receipt = undefined,
     receipt_count: usize = 0,
+    mixed_fill: bool = false,
+    phase_receipts: [64]music.PhaseReceipt = undefined,
+    phase_count: usize = 0,
     pub fn create(opt_in: bool) !*Host {
         return createVariant(opt_in, .valid);
     }
@@ -189,7 +192,7 @@ pub const Host = struct {
             .sidechain_v1 => try f.Session.createSceneStingerSidechainV1(a, f.config, admission, overlay orelse return error.InvalidFixtureGraph, bindings, sidechain),
         };
         retain = true;
-        self.* = .{ .bytes = bytes, .pcm = pcm, .session = session, .worker = .{ .session = session, .call_budget = .scene_cycle }, .actual = actual, .provider = undefined, .scene_count = @min(spec.counts.len, 8), .initial_state = f.graphState(spec.initial) };
+        self.* = .{ .bytes = bytes, .pcm = pcm, .session = session, .worker = .{ .session = session, .call_budget = .scene_cycle }, .actual = actual, .provider = undefined, .scene_count = @min(spec.counts.len, 8), .initial_state = f.graphState(spec.initial), .mixed_fill = profile == .rolling_fill_sidechain_v1 };
         for (spec.counts[0..self.scene_count], 0..) |count, i| {
             self.layer_counts[i] = count;
             self.scene_states[i] = f.graphState(i);
@@ -236,6 +239,11 @@ pub const Host = struct {
             self.receipts[self.receipt_count] = receipt;
             self.receipt_count += 1;
         }
+        if (self.mixed_fill) while (try self.session.pollMixedFillPhaseReceipt()) |phase| {
+            if (self.phase_count == self.phase_receipts.len) return error.FixedPhaseReceiptBudgetExceeded;
+            self.phase_receipts[self.phase_count] = phase;
+            self.phase_count += 1;
+        };
         while (try self.session.pollCompletion()) |_| {}
     }
     pub fn tick(self: *Host) !void {

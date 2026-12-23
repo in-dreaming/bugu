@@ -68,3 +68,71 @@ test "valid continuous return Fill cannot silently pass as zero-step scene sidec
     }
     return error.FillAdmissionDidNotTerminate;
 }
+
+test "mixed rolling fill Stop cancels only the unexecuted prefix or suffix and never commits a stale target" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const edges = [_]f.GraphEdge{ .{ .from = 0, .to = 1 }, .{ .from = 1, .to = 0 } };
+    const shape: f.GraphSpec = .{ .counts = &.{ 4, 4 }, .edges = &edges, .constant_bpm = 120, .rolling_fill_edge = 1 };
+    const bytes = try f.buildGraph(shape);
+    defer f.a.free(bytes);
+    const accent = [_]f32{0.4};
+    for ([_]bool{ false, true }) |during_fill| {
+        const host = try Host.createGraphRollingFillSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{});
+        var done = false;
+        defer if (!done) host.cleanup();
+        try host.load();
+        const reference = host.bank.?;
+        const start = (try host.start()).effective_frame;
+        _ = try host.settled();
+        try host.renderTo(start + 16000);
+        const battle = try host.wait(try host.session.requestSceneState(reference, f.graphState(1)));
+        try t.expect(battle == .executed);
+        const combat = battle.executed.effective_frame;
+        _ = try host.settled();
+        try host.renderTo(combat + 48000);
+        const return_ticket = try host.session.requestSceneState(reference, f.graphState(0));
+        // snapshot.pending includes accepted-but-not-prepared requests. Wait
+        // for the real published schedule owner, not just the ingress ticket.
+        for (0..64) |_| {
+            if ((try host.session.shutdownStatus()).pending_plans != 0) break;
+            try host.step();
+        } else return error.NoPublishedFillPlan;
+        const bridge = combat + 96000;
+        try t.expect(host.frames < bridge);
+        if (during_fill) try host.renderTo(bridge + 16000);
+        const before_stop = host.phase_count;
+        const stop = try host.session.stop(reference);
+        try t.expect((try host.wait(stop)) == .executed);
+        const cancelled = (try host.pair(return_ticket)) orelse return error.MissingCancelledReturn;
+        try t.expect(cancelled == .rejected or cancelled == .cancelled_before_entry);
+        if (cancelled == .rejected) try t.expectEqual(f.music.MusicRuntimeFailureV1.cancelled, cancelled.rejected);
+        try host.stopped();
+        try host.renderTo(bridge + 96000 + 1024);
+        const final = try host.session.sceneProgress(reference);
+        try t.expectEqual(f.graphState(1), final.state);
+        try t.expectEqual(@as(u32, 0), final.window_count);
+        // Look for actual cancelled phases on a common plan; during-fill has
+        // one earlier executed entry and an unexecuted target suffix.
+        var cut_plan: ?f.music.PhaseReceipt = null;
+        var cancelled_count: usize = 0;
+        for (host.phase_receipts[before_stop..host.phase_count]) |phase| {
+            if (phase.outcome != .cancelled) continue;
+            if (cut_plan) |prior| try t.expectEqual(prior.token.plan_id, phase.token.plan_id) else cut_plan = phase;
+            cancelled_count += 1;
+        }
+        try t.expectEqual(@as(usize, if (during_fill) 1 else 2), cancelled_count);
+        const cancelled_plan = cut_plan.?.token.plan_id;
+        var executed_count: usize = 0;
+        for (host.phase_receipts[0..before_stop]) |phase| if (phase.token.plan_id == cancelled_plan and phase.outcome == .executed) {
+            try t.expectEqual(bridge, phase.effective_frame);
+            executed_count += 1;
+        };
+        try t.expectEqual(@as(usize, if (during_fill) 1 else 0), executed_count);
+        // After all stop ramps and the original target time, real PCM is zero.
+        for (host.pcm[(bridge + 96000) * 2 .. host.frames * 2]) |sample| try t.expectEqual(@as(f32, 0), sample);
+        std.debug.print("mixed-fill stop during={} actual-executed={d} cancelled={d} old-target={d} windows=0\n", .{ during_fill, executed_count, cancelled_count, bridge + 96000 });
+        try host.finish();
+        done = true;
+    }
+}

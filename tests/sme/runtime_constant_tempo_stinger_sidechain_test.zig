@@ -472,6 +472,16 @@ test "explicit mixed rolling return Fill, direct fade and audible Stinger sidech
         try t.expect(result == .executed);
         const target = result.executed.effective_frame;
         try t.expectEqual(bridge + 96000, target);
+        const target_token = result.executed.token;
+        var actual_hops: usize = 0;
+        for (host.phase_receipts[0..host.phase_count]) |phase| {
+            if (phase.token.plan_id != target_token.plan_id) continue;
+            try t.expectEqual(.executed, phase.outcome);
+            try t.expectEqual(@as(u64, if (actual_hops == 0) bridge else target), phase.effective_frame);
+            try t.expectEqual(@as(u64, actual_hops + 1), @as(u64, phase.token.phase_id.value()));
+            actual_hops += 1;
+        }
+        try t.expectEqual(@as(usize, 2), actual_hops);
         try t.expectEqual(f.graphState(0), (try host.settled()).state);
         const life = try waitOverlay(host, host.overlay_ticket.?);
         try t.expect(life.preparation_failure == null and life.physical_drained);

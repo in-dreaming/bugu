@@ -15754,6 +15754,15 @@ pub const OwnedStreamStageSessionV1 = opaque {
         defer entry.leave();
         try (try entry.owned.liveMusic()).unloadBank(reference);
     }
+    /// Actual Render-acquired phase outcomes for the mixed hard-cut profile.
+    /// The ticket terminal stays independent; polling does not mutate a plan.
+    pub fn pollMixedFillPhaseReceipt(self: *OwnedStreamStageSessionV1) !?api.PhaseReceipt {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        if (owner.config_v1.crossfade.hard_cut_fill_transition == null) return error.UnsupportedCapability;
+        return owner.pollPhaseReceiptV1();
+    }
     pub fn pollReceipt(self: *OwnedStreamStageSessionV1) !?v1.ReceiptV1 {
         const entry = try self.storage().enter(.control);
         defer entry.leave();
