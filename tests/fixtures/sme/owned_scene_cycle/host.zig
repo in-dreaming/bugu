@@ -11,6 +11,7 @@ pub const Provider = struct {
     inner: h.Provider,
     target_last: ?u64 = null,
     fail_target_once: bool = false,
+    fail_sound_once: ?u64 = null,
     failures: usize = 0,
     opened: usize = 0,
     source_tokens: [16]u64 = @splat(0),
@@ -35,11 +36,14 @@ pub const Provider = struct {
     }
     fn read(raw: *anyopaque, binding: Token, source: u64, offset: u64, bytes: []u8) V2.Error!void {
         const self: *Provider = @ptrCast(@alignCast(raw));
+        var fail_sound = false;
         for (self.source_tokens[0..self.opened], 0..) |token, index| {
-            if (token == source) self.reads_by_source[index] += 1;
+            if (token != source) continue;
+            self.reads_by_source[index] += 1;
+            if (self.fail_sound_once == self.source_ids[index]) fail_sound = true;
         }
-        if (self.fail_target_once and self.target_last == source) {
-            self.fail_target_once = false;
+        if (fail_sound or (self.fail_target_once and self.target_last == source)) {
+            if (fail_sound) self.fail_sound_once = null else self.fail_target_once = false;
             self.failures += 1;
             self.inner.event(.read, binding, source, error.SourceReadFailed);
             return error.SourceReadFailed;
@@ -344,6 +348,7 @@ pub const Host = struct {
         // before cleanup observes plain Worker-owned provider fields.
         if (self.worker.thread != null and self.worker.request.load(.acquire) != self.worker.completed.load(.acquire)) _ = try self.worker.finishOne(self.worker.request.load(.acquire));
         self.provider.fail_target_once = false;
+        self.provider.fail_sound_once = null;
         self.session.beginShutdown() catch |err| switch (err) {
             error.DrainPending, error.CommandQueueFull => {},
             else => return err,

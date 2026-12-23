@@ -532,3 +532,176 @@ fn mixedFill(independent: bool) !void {
         try finish(host, &done);
     }
 }
+
+test "independent rolling bridge fault preserves executed prefix and blocks stale target with late Control collection" {
+    try f.beginBudget();
+    defer f.endBudget();
+    var shape = spec(120);
+    shape.rolling_fill_edge = 1;
+    shape.independent_bridge = true;
+    shape.counts = &.{ 4, 4, 4 };
+    const bytes = try f.buildGraph(shape);
+    defer f.a.free(bytes);
+    const accent: [48000]f32 = @splat(0.4);
+    const FaultMode = enum { withheld_after_entry, failed_read, withheld_before_entry };
+    for (std.enums.values(FaultMode)) |mode| {
+        const fail_read = mode == .failed_read;
+        const late_entry = mode == .withheld_before_entry;
+        const host = try Host.createGraphRollingFillSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{});
+        var done = false;
+        defer if (!done) host.cleanup();
+        try host.load();
+        const reference = host.bank.?;
+        const start = (try host.start()).effective_frame;
+        _ = try host.settled();
+        try host.renderTo(start + 16000);
+        const combat = (try host.wait(try host.session.requestSceneState(reference, f.graphState(1)))).executed.effective_frame;
+        _ = try host.settled();
+        try host.renderTo(combat + 66000);
+        var room: RoomClear = .{};
+        const returned = (try room.onClear(host)) orelse return error.ClearNotAdmitted;
+        const bridge = combat + 96000;
+        const target = bridge + 96000;
+        try host.renderTo(if (late_entry) bridge - 512 else bridge + 8256);
+        if (late_entry) {
+            try t.expect(host.frames < bridge);
+            try t.expect((try host.session.shutdownStatus()).pending_plans != 0);
+        } else {
+            const entered = host.phase_receipts[host.phase_count - 1];
+            try t.expectEqual(.executed, entered.outcome);
+            try t.expectEqual(bridge, entered.effective_frame);
+            try t.expectEqual(f.graphSegment(2).value(), (try host.session.sceneProgress(reference)).segment);
+        }
+        try t.expect((try host.pair(returned)) == null);
+        if (fail_read) {
+            host.provider.fail_sound_once = try @import("sme-bank").schema.music.hashName("scene-sound-11");
+            for (0..64) |_| {
+                host.step() catch |err| if (err != error.SourceReadFailed) return err;
+                if (host.provider.failures != 0) break;
+            } else return error.NoActualBridgeReadFailure;
+            try t.expectEqual(@as(usize, 1), host.provider.failures);
+        }
+        const calls = host.worker.calls;
+        const begin = host.frames;
+        try t.expect(begin < bridge + 24000);
+        // Deliberately withhold both Worker and Control; the already-published
+        // successor must be rejected by Render even before Control can cancel.
+        while (host.frames < target + 1024) {
+            try host.session.renderInto(host.pcm[host.frames * 2 ..][0..512], 256);
+            host.frames += 256;
+            host.quanta += 1;
+        }
+        try t.expectEqual(calls, host.worker.calls);
+        for (host.pcm[target * 2 .. host.frames * 2]) |sample| try t.expectEqual(@as(f32, 0), sample);
+        host.tick() catch |err| if (err != error.SourceReadFailed) return err;
+        const result = try host.wait(returned);
+        try t.expect(result == .rejected);
+        try host.stopped();
+        const snapshot = try host.session.snapshot();
+        try t.expectEqual(@as(u64, 1), snapshot.stream_fault_count);
+        const fault = snapshot.stream_fault orelse return error.MissingActualFault;
+        try t.expectEqual(f.graphSegment(2), fault.segment);
+        try t.expect(fault.boundary_frame > bridge and fault.boundary_frame < target);
+        if (!late_entry) try t.expect(fault.boundary_frame > bridge + 8192);
+        try t.expectEqual(f.graphState(1), snapshot.committed_state);
+        const current = try host.session.sceneProgress(reference);
+        try t.expectEqual(@as(u32, 0), current.window_count);
+        const planned = for (host.phase_receipts[0..host.phase_count]) |phase| {
+            if (phase.outcome == .executed and phase.effective_frame == bridge) break phase;
+        } else return error.MissingActualBridgeEntry;
+        var executed: usize = 0;
+        var cancelled: usize = 0;
+        for (host.phase_receipts[0..host.phase_count]) |phase| {
+            if (phase.token.plan_id != planned.token.plan_id) continue;
+            switch (phase.outcome) {
+                .executed => {
+                    try t.expectEqual(bridge, phase.effective_frame);
+                    executed += 1;
+                },
+                .cancelled => cancelled += 1,
+            }
+        }
+        try t.expectEqual(@as(usize, 1), executed);
+        try t.expectEqual(@as(usize, 1), cancelled);
+        if (!fail_read) {
+            // The independently scheduled resident accent is still audible
+            // after music starves; after its natural terminal all PCM is zero.
+            const accent_end = combat + 120000;
+            try t.expect(fault.boundary_frame + 512 < accent_end);
+            const add: f32 = 0.4 * @sqrt(@as(f32, 0.5));
+            for (host.pcm[(fault.boundary_frame + 512) * 2 .. accent_end * 2]) |sample| try t.expectApproxEqAbs(add, sample, 0.00006);
+            for (host.pcm[accent_end * 2 .. target * 2]) |sample| try t.expectEqual(@as(f32, 0), sample);
+        }
+        std.debug.print("bridge late failure mode={s} provider_failures={d} bridge={d} fault={d} old_target={d} executed={d} cancelled={d} windows=0\n", .{ @tagName(mode), host.provider.failures, bridge, fault.boundary_frame, target, executed, cancelled });
+        try finish(host, &done);
+    }
+}
+
+test "music Stop during independent bridge also stops active Stinger before terminal acknowledgement" {
+    try f.beginBudget();
+    defer f.endBudget();
+    var shape = spec(120);
+    shape.rolling_fill_edge = 1;
+    shape.independent_bridge = true;
+    shape.counts = &.{ 4, 4, 4 };
+    const accent: [48000]f32 = @splat(0.4);
+    const host = try Host.createGraphRollingFillSidechainBytes(try f.buildGraph(shape), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{});
+    var done = false;
+    defer if (!done) host.cleanup();
+    try host.load();
+    const reference = host.bank.?;
+    const start = (try host.start()).effective_frame;
+    _ = try host.settled();
+    try host.renderTo(start + 16000);
+    const combat = (try host.wait(try host.session.requestSceneState(reference, f.graphState(1)))).executed.effective_frame;
+    _ = try host.settled();
+    try host.renderTo(combat + 66000);
+    var room: RoomClear = .{};
+    const returned = (try room.onClear(host)) orelse return error.ClearNotAdmitted;
+    const bridge = combat + 96000;
+    const target = bridge + 96000;
+    try host.renderTo(bridge + 4096);
+    const overlay = host.overlay_ticket.?;
+    const active = try host.session.overlayLifetime(overlay);
+    try t.expect(active.start_phase != null and active.terminal == null and !active.physical_drained);
+    const entered = host.phase_receipts[host.phase_count - 1];
+    try t.expectEqual(.executed, entered.outcome);
+    try t.expectEqual(bridge, entered.effective_frame);
+    const stop = try host.session.stop(reference);
+    const stopped = try host.wait(stop);
+    try t.expect(stopped == .executed);
+    // The facade's music stop may not acknowledge while the actual active
+    // resident overlay still owns its group or scheduled plan.
+    const drained = try host.session.overlayLifetime(overlay);
+    try t.expect(drained.physical_drained and drained.terminal != null);
+    try t.expectEqual(.stopped, drained.terminal.?.reason);
+    try t.expect(drained.terminal.?.boundary_frame < active.start_phase.?.effective_frame + accent.len);
+    const terminal = (try host.pair(returned)) orelse return error.MissingCancelledReturn;
+    try t.expect(terminal == .rejected or terminal == .cancelled_before_entry);
+    if (terminal == .rejected) try t.expectEqual(f.music.MusicRuntimeFailureV1.cancelled, terminal.rejected);
+    try ack(host, overlay);
+    try host.stopped();
+    const silent_from = host.frames;
+    try host.renderTo(target + 1024);
+    for (host.pcm[silent_from * 2 .. host.frames * 2]) |sample| try t.expectEqual(@as(f32, 0), sample);
+    const snapshot = try host.session.snapshot();
+    try t.expectEqual(f.graphState(1), snapshot.committed_state);
+    try t.expectEqual(@as(u64, 0), snapshot.stream_fault_count);
+    try t.expectEqual(@as(u32, 0), (try host.session.sceneProgress(reference)).window_count);
+    var executed: usize = 0;
+    var cancelled: usize = 0;
+    for (host.phase_receipts[0..host.phase_count]) |phase| {
+        if (phase.token.plan_id != entered.token.plan_id) continue;
+        switch (phase.outcome) {
+            .executed => {
+                try t.expectEqual(bridge, phase.effective_frame);
+                executed += 1;
+            },
+            .cancelled => cancelled += 1,
+        }
+    }
+    try t.expectEqual(@as(usize, 1), executed);
+    try t.expectEqual(@as(usize, 1), cancelled);
+    std.debug.print("bridge active overlay Stop bridge={d} stop={d} overlay_end={d} natural_end={d} silence={d} old_target={d}\n", .{ bridge, stopped.executed.effective_frame, drained.terminal.?.boundary_frame, active.start_phase.?.effective_frame + accent.len, silent_from, target });
+    try finish(host, &done);
+}
