@@ -19,11 +19,18 @@ pub const ConfigV1 = struct {
     /// Separate bounded mixed scene profile: one rolling hard-cut fill edge.
     /// This edge is not a crossfade binding.
     hard_cut_fill_transition: ?u64 = null,
+    /// One short full-span, two-hop linear Fill. Separate from direct curves.
+    continuous_fill_transition: ?u64 = null,
+
+    pub fn fillTransition(self: ConfigV1) ?u64 {
+        return self.hard_cut_fill_transition orelse self.continuous_fill_transition;
+    }
 
     pub fn validate(self: ConfigV1) !void {
         if (self.version != 1) return error.UnsupportedVersion;
         if (self.bindings.len > max_bindings) return error.ResourceLimitExceeded;
-        if (self.hard_cut_fill_transition) |id| {
+        if (self.hard_cut_fill_transition != null and self.continuous_fill_transition != null) return error.InvalidBinding;
+        if (self.fillTransition()) |id| {
             if (id == 0 or self.bindings.len == 0 or self.curveFor(id) != null) return error.InvalidBinding;
         }
         for (self.bindings, 0..) |binding, i| {
@@ -89,10 +96,21 @@ pub const ConfigV1 = struct {
             if (path.fill != rule.fill or path.handoff != .hard_cut or fill.steps.first != 0 or fill.steps.count != 1 or
                 tables.fill_steps[0].overlap_frames != 0) return error.UnsupportedCapability;
         }
+        if (self.continuous_fill_transition) |id| {
+            const rule = for (tables.transitions) |row| {
+                if (row.key.id == id) break row;
+            } else return error.InvalidBinding;
+            if (rule.fade_ticks == 0 or rule.overlap_frames == 0 or rule.fill == none or rule.fill >= tables.fills.len or
+                rule.paths.count != 1 or rule.paths.first >= tables.transition_paths.len or tables.fills.len != 1 or tables.fill_steps.len != 1) return error.UnsupportedCapability;
+            const path = tables.transition_paths[rule.paths.first];
+            const fill = tables.fills[rule.fill];
+            if (path.fill != rule.fill or path.handoff != .continuous or fill.steps.first != 0 or fill.steps.count != 1 or
+                tables.fill_steps[0].overlap_frames == 0) return error.UnsupportedCapability;
+        }
         // Empty config preserves rejection of nonzero fades/overlap. A partial
         // list cannot silently choose an algorithm for another authored rule.
         for (tables.transitions) |rule| {
-            if ((rule.fade_ticks != 0 or rule.overlap_frames != 0) and self.curveFor(rule.key.id) == null)
+            if ((rule.fade_ticks != 0 or rule.overlap_frames != 0) and self.curveFor(rule.key.id) == null and self.continuous_fill_transition != rule.key.id)
                 return error.UnsupportedCapability;
         }
     }
@@ -111,7 +129,7 @@ pub const OwnedConfig = struct {
             &.{}
         else
             try allocator.dupe(BindingV1, value.bindings);
-        return .{ .allocator = allocator, .value = .{ .version = value.version, .bindings = bindings, .hard_cut_fill_transition = value.hard_cut_fill_transition } };
+        return .{ .allocator = allocator, .value = .{ .version = value.version, .bindings = bindings, .hard_cut_fill_transition = value.hard_cut_fill_transition, .continuous_fill_transition = value.continuous_fill_transition } };
     }
 
     pub fn deinit(self: *OwnedConfig) void {

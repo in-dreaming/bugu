@@ -140,6 +140,7 @@ const StateRecordingGate = enum(u8) { disabled, direct, fill };
 // musical phase facts; group/schedule credits remain the physical authority.
 const TransitionExecution = struct {
     crossfade: ?crossfade_projection.Projection = null,
+    continuous_fill: bool = false,
     cursor: planner.PlanCursor,
     solver_owned: bool = true,
     scheduler_prefix_offset: u16 = 0,
@@ -1611,6 +1612,7 @@ pub const MusicRuntime = struct {
             };
             if (admission.voice.max_real_voices < 8 or admission.voice.max_groups < 2 or rt.streaming.release_profile.max_streams < 8) return error.VoiceBudgetExceeded;
         } else if (config.crossfade.bindings.len != 0) return error.UnsupportedCapability;
+        if (config.crossfade.continuous_fill_transition != null and (!scene_graph_v3 or constant_bpm != 120 or config.streamed_fill_mode != .full_span or admission.voice.max_real_voices < 13 or admission.voice.max_groups < 4)) return error.UnsupportedCapability;
         if (config.crossfade.hard_cut_fill_transition != null and (!scene_graph_v3 or constant_bpm != 120 or config.streamed_fill_mode != .rolling_high_watermark or admission.voice.max_real_voices < 13 or admission.voice.max_groups < 4)) return error.UnsupportedCapability;
         if (config.kind != .offline or config.control_driver != .integrated or config.streaming_reservation != .release_profile or config.snapshot_profile != .resident_v1 or config.policy_support != .disabled or (config.streamed_fill_mode != .full_span and config.crossfade.hard_cut_fill_transition == null) or config.layer_gain.bindings.len != 0 or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
         if (control.voice_admission == null or !std.meta.eql(control.voice_admission.?, admission) or control.voice_context_id != config.context) return error.ProfileMismatch;
@@ -1885,21 +1887,24 @@ pub const MusicRuntime = struct {
         const n = t.states.len;
         const edges = t.transitions.len;
         const cut_id = self.config_v1.crossfade.hard_cut_fill_transition;
-        if (cut_id != null and (bpm != 120 or authored != null or fixed_meter or self.scene_sidechain == null or t.fill_steps.len != 1)) return error.UnsupportedCapability;
+        const continuous_id = self.config_v1.crossfade.continuous_fill_transition;
+        const fill_id = self.config_v1.crossfade.fillTransition();
+        if (fill_id != null and (bpm != 120 or authored != null or fixed_meter or self.scene_sidechain == null or t.fill_steps.len != 1)) return error.UnsupportedCapability;
         // The one declared Fill may own one non-state segment. No other
         // unselected segment enters this bounded profile.
         const segment_count = t.segments.len;
-        const independent_bridge = cut_id != null and segment_count == n + 1;
+        const independent_bridge = fill_id != null and segment_count == n + 1;
+        if (continuous_id != null and !independent_bridge) return error.UnsupportedCapability;
         if (n < 2 or n > 8 or edges < 1 or edges > 8 or value.sources.len != 16 or t.sounds.len != 16 or
             (segment_count > 8 or (segment_count != n and !independent_bridge)) or t.selectors.len != n or t.candidates.len != n or t.cues.len != segment_count * 2 or
-            t.transition_paths.len != edges or self.config_v1.crossfade.bindings.len + @intFromBool(cut_id != null) != edges or
+            t.transition_paths.len != edges or self.config_v1.crossfade.bindings.len + @intFromBool(fill_id != null) != edges or
             t.layers.len < segment_count or t.layers.len > 16 or t.themes.len != 1 or t.buses.len != 1 or
             t.platforms.len != 1 or t.tempos.len != 1 or (authored == null and t.tempo_spans.len != 1) or t.fills.len != 1) return error.UnsupportedCapability;
         inline for (std.meta.fields(s.Tables)) |field| {
             const table: s.Table = @field(s.Table, field.name);
             switch (table) {
                 .strings, .string_data, .sounds, .states, .themes, .segments, .selectors, .candidates, .layers, .transitions, .transition_paths, .tempos, .tempo_spans, .beats, .bars, .anchors, .beat_groups, .tempo_meters, .tempo_queries, .tempo_tick_frames, .cues, .fills, .buses, .platforms, .codecs, .chunks, .seeks, .import_policies, .import_reports, .quality_reports, .remaps, .blob => {},
-                .fill_steps => if (cut_id == null and t.fill_steps.len != 0) return error.UnsupportedCapability,
+                .fill_steps => if (fill_id == null and t.fill_steps.len != 0) return error.UnsupportedCapability,
                 else => if (@field(t, field.name).len != 0) return error.UnsupportedCapability,
             }
         }
@@ -1999,14 +2004,16 @@ pub const MusicRuntime = struct {
                     },
                     .exit => {
                         const timed = self.owned_stream_stages.?.cue_exit_timing;
-                        const tail: u32 = if (cut_id != null and (t.fills[0].source_exit == qi or bridge_segment == si)) 0 else 6000;
+                        const tail: u32 = if (cut_id != null and (t.fills[0].source_exit == qi or bridge_segment == si)) 0 else if (continuous_id != null and t.fills[0].source_exit == qi) 2000 else if (continuous_id != null and bridge_segment == si) 1500 else 6000;
+                        const short_bridge = continuous_id != null and bridge_segment == si;
                         if (authored) |facts| {
                             const map = try clock.Map.init(t, 0, &.{}, t.platforms[0]);
                             if (exit != null or cue.tick <= facts.final_region_start_tick or cue.tick >= facts.loop_ticks or
                                 !std.meta.eql(cue, s.Cue{ .key = cue.key, .segment = si, .kind = .exit, .tick = cue.tick, .frame = try map.frameAtTick(cue.tick), .tail_frames = 6000 })) return error.UnsupportedCapability;
                         } else {
                             if (timed and (cue.tick < 2880 or cue.tick > 4608)) return error.UnsupportedCapability;
-                            if (exit != null or !std.meta.eql(cue, s.Cue{ .key = cue.key, .segment = si, .kind = .exit, .tick = if (timed) cue.tick else bar_ticks, .frame = if (timed) cue.tick * 25 else bar_frames, .tail_frames = tail })) return error.UnsupportedCapability;
+                            if (short_bridge and (cue.tick < 1 or cue.tick > 226)) return error.UnsupportedCapability;
+                            if (exit != null or !std.meta.eql(cue, s.Cue{ .key = cue.key, .segment = si, .kind = .exit, .tick = if (timed or short_bridge) cue.tick else bar_ticks, .frame = if (timed or short_bridge) cue.tick * 25 else bar_frames, .tail_frames = tail })) return error.UnsupportedCapability;
                         }
                         exit = @intCast(qi);
                     },
@@ -2023,8 +2030,8 @@ pub const MusicRuntime = struct {
         for (layers[0..t.layers.len]) |owned| if (!owned) return error.UnsupportedCapability;
         if (t.themes[0].initial_segment != state_segments[initial]) return error.UnsupportedCapability;
         const sentinel = t.fills[0];
-        if (sentinel.steps.first != 0 or sentinel.steps.count != @intFromBool(cut_id != null) or sentinel.target_entry != state_entries[initial]) return error.UnsupportedCapability;
-        if (cut_id == null and sentinel.key.id != (s.music.hashName("unused-zero-step") catch unreachable)) return error.UnsupportedCapability;
+        if (sentinel.steps.first != 0 or sentinel.steps.count != @intFromBool(fill_id != null) or sentinel.target_entry != state_entries[initial]) return error.UnsupportedCapability;
+        if (fill_id == null and sentinel.key.id != (s.music.hashName("unused-zero-step") catch unreachable)) return error.UnsupportedCapability;
         var real_exit = false;
         for (state_exits[0..n]) |exit| if (exit == sentinel.source_exit) {
             real_exit = true;
@@ -2035,23 +2042,26 @@ pub const MusicRuntime = struct {
         var reachable: [8]bool = @splat(false);
         reachable[initial] = true;
         for (t.transitions, 0..) |rule, index| {
-            const is_cut = cut_id != null and rule.key.id == cut_id.?;
+            const is_cut = cut_id == rule.key.id;
+            const is_continuous = continuous_id == rule.key.id;
+            const has_fill = is_cut or is_continuous;
             if (rule.key.id == 0 or rule.from >= n or rule.to >= n or rule.from == rule.to or
                 rule.paths.count != 1 or rule.paths.first >= edges or paths[rule.paths.first] or
-                (if (is_cut) self.config_v1.crossfade.curveFor(rule.key.id) != null else self.config_v1.crossfade.curveFor(rule.key.id) != .linear)) return error.UnsupportedCapability;
+                (if (has_fill) self.config_v1.crossfade.curveFor(rule.key.id) != null else self.config_v1.crossfade.curveFor(rule.key.id) != .linear)) return error.UnsupportedCapability;
             for (t.transitions[0..index]) |prior| if (prior.key.id == rule.key.id or
                 (prior.from == rule.from and prior.to == rule.to)) return error.UnsupportedCapability;
             if (stages.authored_timing_config) |cfg| try authored_timing.validateExit(t, cfg, state_segments[rule.from], state_exits[rule.from], rule.fade_ticks, rule.overlap_frames);
-            if (!std.meta.eql(rule, s.Transition{ .key = rule.key, .from = rule.from, .to = rule.to, .selector = t.states[rule.to].selector, .source_exit = state_exits[rule.from], .target_entry = state_entries[rule.to], .sync = .authored_exit_cue, .fade_ticks = if (is_cut) 0 else if (authored != null) rule.fade_ticks else fade_ticks, .authored_order = rule.authored_order, .compatibility = 24, .overlap_frames = if (is_cut) 0 else 6000, .fill = if (is_cut) 0 else s.none, .paths = rule.paths })) return error.UnsupportedCapability;
+            if (!std.meta.eql(rule, s.Transition{ .key = rule.key, .from = rule.from, .to = rule.to, .selector = t.states[rule.to].selector, .source_exit = state_exits[rule.from], .target_entry = state_entries[rule.to], .sync = .authored_exit_cue, .fade_ticks = if (is_cut) 0 else if (is_continuous) 80 else if (authored != null) rule.fade_ticks else fade_ticks, .authored_order = rule.authored_order, .compatibility = 24, .overlap_frames = if (is_cut) 0 else if (is_continuous) 2000 else 6000, .fill = if (has_fill) 0 else s.none, .paths = rule.paths })) return error.UnsupportedCapability;
             paths[rule.paths.first] = true;
             const path = t.transition_paths[rule.paths.first];
-            if (!std.meta.eql(path, s.TransitionPath{ .key = path.key, .transition = @intCast(index), .source_exit = state_exits[rule.from], .target_entry = state_entries[rule.to], .fill = if (is_cut) 0 else s.none, .handoff = if (is_cut) .hard_cut else .continuous })) return error.UnsupportedCapability;
-            if (is_cut) {
-                // Exactly one authored one-bar bridge: either the prior
+            if (!std.meta.eql(path, s.TransitionPath{ .key = path.key, .transition = @intCast(index), .source_exit = state_exits[rule.from], .target_entry = state_entries[rule.to], .fill = if (has_fill) 0 else s.none, .handoff = if (is_cut) .hard_cut else .continuous })) return error.UnsupportedCapability;
+            if (has_fill) {
+                // Exactly one authored bridge: either the prior
                 // source-replay shape or one independently owned segment.
                 const si = bridge_segment orelse state_segments[rule.from];
                 if (sentinel.source_exit != path.source_exit or sentinel.target_entry != path.target_entry or
-                    !std.meta.eql(t.fill_steps[0], s.FillStep{ .segment = si, .entry = segment_entries[si], .exit = segment_exits[si] })) return error.UnsupportedCapability;
+                    !std.meta.eql(t.fill_steps[0], s.FillStep{ .segment = si, .entry = segment_entries[si], .exit = segment_exits[si], .overlap_frames = if (is_continuous) 1500 else 0 })) return error.UnsupportedCapability;
+                if (is_continuous) _ = try crossfade_projection.boundedFillLayout(t, rule.key.id, rt.streaming.release_profile.high_frames);
             } else {
                 const layout = try bank.transition_validation.boundedDirectTailLayout(t, path, t.platforms[value.loaded.metadata.profile]);
                 if (layout.crosses_loop or layout.fade_frames != 6000) return error.UnsupportedCapability;
@@ -2878,7 +2888,7 @@ pub const MusicRuntime = struct {
     fn createV1Profile(allocator: std.mem.Allocator, control: *rt.ControlRuntime, renderer: *rt.RuntimeRenderer, config: v1.ConfigV1, profile: rt.streaming.StreamCapacityProfile, envelope: ?v1.PolicyEnvelopeV1, rebind_session: ?*audio.BoundOfflineSession, optional_admission: ?rt.virtual_voice.Admission, stage_envelope: ?ResidentStageEnvelopeV1, graph_envelope: ?ResidentGraphEnvelopeV1, stream_admission: ?OwnedStreamProfile) !*MusicRuntime {
         try config.validate();
         try renderer.validateCanonicalRoute();
-        if (config.crossfade.hard_cut_fill_transition != null and (stream_admission == null or !stream_admission.?.scene_graph_v3 or stream_admission.?.constant_bpm != 120)) return error.UnsupportedCapability;
+        if (config.crossfade.fillTransition() != null and (stream_admission == null or !stream_admission.?.scene_graph_v3 or stream_admission.?.constant_bpm != 120)) return error.UnsupportedCapability;
         if (control.hasBoundOfflineRoute()) {
             if (control.bound_music_history != .never_attached or envelope != null or config.kind != .offline or config.control_driver != .integrated or config.policy_support != .disabled or (if (stream_admission != null) config.streaming_reservation != .release_profile else config.streaming_reservation != .initial_bank_only) or (config.streamed_fill_mode != .full_span and config.crossfade.hard_cut_fill_transition == null) or config.layer_gain.bindings.len != 0 or (config.crossfade.bindings.len != 0 and (stream_admission == null or stream_admission.?.direct_transition == null)) or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
         }
@@ -11315,6 +11325,30 @@ pub const MusicRuntime = struct {
         }
         return true;
     }
+    fn continuousFillWindowsVisible(self: *MusicRuntime, request_id: u64, plan: *const planner.TransitionPlan, projected: crossfade_projection.FillProjection) !bool {
+        const generation = self.generation.?;
+        if (plan.fill_pcm_mode != .full_span or generation.fill_pcm_mode != .full_span) return error.InvalidState;
+        const minimum = generation.loaded.tables.platforms[generation.loaded.metadata.profile].planner_minimum_window_frames;
+        for (projected.phases.slice(), 0..) |phase, index| {
+            const segment = generation.loaded.tables.segments[try find(generation.loaded.tables.segments, phase.segment)];
+            const window = entryWindow(projected.phases.slice(), index);
+            const required = if (index == 0) projected.full_fill_pcm else @min(phase.end_frame - phase.execute_frame, minimum);
+            const visible = @max(required, projected.hops[index].fade_frames);
+            for (generation.loaded.tables.layers[segment.layers.first..][0..segment.layers.count]) |layer| {
+                const reference = for (plan.readiness[0..plan.readiness_count]) |value| {
+                    if (value.layer == layer.key.id and value.segment == window.segment and value.cue == window.cue and value.occurrence == window.occurrence) break value;
+                } else return error.InvalidState;
+                const cursor = try std.math.add(u64, layer.source_start, phase.source_cursor);
+                if (reference.cursor != cursor or reference.required_pcm_frames != required) return error.InvalidState;
+                const source = try generation.sourceForEntry(request_id, window, layer.key.id, cursor);
+                if (!source.ready(cursor, 0)) return false;
+                const consumed = source.ring.consumed.load(.acquire);
+                const produced = source.ring.renderProduced();
+                if (produced < consumed or produced - consumed < visible) return false;
+            }
+        }
+        return true;
+    }
     /// Only the complete Planner result identifies paths that can become ready
     /// at this clock/frontier. Source/target matching alone includes permanently
     /// ineligible cues. A real failed required window makes an awaiting path
@@ -11387,6 +11421,7 @@ pub const MusicRuntime = struct {
         };
         const id = if (self.preparing) |prepared| prepared.plan_id else try self.takePlan();
         const frame = self.control_frame;
+        const continuous = self.config_v1.crossfade.continuous_fill_transition == intent.rule_id;
         const loop_tail = if (self.active_group != null and self.config_v1.crossfade.curveFor(intent.rule_id) != null)
             try generation.crossfadeLoopTailLayout(intent.rule_id)
         else
@@ -11424,6 +11459,8 @@ pub const MusicRuntime = struct {
             defer self.tickHook(.after_stream_readiness);
             const bindings = if (self.preparing.?.cold_candidate) |*candidate| candidate.bindings[0..candidate.binding_count] else if (self.preparing.?.edge_candidate) |*edge|
                 try generation.retainedSceneEdgeBindingsCounted(intent.request_id, intent.rule_id, edge.source_group, self.rendering_segment, edge.target.bindings[0..edge.target.binding_count])
+            else if (self.active_group != null and continuous)
+                try generation.continuousFillEntryBindings(intent.request_id, intent.rule_id, self.active_group.?, self.rendering_segment)
             else if (self.active_group != null and self.config_v1.crossfade.curveFor(intent.rule_id) != null)
                 try generation.linearCrossfadeEntryBindings(intent.request_id, intent.rule_id, self.active_group.?, self.rendering_segment)
             else
@@ -11522,9 +11559,10 @@ pub const MusicRuntime = struct {
         const plan = self.generation.?.scratch_plan.?;
         self.edgeDiagnostic("planned", .{ id, plan.execute_frame, plan.fade_frames, intent.request_id, 0, 0, 0, 0 }, "");
         var projected: ?crossfade_projection.Projection = null;
+        var projected_fill: ?crossfade_projection.FillProjection = null;
         if (plan.fade_frames != 0) {
             const group = self.active_group orelse return error.UnsupportedCapability;
-            const curve = self.config_v1.crossfade.curveFor(plan.rule_id) orelse return error.UnsupportedCapability;
+            const curve = if (continuous) @as(@import("sme-runtime-crossfade-contract").CurveV1, .linear) else self.config_v1.crossfade.curveFor(plan.rule_id) orelse return error.UnsupportedCapability;
             if (loop_tail == null) self.tickHook(.before_crossfade_source_observation);
             const observed = loop_observed orelse (self.musicVoiceObservation(group) catch |err| switch (err) {
                 error.InvalidState => {
@@ -11549,7 +11587,7 @@ pub const MusicRuntime = struct {
             }
             const segment = generation.loaded.tables.segments[try find(generation.loaded.tables.segments, self.rendering_segment)];
             const coordinate = try rt.virtual_voice.predict(observed.cursor, observed.loop_epoch, segment.frames, if (observed.loop) |loop| .{ .start = loop.start, .end = loop.end } else null, plan.execute_frame - observed.frame);
-            projected = try crossfade_projection.project(plan, .{
+            const projection_input: crossfade_projection.Input = .{
                 .binding = .{ .transition_id = plan.rule_id, .curve = curve },
                 .tables = generation.loaded.tables,
                 .bank_build_id = generation.solver.?.bank_build_id,
@@ -11561,11 +11599,18 @@ pub const MusicRuntime = struct {
                 .target_segment = intent.resolved_segment,
                 .source_exit_cursor = coordinate.cursor,
                 .source_loop_epoch = coordinate.loop_epoch,
-            });
-            const tail_ready = loop_tail != null or try generation.linearCrossfadeSourceTailReady(group, self.rendering_segment, generation.transport.transport_epoch, self.active_source_incarnation, observed, projected.?.onset_frame, projected.?.fade_frames);
+            };
+            if (continuous) {
+                projected_fill = try crossfade_projection.projectFill(plan, projection_input, generation.service.?.profile.high_frames);
+            } else {
+                projected = try crossfade_projection.project(plan, projection_input);
+            }
+            const first_onset = if (projected_fill) |value| value.hops[0].entry.execute_frame else projected.?.onset_frame;
+            const first_fade = if (projected_fill) |value| value.hops[0].fade_frames else projected.?.fade_frames;
+            const tail_ready = loop_tail != null or try generation.linearCrossfadeSourceTailReady(group, self.rendering_segment, generation.transport.transport_epoch, self.active_source_incarnation, observed, first_onset, first_fade);
             // Preserve original short-circuit reads: no target query follows a
             // failed source proof. The test counters are observations only.
-            const target_visible = tail_ready and try self.crossfadeTargetVisible(intent.request_id, projected.?);
+            const target_visible = tail_ready and try (if (projected_fill) |value| self.continuousFillWindowsVisible(intent.request_id, plan, value) else self.crossfadeTargetVisible(intent.request_id, projected.?));
             if (!target_visible) {
                 self.edgeDiagnostic("projection_not_ready", .{ id, plan.execute_frame, observed.frame, @intFromBool(tail_ready), @intFromBool(target_visible), 0, 0, 0 }, "");
                 if (@import("builtin").is_test) if (self.scene_edge_driving) {
@@ -11580,9 +11625,9 @@ pub const MusicRuntime = struct {
                 self.recordSceneEdgeProjectionAttempt(4);
             };
         }
-        const execution_phases = if (projected) |value| value.phases else plan.phases;
+        const execution_phases = if (projected_fill) |value| value.phases else if (projected) |value| value.phases else plan.phases;
         if (execution_phases.count == 0 or execution_phases.count > assets.max_resident_fill_steps + 1) return error.UnsupportedCapability;
-        if (projected == null and ready != null and plan.phases.count > 1 and !try self.fillWindowsVisible(intent.request_id, plan)) {
+        if (projected == null and projected_fill == null and ready != null and plan.phases.count > 1 and !try self.fillWindowsVisible(intent.request_id, plan)) {
             // The real Planner consumed this ID even though visibility is not
             // yet sufficient. Preserve its watermark across the next attempt.
             self.preparing.?.plan_id = try self.takePlan();
@@ -11616,7 +11661,7 @@ pub const MusicRuntime = struct {
         const target_token = try plan.targetToken();
         const cursor = try planner.PlanCursor.init(execution_phases);
         const execution = try self.allocator.create(TransitionExecution);
-        execution.* = .{ .cursor = cursor, .crossfade = projected, .source_exit_cue = plan.source_exit_cue, .fill_route = plan.fill_route, .path_id = plan.path_id };
+        execution.* = .{ .cursor = cursor, .crossfade = projected, .continuous_fill = projected_fill != null, .source_exit_cue = plan.source_exit_cue, .fill_route = plan.fill_route, .path_id = plan.path_id };
         execution.referenced_groups[0] = self.active_group;
         errdefer {
             for (execution.groups) |group| if (group) |handle| {
@@ -11637,8 +11682,9 @@ pub const MusicRuntime = struct {
         for (execution_phases.slice(), 0..) |phase, index| {
             if ((phase.kind != .fill_entry and phase.kind != .target_entry) or phase.source_cursor != 0 or
                 (phase.kind == .target_entry) != (index + 1 == execution_phases.count) or
-                (projected == null and source != null and phase.stop_segment != source_segment)) return error.UnsupportedCapability;
+                (projected == null and projected_fill == null and source != null and phase.stop_segment != source_segment)) return error.UnsupportedCapability;
             const segment_index = try find(generation.loaded.tables.segments, phase.segment);
+            const ramp = if (projected_fill) |value| value.hops[index].fade_frames else if (projected) |value| value.fade_frames else 0;
             const window = entryWindow(execution_phases.slice(), index);
             const group = group: {
                 if (cold_start) {
@@ -11678,7 +11724,7 @@ pub const MusicRuntime = struct {
                     if (live_diag.enabled) live_diag.recordCritical(.{ .kind = "candidate_bound", .render = self.renderer.renderFrame(), .control = frame, .tick = self.tick, .data = .{ intent.request_id, id, self.active_group.?.generation, handle.generation, generation.runtime_generation, generation.transport.transport_epoch, bindings.len, segment_index } });
                     break :group handle;
                 }
-                break :group try self.prepareGroupForEntryRamp(generation, segment_index, phase.source_cursor, 0, intent.request_id, window, if (projected) |value| value.fade_frames else 0);
+                break :group try self.prepareGroupForEntryRamp(generation, segment_index, phase.source_cursor, 0, intent.request_id, window, ramp);
             };
             execution.groups[index] = group;
             try generation.bindEntryWindows(intent.request_id, window, group);
@@ -11688,7 +11734,7 @@ pub const MusicRuntime = struct {
             if (phase.kind == .target_entry) target = group;
             const identity: rt.scheduler.CommandIdentity = .{ .command_id = count + 1, .token = phase.token, .phase_order = @intCast(index), .execute_frame = phase.execute_frame, .group_id = if (execution_phases.count == 1) id else index + 1 };
             if (source) |previous| {
-                commands[count] = .{ .identity = identity, .payload = .{ .group_stop = .{ .group = previous, .release_frames = if (projected) |value| value.fade_frames else 0, .release_curve = if (projected) |value| (if (value.kind == .bound_equal_power_direct) .equal_power_out else .linear) else .linear } } };
+                commands[count] = .{ .identity = identity, .payload = .{ .group_stop = .{ .group = previous, .release_frames = ramp, .release_curve = if (projected) |value| (if (value.kind == .bound_equal_power_direct) .equal_power_out else .linear) else .linear } } };
                 count += 1;
             }
             var start_identity = identity;
@@ -12248,7 +12294,7 @@ pub const MusicRuntime = struct {
                         if (self.active_group) |old| {
                             _ = try self.collectSourceSwitchHistoryV1(old, p.generation);
                             try self.retireGroup(old);
-                            if (execution.crossfade != null) self.crossfade_outgoing = old;
+                            if (execution.crossfade != null or execution.continuous_fill) self.crossfade_outgoing = old;
                         }
                         // Once any ordinary entry has executed, a later DIRECT
                         // or stop/new-start never becomes an initial source.
@@ -15185,7 +15231,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
     /// The copied bindings are a stable-ID set, never transition table order.
     pub fn createSceneStreamCrossfadeV3(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: []const u64) !*OwnedStreamStageSessionV1 {
         try config.crossfade.validate();
-        if (config.crossfade.hard_cut_fill_transition != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        if (config.crossfade.fillTransition() != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
         const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
         var bindings: [8]Binding = undefined;
         for (transition_ids, 0..) |id, i| {
@@ -15203,7 +15249,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         _ = try MusicRuntime.constantTempoBarFrames(bpm);
         if (config.kind != .offline) return error.UnsupportedCapability;
         try config.crossfade.validate();
-        if (config.crossfade.hard_cut_fill_transition != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        if (config.crossfade.fillTransition() != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
         const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
         var bindings: [8]Binding = undefined;
         for (transition_ids, 0..) |id, i| {
@@ -15219,7 +15265,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
     pub fn createSceneFixedMeterStreamCrossfadeV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: []const u64) !*OwnedStreamStageSessionV1 {
         if (config.kind != .offline) return error.UnsupportedCapability;
         try config.crossfade.validate();
-        if (config.crossfade.hard_cut_fill_transition != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        if (config.crossfade.fillTransition() != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
         const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
         var bindings: [8]Binding = undefined;
         for (transition_ids, 0..) |id, i| {
@@ -15292,7 +15338,15 @@ pub const OwnedStreamStageSessionV1 = opaque {
     /// with an optional independent non-state segment; other edges retain
     /// direct linear fades. At most eight total segments; no Live/replay qualification.
     pub fn createSceneRollingFillStingerSidechainV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, direct_ids: []const u64, fill_id: u64, sidechain: FixedSidechainConfig) !*OwnedStreamStageSessionV1 {
-        if (config.kind != .offline or config.streamed_fill_mode != .full_span or config.crossfade.bindings.len != 0 or config.crossfade.hard_cut_fill_transition != null or direct_ids.len == 0 or direct_ids.len > 7) return error.UnsupportedCapability;
+        return createMixedFillSidechain(allocator, config, admission, overlay, direct_ids, fill_id, sidechain, false);
+    }
+    /// Short full-span independent bridge with two nonoverlapping linear fades.
+    /// 120 BPM 4/4; explicit bounded offline profile, never Live/replay.
+    pub fn createSceneContinuousFillStingerSidechainV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, direct_ids: []const u64, fill_id: u64, sidechain: FixedSidechainConfig) !*OwnedStreamStageSessionV1 {
+        return createMixedFillSidechain(allocator, config, admission, overlay, direct_ids, fill_id, sidechain, true);
+    }
+    fn createMixedFillSidechain(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, direct_ids: []const u64, fill_id: u64, sidechain: FixedSidechainConfig, continuous: bool) !*OwnedStreamStageSessionV1 {
+        if (config.kind != .offline or config.streamed_fill_mode != .full_span or config.crossfade.bindings.len != 0 or config.crossfade.fillTransition() != null or direct_ids.len == 0 or direct_ids.len > 7) return error.UnsupportedCapability;
         if (admission.voice.max_real_voices < 13 or admission.voice.max_groups < 4 or admission.voice.max_stingers < 1) return error.VoiceBudgetExceeded;
         try sidechain.validate();
         const bytes = fixed_scene_sidechain.reservation_bytes;
@@ -15303,8 +15357,8 @@ pub const OwnedStreamStageSessionV1 = opaque {
         var bindings: [7]@import("sme-runtime-crossfade-contract").BindingV1 = undefined;
         for (direct_ids, 0..) |id, i| bindings[i] = .{ .transition_id = id, .curve = .linear };
         var selected = config;
-        selected.crossfade = .{ .bindings = bindings[0..direct_ids.len], .hard_cut_fill_transition = fill_id };
-        selected.streamed_fill_mode = .rolling_high_watermark;
+        selected.crossfade = .{ .bindings = bindings[0..direct_ids.len], .hard_cut_fill_transition = if (continuous) null else fill_id, .continuous_fill_transition = if (continuous) fill_id else null };
+        selected.streamed_fill_mode = if (continuous) .full_span else .rolling_high_watermark;
         const result = try createProfileWithTiming(allocator, selected, admission, .{ .event_id = overlay.event_id, .mono_48k_samples = overlay.mono_48k_samples }, direct_ids[0], null, true, true, true, false, 120, false);
         const owned = result.storage();
         owned.music.?.scene_overlay = .{ .owner = owned.sample_owner, .id = overlay.event_id, .frames = @intCast(owned.samples.len) };
@@ -15462,7 +15516,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
     /// timing; legacy V1/V2 low-level entries retain their existing contracts.
     pub fn createSceneCueTimedStreamCrossfadeV3(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: []const u64) !*OwnedStreamStageSessionV1 {
         try config.crossfade.validate();
-        if (config.crossfade.hard_cut_fill_transition != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        if (config.crossfade.fillTransition() != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
         const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
         var bindings: [8]Binding = undefined;
         for (transition_ids, 0..) |id, i| {
@@ -15476,7 +15530,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
     }
     fn createSceneProfile(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: [4]u64, bounded_scene_layers: bool) !*OwnedStreamStageSessionV1 {
         try config.crossfade.validate();
-        if (config.crossfade.hard_cut_fill_transition != null or config.crossfade.bindings.len != 0) return error.UnsupportedCapability;
+        if (config.crossfade.fillTransition() != null or config.crossfade.bindings.len != 0) return error.UnsupportedCapability;
         const Binding = @import("sme-runtime-crossfade-contract").BindingV1;
         var bindings: [4]Binding = undefined;
         for (transition_ids, 0..) |id, i| {
@@ -15780,7 +15834,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         const entry = try self.storage().enter(.control);
         defer entry.leave();
         const owner = try entry.owned.liveMusic();
-        if (owner.config_v1.crossfade.hard_cut_fill_transition == null) return error.UnsupportedCapability;
+        if (owner.config_v1.crossfade.fillTransition() == null) return error.UnsupportedCapability;
         return owner.pollPhaseReceiptV1();
     }
     pub fn pollReceipt(self: *OwnedStreamStageSessionV1) !?v1.ReceiptV1 {

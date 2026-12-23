@@ -206,3 +206,20 @@ test "equal-power binding is explicit and owned" {
     input[0].curve = .linear;
     try t.expectEqual(@as(?c.CurveV1, .equal_power), owned.value.curveFor(transition_id));
 }
+
+test "continuous mixed Fill marker is copied independently and never aliases a direct or hard-cut binding" {
+    const fill_id: u64 = transition_id + 1;
+    const mixed: c.ConfigV1 = .{ .bindings = &.{binding}, .continuous_fill_transition = fill_id };
+    try mixed.validate();
+    try t.expectEqual(@as(?u64, fill_id), mixed.fillTransition());
+    try t.expectEqual(@as(?c.CurveV1, null), mixed.curveFor(fill_id));
+    var owned = try c.OwnedConfig.init(a, mixed);
+    defer owned.deinit();
+    try t.expectEqual(@as(?u64, fill_id), owned.value.continuous_fill_transition);
+    try t.expect(owned.value.hard_cut_fill_transition == null);
+    try t.expectError(error.InvalidBinding, (c.ConfigV1{ .bindings = &.{binding}, .continuous_fill_transition = transition_id }).validate());
+    try t.expectError(error.InvalidBinding, (c.ConfigV1{ .bindings = &.{binding}, .continuous_fill_transition = fill_id, .hard_cut_fill_transition = fill_id + 1 }).validate());
+    try t.expectError(error.InvalidBinding, (c.ConfigV1{ .continuous_fill_transition = fill_id }).validate());
+    const f: Fixture = .{};
+    try t.expectError(error.InvalidBinding, mixed.validateTables(f.tables()));
+}

@@ -1334,25 +1334,28 @@ pub const Generation = struct {
     /// ReadinessSnapshot verifies it against the real Service identity, while
     /// Planner compares the genuine current PCM interval with the exit cue.
     pub fn linearCrossfadeEntryBindings(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64) ![]const planner.StreamBinding {
-        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, null);
+        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, null, false);
+    }
+    pub fn continuousFillEntryBindings(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64) ![]const planner.StreamBinding {
+        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, null, true);
     }
     pub fn retainedSceneEdgeBindings(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64, target: *const [4]planner.StreamBinding) ![]const planner.StreamBinding {
-        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, target);
+        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, target, false);
     }
     pub fn retainedSceneEdgeBindingsCounted(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64, target: []const planner.StreamBinding) ![]const planner.StreamBinding {
         if (target.len < 1 or target.len > 4) return error.InvalidState;
-        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, target);
+        return self.linearCrossfadeBindings(request_id, rule_id, source_group, source_segment, target, false);
     }
-    fn linearCrossfadeBindings(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64, retained: ?[]const planner.StreamBinding) ![]const planner.StreamBinding {
+    fn linearCrossfadeBindings(self: *Generation, request_id: u64, rule_id: u64, source_group: rt.GroupHandle, source_segment: u64, retained: ?[]const planner.StreamBinding, continuous_fill: bool) ![]const planner.StreamBinding {
         const service = self.service orelse return error.InvalidState;
         if (request_id == 0 or source_group.generation == 0) return error.InvalidState;
         const t = self.loaded.tables;
         const rule = for (t.transitions) |candidate| {
             if (candidate.key.id == rule_id) break candidate;
         } else return error.InvalidMusicGraph;
-        if (rule.fade_ticks == 0 or rule.overlap_frames == 0 or rule.paths.count != 1 or rule.fill != s.none or rule.paths.first >= t.transition_paths.len) return error.UnsupportedCapability;
+        if (rule.fade_ticks == 0 or rule.overlap_frames == 0 or rule.paths.count != 1 or (rule.fill != s.none) != continuous_fill or rule.paths.first >= t.transition_paths.len) return error.UnsupportedCapability;
         const path = t.transition_paths[rule.paths.first];
-        if (path.fill != s.none or path.handoff != .continuous or path.source_exit >= t.cues.len) return error.UnsupportedCapability;
+        if ((path.fill != s.none) != continuous_fill or path.handoff != .continuous or path.source_exit >= t.cues.len) return error.UnsupportedCapability;
         const exit = t.cues[path.source_exit];
         if (exit.segment >= t.segments.len or t.segments[exit.segment].key.id != source_segment) return error.InvalidMusicGraph;
         const segment = t.segments[exit.segment];
@@ -2148,13 +2151,19 @@ fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profi
     const allow_bound_gain = bindings.bindings.len != 0;
     const allow_linear_crossfade = crossfades.bindings.len != 0;
     const mixed_cut = crossfades.hard_cut_fill_transition;
+    const continuous_fill = crossfades.continuous_fill_transition;
+    const mixed_fill = crossfades.fillTransition();
+    if (continuous_fill) |id| {
+        if (fill_pcm_mode != .full_span or allow_bound_gain) return error.UnsupportedCapability;
+        _ = try @import("sme-runtime-crossfade-projection").boundedFillLayout(t, id, streaming.release_profile.high_frames);
+    }
     if (mixed_cut != null and (fill_pcm_mode != .rolling_high_watermark or allow_bound_gain)) return error.UnsupportedCapability;
     if (allow_resident_optional and (allow_streaming or profile != .disabled or
         fill_pcm_mode != .full_span or release_reservation or allow_linear_crossfade))
         return error.UnsupportedCapability;
     if (allow_linear_crossfade and (!allow_streaming or !release_reservation or
         profile != .disabled or value.bus_graph != null or s.policyEnabled(value.metadata) or
-        (t.fill_steps.len != 0 and mixed_cut == null))) return error.UnsupportedCapability;
+        (t.fill_steps.len != 0 and mixed_fill == null))) return error.UnsupportedCapability;
     if (allow_linear_crossfade and allow_bound_gain and bindings.parameter_sampling != .accepted_only)
         return error.UnsupportedCapability;
     const stinger_profile = profile == .resident_stinger_v1;
@@ -2207,7 +2216,7 @@ fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profi
                 for (t.layers[segment.layers.first..][0..segment.layers.count]) |layer|
                     if (t.sounds[layer.sound].storage != .streaming) return error.UnsupportedCapability;
             }
-            if ((!allow_streaming and segment.storage != .resident) or step.overlap_frames != 0 or t.cues[step.entry].frame != 0 or t.cues[step.exit].tail_frames != 0) return error.UnsupportedCapability;
+            if ((!allow_streaming and segment.storage != .resident) or t.cues[step.entry].frame != 0 or (continuous_fill == null and (step.overlap_frames != 0 or t.cues[step.exit].tail_frames != 0))) return error.UnsupportedCapability;
             // Preserve strict pre-provider admission. Only the explicit rolling
             // mode can admit a span longer than the bounded Service watermark;
             // it requires a separate genuine entry-window proof in Planner.
@@ -2238,8 +2247,9 @@ fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profi
     for (t.transitions) |rule| {
         // The wire bank may retain unused empty fill records. Composition is
         // determined by actual rule/path references, never table presence.
-        if (allow_linear_crossfade and rule.fill != s.none and (mixed_cut == null or rule.key.id != mixed_cut.?)) return error.UnsupportedCapability;
+        if (allow_linear_crossfade and rule.fill != s.none and mixed_fill != rule.key.id) return error.UnsupportedCapability;
         if (rule.sync != .next_bar and rule.sync != .authored_exit_cue) return error.UnsupportedCapability;
+        if (continuous_fill == rule.key.id) continue; // boundedFillLayout proved the only explicit route
         if (crossfades.curveFor(rule.key.id)) |curve| {
             if ((curve != .linear and curve != .equal_power) or rule.fade_ticks == 0 or rule.overlap_frames == 0 or rule.paths.count == 0 or
                 rule.fill != s.none or rule.fallback != .reject or rule.fallback_segment != s.none) return error.UnsupportedCapability;
@@ -2249,7 +2259,18 @@ fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profi
         if (path.transition >= t.transitions.len or path.source_exit >= t.cues.len or
             path.target_entry >= t.cues.len) return error.InvalidMusicGraph;
         const rule = t.transitions[path.transition];
-        if (allow_linear_crossfade and path.fill != s.none and (mixed_cut == null or rule.key.id != mixed_cut.?)) return error.UnsupportedCapability;
+        if (allow_linear_crossfade and path.fill != s.none and mixed_fill != rule.key.id) return error.UnsupportedCapability;
+        if (continuous_fill == rule.key.id) {
+            try bank.transition_validation.path(t, path, t.platforms[value.metadata.profile]);
+            const layout = try @import("sme-runtime-crossfade-projection").boundedFillLayout(t, rule.key.id, streaming.release_profile.high_frames);
+            const map = try clock.Map.init(t, layout.source_segment.tempo, &.{}, t.platforms[value.metadata.profile]);
+            if ((try map.frameAtTick(try std.math.add(u64, layout.source_exit.tick, rule.fade_ticks))) - layout.source_exit.frame != layout.first_fade) return error.UnsupportedCapability;
+            for ([_]s.Segment{ layout.source_segment, layout.fill_segment, layout.target_segment }) |segment| {
+                if (segment.storage != .streaming) return error.UnsupportedCapability;
+                for (t.layers[segment.layers.first..][0..segment.layers.count]) |layer| if (t.sounds[layer.sound].storage != .streaming) return error.UnsupportedCapability;
+            }
+            continue;
+        }
         if (crossfades.curveFor(rule.key.id) != null) {
             // Only a path genuinely referenced by its bound transition may use
             // this narrow lowering; unused path records gain no permission.

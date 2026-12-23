@@ -396,3 +396,134 @@ test "equal-power projection retains original identity and endpoints" {
     try t.expectEqualDeep(linear.phases.slice(), curved.phases.slice());
     try t.expectEqual(linear.fade_frames, curved.fade_frames);
 }
+
+// Real tempo compiler + Planner, not a hand-assembled six phase result. This
+// uses resident asset metadata to isolate planning; no media/provider/Render
+// evidence is implied. The 1000-BPM test map has one frame per tick, so the
+// three boundary cases differ by exactly one legitimate authored frame.
+fn exerciseFillProjection(bridge_frames: u64, accept: bool) !void {
+    const a = t.allocator;
+    const tempo_compiler = @import("sme-tempo");
+    const clock = @import("sme-clock");
+    var tempo = try tempo_compiler.compile(a, .{
+        .header = .{ .key = .{ .id = 90 }, .ppq = 2880, .loop_present = 1, .loop_end_tick = 46080 },
+        .regions = &.{.{ .start_tick = 0, .end_tick = 46080, .start_milli_bpm = 1000000, .end_milli_bpm = 1000000 }},
+    }, .{});
+    defer tempo.deinit();
+    const map = try tempo.map();
+    try t.expectEqual(bridge_frames, try map.frameAtTick(bridge_frames));
+    var tables = tempo.tables;
+    const track_frames: u64 = 46080;
+    const source_exit: u64 = 11520;
+    const first: u32 = 2000;
+    const second: u32 = 1500; // intentionally not the same as the first fade
+    tables.segments = &.{
+        .{ .key = .{ .id = 100 }, .frames = track_frames, .loop_end = track_frames, .layers = .{ .first = 0, .count = 1 } },
+        .{ .key = .{ .id = 101 }, .frames = track_frames, .loop_end = track_frames, .layers = .{ .first = 1, .count = 1 } },
+        .{ .key = .{ .id = 102 }, .frames = track_frames, .loop_end = track_frames, .layers = .{ .first = 2, .count = 1 } },
+    };
+    tables.sounds = &.{
+        .{ .key = .{ .id = 200 }, .frames = track_frames },
+        .{ .key = .{ .id = 201 }, .frames = track_frames },
+        .{ .key = .{ .id = 202 }, .frames = track_frames },
+    };
+    tables.layers = &.{
+        .{ .key = .{ .id = 300 }, .segment = 0, .sound = 0 },
+        .{ .key = .{ .id = 301 }, .segment = 1, .sound = 1 },
+        .{ .key = .{ .id = 302 }, .segment = 2, .sound = 2 },
+    };
+    tables.cues = &.{
+        .{ .key = .{ .id = 400 }, .segment = 0, .kind = .exit, .tick = source_exit, .frame = source_exit, .tail_frames = first },
+        .{ .key = .{ .id = 401 }, .segment = 1, .kind = .entry },
+        .{ .key = .{ .id = 402 }, .segment = 1, .kind = .exit, .tick = bridge_frames, .frame = bridge_frames, .tail_frames = second },
+        .{ .key = .{ .id = 403 }, .segment = 2, .kind = .entry },
+    };
+    tables.states = &.{ .{ .key = .{ .id = 10 } }, .{ .key = .{ .id = 11 } } };
+    tables.selectors = &.{.{ .key = .{ .id = 20 } }};
+    tables.transitions = &.{.{ .key = .{ .id = 500 }, .from = 0, .to = 1, .source_exit = 0, .target_entry = 3, .fill = 0, .paths = .{ .count = 1 }, .sync = .authored_exit_cue, .fade_ticks = first, .overlap_frames = first }};
+    tables.transition_paths = &.{.{ .key = .{ .id = 600 }, .source_exit = 0, .target_entry = 3, .fill = 0 }};
+    tables.fills = &.{.{ .key = .{ .id = 700 }, .source_exit = 0, .target_entry = 3, .steps = .{ .count = 1 } }};
+    tables.fill_steps = &.{.{ .segment = 1, .entry = 1, .exit = 2, .overlap_frames = second }};
+    const position: planner.trace.Position = .{ .accepted_control_frame = 1, .control_tick = 1, .input_order = 0 };
+    const q: planner.Query = .{
+        .intent = .{ .request_id = 1, .from = 10, .to = 11, .selector = 20, .resolved_segment = 102, .priority = 1, .rule_id = 500, .request_epoch = 1, .selector_epoch = 1 },
+        .source_segment = 100,
+        .source_group = 7,
+        .source_clock = clock.Clock.init(map, 0),
+        .request_position = position,
+        .position = position,
+        .frontier = .{ .earliest_submit_frame = 2 },
+        .context = 1,
+        .asset_generation = 1,
+        .transport_epoch = 1,
+        .plan_id = 1,
+        .plan_epoch = 1,
+    };
+    var solver: planner.Planner = undefined;
+    try solver.init(a, tables, .{}, 1, 1);
+    defer solver.deinit();
+    const plan = try a.create(planner.TransitionPlan);
+    defer a.destroy(plan);
+    var log = planner.PlannerTrace.disabled();
+    try solver.plan(q, plan, &log);
+    try solver.verifyPcm(q, plan);
+    try t.expectEqual(@as(u16, 6), plan.phases.count);
+    try t.expectEqual(source_exit, plan.execute_frame);
+    try t.expectEqual(source_exit + bridge_frames, plan.target_start_frame);
+    const input: p.Input = .{ .binding = .{ .transition_id = 500, .curve = .linear }, .tables = tables, .bank_build_id = 1, .context = 1, .asset_generation = 1, .transport_epoch = 1, .source_group = .{ .index = 2, .generation = 7, .stable_id = 7 }, .source_segment = 100, .target_segment = 102, .source_exit_cursor = source_exit, .source_loop_epoch = 0 };
+    if (!accept) {
+        try t.expectError(error.UnsupportedCapability, p.projectFill(plan, input, 7168));
+        // Planner can lawfully represent a triple-overlap graph; the bounded
+        // projection deliberately rejects it, not the producer or oracle.
+        try t.expectEqual(@as(u64, 1), source_exit + first - plan.target_start_frame);
+        return;
+    }
+    const projected = try p.projectFill(plan, input, 7168);
+    try solver.verifyPcm(q, plan); // the original issued plan is untouched
+    try t.expectEqual(@as(u64, bridge_frames + second), projected.full_fill_pcm);
+    try t.expectEqual(first, projected.hops[0].fade_frames);
+    try t.expectEqual(second, projected.hops[1].fade_frames);
+    try t.expectEqual(source_exit + first, projected.hops[0].stop.execute_frame);
+    try t.expectEqual(source_exit + bridge_frames, projected.hops[1].entry.execute_frame);
+    try t.expectEqual(source_exit + bridge_frames + second, projected.hops[1].stop.execute_frame);
+    try t.expectEqualDeep(plan.phases.items[1], projected.phases.items[0]);
+    try t.expectEqualDeep(plan.phases.items[4], projected.phases.items[1]);
+    try t.expectEqualDeep(try plan.targetToken(), projected.identity.target_token);
+    try t.expectError(error.UnsupportedCapability, p.projectFill(plan, input, bridge_frames + second - 1));
+    var cursor = try planner.PlanCursor.init(projected.phases);
+    try cursor.receipt(.{ .token = projected.phases.items[0].token, .outcome = .executed, .effective_frame = source_exit });
+    try t.expect(!cursor.isTerminal());
+    try cursor.requestCancel(source_exit + 1);
+    try cursor.receipt(.{ .token = projected.phases.items[1].token, .outcome = .cancelled, .effective_frame = source_exit + 1 });
+    try t.expect(cursor.isTerminal());
+    try t.expectEqual(@as(u16, 1), cursor.executedCount());
+    // Corrupt each original proof coordinate independently; no planner reissue
+    // or outer verification is substituted for the projection checks.
+    const invalid = try a.create(planner.TransitionPlan);
+    defer a.destroy(invalid);
+    for (0..6) |i| {
+        inline for (.{ "execute_frame", "end_frame", "source_cursor", "segment", "cue", "stop_segment" }) |field| {
+            invalid.* = plan.*;
+            @field(invalid.phases.items[i], field) += 1;
+            try t.expectError(error.InvalidState, p.projectFill(invalid, input, 7168));
+        }
+        inline for (comptime std.meta.fieldNames(music.PhaseToken)) |field| {
+            invalid.* = plan.*;
+            @field(invalid.phases.items[i].token, field) = @enumFromInt(999);
+            try t.expectError(error.InvalidState, p.projectFill(invalid, input, 7168));
+        }
+    }
+    invalid.* = plan.*;
+    invalid.fill_pcm_mode = .rolling_high_watermark;
+    try t.expectError(error.UnsupportedCapability, p.projectFill(invalid, input, 7168));
+    invalid.* = plan.*;
+    invalid.source_tail_pcm_mode = .live_one_loop;
+    try t.expectError(error.UnsupportedCapability, p.projectFill(invalid, input, 7168));
+    std.debug.print("real Planner two-hop bridge={d} first={d} second={d} gap={d} full_pcm={d} retained_tokens={d},{d}\n", .{ bridge_frames, first, second, bridge_frames - first, projected.full_fill_pcm, projected.phases.items[0].token.phase_id.value(), projected.phases.items[1].token.phase_id.value() });
+}
+
+test "continuous Fill projection: issued real Planner gap, touching, and one-frame triple overlap" {
+    try exerciseFillProjection(2001, true);
+    try exerciseFillProjection(2000, true);
+    try exerciseFillProjection(1999, false);
+}

@@ -705,3 +705,197 @@ test "music Stop during independent bridge also stops active Stinger before term
     std.debug.print("bridge active overlay Stop bridge={d} stop={d} overlay_end={d} natural_end={d} silence={d} old_target={d}\n", .{ bridge, stopped.executed.effective_frame, drained.terminal.?.boundary_frame, active.start_phase.?.effective_frame + accent.len, silent_from, target });
     try finish(host, &done);
 }
+
+test "short independent continuous bridge uses two real linear ramps with gap and touching" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const accent: [48000]f32 = @splat(0.4);
+    for ([_]u64{ 120, 80 }) |ticks| {
+        var shape = spec(120);
+        shape.rolling_fill_edge = 1;
+        shape.independent_bridge = true;
+        shape.continuous_fill_ticks = ticks;
+        shape.counts = &.{ 4, 4, 4 };
+        const bytes = try f.buildGraph(shape);
+        defer f.a.free(bytes);
+        var oracle = try f.Oracle.initConstantTempo(bytes, 120);
+        defer oracle.deinit();
+        for ([_]bool{ true, false }) |enabled| {
+            const host = try Host.createGraphRollingFillSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{ .sidechain_enabled = enabled });
+            var done = false;
+            defer if (!done) host.cleanup();
+            try host.load();
+            const reference = host.bank.?;
+            const start = (try host.start()).effective_frame;
+            _ = try host.settled();
+            try host.renderTo(start + 16000);
+            const battle = try host.wait(try host.session.requestSceneState(reference, f.graphState(1)));
+            try t.expect(battle == .executed);
+            const combat = battle.executed.effective_frame;
+            _ = try host.settled();
+            try host.renderTo(combat + 66000);
+            var room: RoomClear = .{};
+            const returned = (try room.onClear(host)) orelse return error.ClearNotAdmitted;
+            const bridge = combat + 96000;
+            const target = bridge + ticks * 25;
+            try host.renderTo(bridge + 512);
+            try t.expectEqual(f.graphState(1), (try host.session.sceneProgress(reference)).state);
+            try t.expect((try host.pair(returned)) == null);
+            const result = try host.wait(returned);
+            try t.expect(result == .executed);
+            try t.expectEqual(target, result.executed.effective_frame);
+            var hops: usize = 0;
+            for (host.phase_receipts[0..host.phase_count]) |phase| {
+                if (phase.token.plan_id != result.executed.token.plan_id) continue;
+                try t.expectEqual(.executed, phase.outcome);
+                try t.expectEqual(if (hops == 0) bridge else target, phase.effective_frame);
+                try t.expectEqual(@as(u64, if (hops == 0) 2 else 5), phase.token.phase_id.value());
+                hops += 1;
+            }
+            try t.expectEqual(@as(usize, 2), hops);
+            try t.expectEqual(f.graphState(0), (try host.settled()).state);
+            const life = try waitOverlay(host, host.overlay_ticket.?);
+            const onset = life.start_phase.?.effective_frame;
+            const end = life.terminal.?.boundary_frame;
+            try ack(host, host.overlay_ticket.?);
+            try host.renderTo(@max(target + 16000, end + 1024));
+            var max_error: f64 = 0;
+            var samples: usize = 0;
+            var frame = start + 1024;
+            while (frame < host.frames) : (frame += 1) {
+                const music = if (frame < combat) try oracle.sum(0, frame - start) else if (frame < combat + 6000) mixed: {
+                    const mix = @as(f64, @floatFromInt(frame - combat)) / 6000.0;
+                    break :mixed (1 - mix) * try oracle.sum(0, frame - start) + mix * try oracle.sum(1, frame - combat);
+                } else if (frame < bridge) try oracle.sum(1, frame - combat) else if (frame < bridge + 2000) mixed: {
+                    const mix = @as(f64, @floatFromInt(frame - bridge)) / 2000.0;
+                    break :mixed (1 - mix) * try oracle.sum(1, frame - combat) + mix * try oracle.sum(2, frame - bridge);
+                } else if (frame < target) try oracle.sum(2, frame - bridge) else if (frame < target + 1500) mixed: {
+                    const mix = @as(f64, @floatFromInt(frame - target)) / 1500.0;
+                    break :mixed (1 - mix) * try oracle.sum(2, frame - bridge) + mix * try oracle.sum(0, frame - target);
+                } else try oracle.sum(0, frame - target);
+                const add: f64 = if (frame >= onset and frame < end) @as(f64, accent[0]) * @sqrt(@as(f64, 0.5)) else 0;
+                const reduction = if (enabled and add != 0) @min(@as(f64, 12), @max(@as(f64, 0), (20 * @log10(@abs(add)) + 18) * 0.75)) else 0;
+                const expected = @min(@as(f64, 1), @max(@as(f64, -1), music * std.math.pow(f64, 10, -reduction / 20) + add));
+                for (0..2) |channel| {
+                    const actual: f64 = host.pcm[frame * 2 + channel];
+                    max_error = @max(max_error, @abs(expected - actual));
+                    try t.expectApproxEqAbs(expected, actual, 0.00006);
+                    samples += 1;
+                }
+            }
+            try t.expect(host.peak_windows >= 12);
+            std.debug.print("continuous bridge ticks={d} sidechain={} bridge={d} target={d} PCM={d} max_error={d} peak_windows={d}\n", .{ ticks, enabled, bridge, target, samples, max_error, host.peak_windows });
+            try stopUnload(host);
+            try finish(host, &done);
+        }
+    }
+}
+
+test "continuous bridge rejects real authored triple overlap before opening provider" {
+    try f.beginBudget();
+    defer f.endBudget();
+    var shape = spec(120);
+    shape.rolling_fill_edge = 1;
+    shape.independent_bridge = true;
+    shape.continuous_fill_ticks = 79; // legal 1975 frames, overlaps first fade by 25
+    shape.counts = &.{ 4, 4, 4 };
+    const accent = [_]f32{0.4};
+    const host = try Host.createGraphRollingFillSidechainBytes(try f.buildGraph(shape), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{});
+    var done = false;
+    defer if (!done) host.cleanup();
+    const ticket = try host.session.loadDirectStreamCrossfade(host.bytes, host.provider.api());
+    host.load_ticket = ticket;
+    for (0..64) |_| {
+        _ = try host.worker.one();
+        const result = try host.session.pollLoad(ticket);
+        if (result == .pending) continue;
+        try t.expect(result == .failed);
+        try t.expectEqual(.unsupported_capability, result.failed);
+        try host.session.acknowledgeLoad(ticket);
+        host.load_ticket = null;
+        try t.expectEqual(@as(usize, 0), host.actual.counts.bind_attempts);
+        try t.expectEqual(@as(usize, 0), host.actual.counts.open_attempts);
+        break;
+    } else return error.FillAdmissionDidNotTerminate;
+    try finish(host, &done);
+}
+
+test "continuous bridge Stop inside either ramp retains only real executed prefix and drains active accent" {
+    try f.beginBudget();
+    defer f.endBudget();
+    var shape = spec(120);
+    shape.rolling_fill_edge = 1;
+    shape.independent_bridge = true;
+    shape.continuous_fill_ticks = 120;
+    shape.counts = &.{ 4, 4, 4 };
+    const bytes = try f.buildGraph(shape);
+    defer f.a.free(bytes);
+    const accent: [48000]f32 = @splat(0.4);
+    for ([_]bool{ false, true }) |second_hop| {
+        const host = try Host.createGraphRollingFillSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{});
+        var done = false;
+        defer if (!done) host.cleanup();
+        try host.load();
+        const reference = host.bank.?;
+        const start = (try host.start()).effective_frame;
+        _ = try host.settled();
+        try host.renderTo(start + 16000);
+        const battle = try host.wait(try host.session.requestSceneState(reference, f.graphState(1)));
+        try t.expect(battle == .executed);
+        const combat = battle.executed.effective_frame;
+        _ = try host.settled();
+        try host.renderTo(combat + 66000);
+        var room: RoomClear = .{};
+        const returned = (try room.onClear(host)) orelse return error.ClearNotAdmitted;
+        const bridge = combat + 96000;
+        const target = bridge + 3000;
+        try host.renderTo((if (second_hop) target else bridge) + 256);
+        try t.expect(host.frames < if (second_hop) target + 1500 else bridge + 2000);
+        const overlay = host.overlay_ticket.?;
+        const lifetime = try host.session.overlayLifetime(overlay);
+        try t.expect(lifetime.start_phase != null and lifetime.terminal == null);
+        const entered = for (host.phase_receipts[0..host.phase_count]) |phase| {
+            if (phase.outcome == .executed and phase.effective_frame == bridge) break phase;
+        } else return error.MissingActualBridgeEntry;
+        const stop = try host.session.stop(reference);
+        const stopped = try host.wait(stop);
+        try t.expect(stopped == .executed);
+        const final_overlay = try host.session.overlayLifetime(overlay);
+        try t.expect(final_overlay.physical_drained and final_overlay.terminal != null);
+        try t.expectEqual(.stopped, final_overlay.terminal.?.reason);
+        try ack(host, overlay);
+        const result = (try host.pair(returned)) orelse return error.MissingReturnTerminal;
+        if (second_hop) {
+            try t.expect(result == .executed);
+            try t.expectEqual(target, result.executed.effective_frame);
+        } else {
+            try t.expect(result == .rejected or result == .cancelled_before_entry);
+            if (result == .rejected) try t.expectEqual(.cancelled, result.rejected);
+            try t.expect(stopped.executed.effective_frame < target);
+        }
+        try host.stopped();
+        const silent_from = host.frames;
+        try host.renderTo(target + 20000);
+        for (host.pcm[silent_from * 2 .. host.frames * 2]) |sample| try t.expectEqual(@as(f32, 0), sample);
+        const snapshot = try host.session.snapshot();
+        try t.expectEqual(f.graphState(if (second_hop) 0 else 1), snapshot.committed_state);
+        try t.expectEqual(@as(u64, 0), snapshot.stream_fault_count);
+        try t.expectEqual(@as(u32, 0), (try host.session.sceneProgress(reference)).window_count);
+        var executed: usize = 0;
+        var cancelled: usize = 0;
+        for (host.phase_receipts[0..host.phase_count]) |phase| {
+            if (phase.token.plan_id != entered.token.plan_id) continue;
+            switch (phase.outcome) {
+                .executed => {
+                    try t.expectEqual(if (executed == 0) bridge else target, phase.effective_frame);
+                    executed += 1;
+                },
+                .cancelled => cancelled += 1,
+            }
+        }
+        try t.expectEqual(@as(usize, if (second_hop) 2 else 1), executed);
+        try t.expectEqual(@as(usize, if (second_hop) 0 else 1), cancelled);
+        std.debug.print("continuous Stop second_hop={} bridge={d} target={d} stop={d} overlay_end={d} silent_from={d} executed={d} cancelled={d}\n", .{ second_hop, bridge, target, stopped.executed.effective_frame, final_overlay.terminal.?.boundary_frame, silent_from, executed, cancelled });
+        try finish(host, &done);
+    }
+}
