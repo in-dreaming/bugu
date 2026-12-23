@@ -113,7 +113,7 @@ pub const Host = struct {
         };
         return self;
     }
-    pub const GraphProfile = enum { v1, v2, v3, constant_v3, fixed_meter_v1, cue_v3, stinger_v3, constant_stinger_v3, sidechain_v1, constant_sidechain_v1, authored_v1, authored_sidechain_v1 };
+    pub const GraphProfile = enum { v1, v2, v3, constant_v3, fixed_meter_v1, cue_v3, stinger_v3, constant_stinger_v3, sidechain_v1, constant_sidechain_v1, rolling_fill_sidechain_v1, authored_v1, authored_sidechain_v1 };
     pub fn createGraphV3(spec: f.GraphSpec) !*Host {
         return createGraph(spec, .v3, null);
     }
@@ -140,6 +140,9 @@ pub const Host = struct {
     pub fn createGraphConstantSidechainBytes(bytes: []u8, spec: f.GraphSpec, overlay: f.Session.OverlayInput, config: f.Session.FixedSidechainConfig) !*Host {
         return createGraphBytesWithOverlay(bytes, spec, .constant_sidechain_v1, null, overlay, config);
     }
+    pub fn createGraphRollingFillSidechainBytes(bytes: []u8, spec: f.GraphSpec, overlay: f.Session.OverlayInput, config: f.Session.FixedSidechainConfig) !*Host {
+        return createGraphBytesWithOverlay(bytes, spec, .rolling_fill_sidechain_v1, null, overlay, config);
+    }
     pub fn createGraphAuthored(spec: f.GraphSpec, overlay: ?f.Session.OverlayInput, sidechain: ?f.Session.FixedSidechainConfig) !*Host {
         return createGraphBytesWithOverlay(try f.buildGraph(spec), spec, if (sidechain != null) .authored_sidechain_v1 else .authored_v1, null, overlay, sidechain orelse .{});
     }
@@ -157,9 +160,9 @@ pub const Host = struct {
         const pcm = try a.alloc(f32, f.max_frames * 2);
         errdefer if (!retain) a.free(pcm);
         var admission = try f.base.admissionFromBank(a, bytes);
-        if (profile == .stinger_v3 or profile == .constant_stinger_v3 or profile == .sidechain_v1 or profile == .constant_sidechain_v1 or (profile == .authored_v1 and overlay != null) or profile == .authored_sidechain_v1) {
+        if (profile == .stinger_v3 or profile == .constant_stinger_v3 or profile == .sidechain_v1 or profile == .constant_sidechain_v1 or profile == .rolling_fill_sidechain_v1 or (profile == .authored_v1 and overlay != null) or profile == .authored_sidechain_v1) {
             var voice = admission.voice;
-            voice.max_real_voices = 9;
+            voice.max_real_voices = if (profile == .rolling_fill_sidechain_v1) 13 else 9;
             voice.max_stingers = 1;
             admission = try f.rt.virtual_voice.admitWithPlatform(admission.platform, voice);
         }
@@ -182,6 +185,7 @@ pub const Host = struct {
             .stinger_v3 => try f.Session.createSceneStingerStreamCrossfadeV3(a, f.config, admission, overlay orelse return error.InvalidFixtureGraph, bindings),
             .constant_stinger_v3 => try f.Session.createSceneConstantTempoStingerStreamCrossfadeV3(a, f.config, admission, overlay orelse return error.InvalidFixtureGraph, bindings, spec.constant_bpm orelse return error.InvalidFixtureGraph),
             .constant_sidechain_v1 => try f.Session.createSceneConstantTempoStingerSidechainV1(a, f.config, admission, overlay orelse return error.InvalidFixtureGraph, bindings, spec.constant_bpm orelse return error.InvalidFixtureGraph, sidechain),
+            .rolling_fill_sidechain_v1 => try f.Session.createSceneRollingFillStingerSidechainV1(a, f.config, admission, overlay orelse return error.InvalidFixtureGraph, bindings[0 .. bindings.len - 1], bindings[bindings.len - 1], sidechain),
             .sidechain_v1 => try f.Session.createSceneStingerSidechainV1(a, f.config, admission, overlay orelse return error.InvalidFixtureGraph, bindings, sidechain),
         };
         retain = true;

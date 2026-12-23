@@ -2147,12 +2147,14 @@ fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profi
     const t = value.tables;
     const allow_bound_gain = bindings.bindings.len != 0;
     const allow_linear_crossfade = crossfades.bindings.len != 0;
+    const mixed_cut = crossfades.hard_cut_fill_transition;
+    if (mixed_cut != null and (fill_pcm_mode != .rolling_high_watermark or allow_bound_gain)) return error.UnsupportedCapability;
     if (allow_resident_optional and (allow_streaming or profile != .disabled or
         fill_pcm_mode != .full_span or release_reservation or allow_linear_crossfade))
         return error.UnsupportedCapability;
     if (allow_linear_crossfade and (!allow_streaming or !release_reservation or
         profile != .disabled or value.bus_graph != null or s.policyEnabled(value.metadata) or
-        t.fill_steps.len != 0)) return error.UnsupportedCapability;
+        (t.fill_steps.len != 0 and mixed_cut == null))) return error.UnsupportedCapability;
     if (allow_linear_crossfade and allow_bound_gain and bindings.parameter_sampling != .accepted_only)
         return error.UnsupportedCapability;
     const stinger_profile = profile == .resident_stinger_v1;
@@ -2236,7 +2238,7 @@ fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profi
     for (t.transitions) |rule| {
         // The wire bank may retain unused empty fill records. Composition is
         // determined by actual rule/path references, never table presence.
-        if (allow_linear_crossfade and rule.fill != s.none) return error.UnsupportedCapability;
+        if (allow_linear_crossfade and rule.fill != s.none and (mixed_cut == null or rule.key.id != mixed_cut.?)) return error.UnsupportedCapability;
         if (rule.sync != .next_bar and rule.sync != .authored_exit_cue) return error.UnsupportedCapability;
         if (crossfades.curveFor(rule.key.id)) |curve| {
             if ((curve != .linear and curve != .equal_power) or rule.fade_ticks == 0 or rule.overlap_frames == 0 or rule.paths.count == 0 or
@@ -2246,8 +2248,8 @@ fn validateCapability(value: *const bank.MusicBank, allow_streaming: bool, profi
     for (t.transition_paths, 0..) |path, path_index| {
         if (path.transition >= t.transitions.len or path.source_exit >= t.cues.len or
             path.target_entry >= t.cues.len) return error.InvalidMusicGraph;
-        if (allow_linear_crossfade and path.fill != s.none) return error.UnsupportedCapability;
         const rule = t.transitions[path.transition];
+        if (allow_linear_crossfade and path.fill != s.none and (mixed_cut == null or rule.key.id != mixed_cut.?)) return error.UnsupportedCapability;
         if (crossfades.curveFor(rule.key.id) != null) {
             // Only a path genuinely referenced by its bound transition may use
             // this narrow lowering; unused path records gain no permission.

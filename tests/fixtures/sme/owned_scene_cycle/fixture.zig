@@ -300,6 +300,7 @@ pub const GraphSpec = struct {
     edges: []const GraphEdge,
     initial: usize = 0,
     reverse_edges: bool = false,
+    rolling_fill_edge: ?usize = null,
 };
 pub fn graphState(index: usize) music.MusicStateId {
     var name: [48]u8 = undefined;
@@ -324,6 +325,7 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
     var total: usize = 0;
     for (spec.counts) |count| total += count;
     if (total > 16) return error.InvalidFixtureGraph;
+    const cut = if (spec.rolling_fill_edge) |index| (if (index >= spec.edges.len or spec.constant_bpm != 120 or spec.edges[index].from >= spec.counts.len or spec.edges[index].to != spec.initial) return error.InvalidFixtureGraph else spec.edges[index]) else null;
     const original = @embedFile("project.toml");
     const prefix = original[0..std.mem.indexOf(u8, original, "[[states]]").?];
     const long_loop = try std.mem.replaceOwned(u8, a, prefix, "7680", "15360");
@@ -354,18 +356,22 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
             first += 1;
         }
     }
-    for (spec.counts, 0..) |_, i| try graphPrint(&out, "[[cues]]\nid=\"graph-entry-{d}\"\nsegment=\"graph-segment-{d}\"\nkind=\"entry\"\n\n[[cues]]\nid=\"graph-exit-{d}\"\nsegment=\"graph-segment-{d}\"\nkind=\"exit\"\ntick={d}\ntail_frames=6000\n\n", .{ i, i, i, i, if (spec.exit_ticks) |ticks| ticks[i] else @as(u64, 3840) });
-    try graphPrint(&out, "[[fills]]\nid=\"unused-zero-step\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\nsteps={{first=0,count=0}}\n\n", .{ spec.counts.len - 1, spec.initial });
+    for (spec.counts, 0..) |_, i| try graphPrint(&out, "[[cues]]\nid=\"graph-entry-{d}\"\nsegment=\"graph-segment-{d}\"\nkind=\"entry\"\n\n[[cues]]\nid=\"graph-exit-{d}\"\nsegment=\"graph-segment-{d}\"\nkind=\"exit\"\ntick={d}\ntail_frames={d}\n\n", .{ i, i, i, i, if (spec.exit_ticks) |ticks| ticks[i] else @as(u64, 3840), @as(u32, if (cut != null and cut.?.from == i) 0 else 6000) });
+    if (cut) |edge| {
+        try graphPrint(&out, "[[fills]]\nid=\"return-bridge\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\nsteps={{first=0,count=1}}\n\n[[fill_steps]]\nid=\"return-bridge-step\"\nsegment=\"graph-segment-{d}\"\nentry=\"graph-entry-{d}\"\nexit=\"graph-exit-{d}\"\n\n", .{ edge.from, edge.to, edge.from, edge.from, edge.from });
+    } else {
+        try graphPrint(&out, "[[fills]]\nid=\"unused-zero-step\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\nsteps={{first=0,count=0}}\n\n", .{ spec.counts.len - 1, spec.initial });
+    }
     for (0..spec.edges.len) |position| {
         const i = if (spec.reverse_edges) spec.edges.len - 1 - position else position;
         const edge = spec.edges[i];
-        try graphPrint(&out, "[[transitions]]\nid=\"graph-edge-{d}\"\nfrom=\"graph-state-{d}\"\nto=\"graph-state-{d}\"\nselector=\"graph-selector-{d}\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\nsync=\"authored_exit_cue\"\ncompatibility=24\nfade_ticks=240\noverlap_frames=6000\nauthored_order={d}\npaths={{first={d},count=1}}\n\n", .{ i, edge.from, edge.to, edge.to, edge.from, edge.to, i, position });
+        try graphPrint(&out, "[[transitions]]\nid=\"graph-edge-{d}\"\nfrom=\"graph-state-{d}\"\nto=\"graph-state-{d}\"\nselector=\"graph-selector-{d}\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\nsync=\"authored_exit_cue\"\ncompatibility=24\n{s}authored_order={d}\npaths={{first={d},count=1}}\n\n", .{ i, edge.from, edge.to, edge.to, edge.from, edge.to, if (spec.rolling_fill_edge == i) "fill=\"return-bridge\"\n" else "fade_ticks=240\noverlap_frames=6000\n", i, position });
     }
     // Source ranges already match the real producer's canonical ordering.
     for (0..spec.edges.len) |position| {
         const i = if (spec.reverse_edges) spec.edges.len - 1 - position else position;
         const edge = spec.edges[i];
-        try graphPrint(&out, "[[transition_paths]]\nid=\"graph-path-{d}\"\ntransition=\"graph-edge-{d}\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\n\n", .{ i, i, edge.from, edge.to });
+        try graphPrint(&out, "[[transition_paths]]\nid=\"graph-path-{d}\"\ntransition=\"graph-edge-{d}\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\n{s}\n", .{ i, i, edge.from, edge.to, if (spec.rolling_fill_edge == i) "fill=\"return-bridge\"\nhandoff=\"hard_cut\"\n" else "" });
     }
     const bpm = spec.constant_bpm orelse 120;
     var loop_frames: usize = if (spec.fixed_meter_6_8) 288000 else switch (bpm) {

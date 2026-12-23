@@ -430,3 +430,82 @@ test "gameplay clear absent early late and bypass drive real PCM and scene recei
         try finish(host, &done);
     }
 }
+
+test "explicit mixed rolling return Fill, direct fade and audible Stinger sidechain" {
+    try f.beginBudget();
+    defer f.endBudget();
+    var shape = spec(120);
+    shape.rolling_fill_edge = 1;
+    const bytes = try f.buildGraph(shape);
+    defer f.a.free(bytes);
+    var oracle = try f.Oracle.initConstantTempo(bytes, 120);
+    defer oracle.deinit();
+    const accent: [48000]f32 = @splat(0.4);
+    for ([_]bool{ true, false }) |enabled| {
+        const host = try Host.createGraphRollingFillSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{ .sidechain_enabled = enabled });
+        var done = false;
+        defer if (!done) host.cleanup();
+        try host.load();
+        const reference = host.bank.?;
+        const start = (try host.start()).effective_frame;
+        _ = try host.settled();
+        try host.renderTo(start + 16000);
+        const battle = try host.wait(try host.session.requestSceneState(reference, f.graphState(1)));
+        try t.expect(battle == .executed);
+        const combat = battle.executed.effective_frame;
+        try t.expectEqual(start + 96000, combat);
+        _ = try host.settled();
+        try host.renderTo(combat + 66000);
+        var room: RoomClear = .{};
+        const returned = (try room.onClear(host)) orelse return error.ClearNotAdmitted;
+        const bridge = combat + 96000;
+        // The logical state must not commit at the first actual fill entry.
+        try host.renderTo(bridge + 4096);
+        const during = try host.session.sceneProgress(reference);
+        try t.expect(!during.settled);
+        try t.expectEqual(f.graphState(1), during.state);
+        try t.expect((try host.pair(returned)) == null);
+        try t.expectError(error.RequestInProgress, host.session.requestSceneState(reference, f.graphState(0)));
+        // The full 96000-frame bridge far exceeds the 8192-frame ring.
+        try host.renderTo(bridge + 64000);
+        const result = try host.wait(returned);
+        try t.expect(result == .executed);
+        const target = result.executed.effective_frame;
+        try t.expectEqual(bridge + 96000, target);
+        try t.expectEqual(f.graphState(0), (try host.settled()).state);
+        const life = try waitOverlay(host, host.overlay_ticket.?);
+        try t.expect(life.preparation_failure == null and life.physical_drained);
+        const onset = life.start_phase.?.effective_frame;
+        const end = life.terminal.?.boundary_frame;
+        try t.expectEqual(combat + 72000, onset);
+        try t.expectEqual(onset + accent.len, end);
+        try ack(host, host.overlay_ticket.?);
+        try host.renderTo(target + 16000);
+        var max_error: f64 = 0;
+        var samples: usize = 0;
+        var mixed_fill: usize = 0;
+        var frame = start + 1024;
+        while (frame < host.frames) : (frame += 1) {
+            const music = if (frame < combat) try oracle.sum(0, frame - start) else if (frame < combat + 6000) mixed: {
+                const mix = @as(f64, @floatFromInt(frame - combat)) / 6000.0;
+                break :mixed (1 - mix) * try oracle.sum(0, frame - start) + mix * try oracle.sum(1, frame - combat);
+            } else if (frame < bridge) try oracle.sum(1, frame - combat) else if (frame < target) try oracle.sum(1, frame - bridge) else try oracle.sum(0, frame - target);
+            const active = frame >= onset and frame < end;
+            if (active and frame >= bridge and frame < target) mixed_fill += 1;
+            const add: f64 = if (active) @as(f64, accent[0]) * @sqrt(@as(f64, 0.5)) else 0;
+            const reduction = if (enabled and active) @min(@as(f64, 12), @max(@as(f64, 0), (20 * @log10(@abs(add)) + 18) * 0.75)) else 0;
+            const expected = @min(@as(f64, 1), @max(@as(f64, -1), music * std.math.pow(f64, 10, -reduction / 20) + add));
+            for (0..2) |channel| {
+                const actual: f64 = host.pcm[frame * 2 + channel];
+                max_error = @max(max_error, @abs(expected - actual));
+                try t.expectApproxEqAbs(expected, actual, 0.00006);
+                samples += 1;
+            }
+        }
+        try t.expectEqual(@as(usize, 24000), mixed_fill);
+        try t.expect(host.peak_windows >= 12);
+        std.debug.print("mixed rolling fill sidechain={} combat={d} bridge={d} target={d} accent={d} PCM={d} overlay-fill={d} max_error={d} peak_windows={d}\n", .{ enabled, combat, bridge, target, onset, samples, mixed_fill, max_error, host.peak_windows });
+        try stopUnload(host);
+        try finish(host, &done);
+    }
+}

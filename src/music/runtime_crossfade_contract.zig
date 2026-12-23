@@ -16,10 +16,16 @@ pub const BindingV1 = struct {
 pub const ConfigV1 = struct {
     version: u16 = 1,
     bindings: []const BindingV1 = &.{},
+    /// Separate bounded mixed scene profile: one rolling hard-cut fill edge.
+    /// This edge is not a crossfade binding.
+    hard_cut_fill_transition: ?u64 = null,
 
     pub fn validate(self: ConfigV1) !void {
         if (self.version != 1) return error.UnsupportedVersion;
         if (self.bindings.len > max_bindings) return error.ResourceLimitExceeded;
+        if (self.hard_cut_fill_transition) |id| {
+            if (id == 0 or self.bindings.len == 0 or self.curveFor(id) != null) return error.InvalidBinding;
+        }
         for (self.bindings, 0..) |binding, i| {
             if (binding.transition_id == 0) return error.InvalidBinding;
             switch (binding.curve) {
@@ -72,6 +78,17 @@ pub const ConfigV1 = struct {
             if (source.tail_frames != rule.overlap_frames or target.frame != 0)
                 return error.UnsupportedCapability;
         }
+        if (self.hard_cut_fill_transition) |id| {
+            const rule = for (tables.transitions) |row| {
+                if (row.key.id == id) break row;
+            } else return error.InvalidBinding;
+            if (rule.fade_ticks != 0 or rule.overlap_frames != 0 or rule.fill == none or rule.fill >= tables.fills.len or
+                rule.paths.count != 1 or rule.paths.first >= tables.transition_paths.len or tables.fills.len != 1 or tables.fill_steps.len != 1) return error.UnsupportedCapability;
+            const path = tables.transition_paths[rule.paths.first];
+            const fill = tables.fills[rule.fill];
+            if (path.fill != rule.fill or path.handoff != .hard_cut or fill.steps.first != 0 or fill.steps.count != 1 or
+                tables.fill_steps[0].overlap_frames != 0) return error.UnsupportedCapability;
+        }
         // Empty config preserves rejection of nonzero fades/overlap. A partial
         // list cannot silently choose an algorithm for another authored rule.
         for (tables.transitions) |rule| {
@@ -94,7 +111,7 @@ pub const OwnedConfig = struct {
             &.{}
         else
             try allocator.dupe(BindingV1, value.bindings);
-        return .{ .allocator = allocator, .value = .{ .version = value.version, .bindings = bindings } };
+        return .{ .allocator = allocator, .value = .{ .version = value.version, .bindings = bindings, .hard_cut_fill_transition = value.hard_cut_fill_transition } };
     }
 
     pub fn deinit(self: *OwnedConfig) void {
