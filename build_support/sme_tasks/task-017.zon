@@ -116,6 +116,7 @@
         .{ .name = "sme-authored-scene-source-v1-check", .tests = .{"tools/sme_authoring/tests/authored_scene_source_v1_test.zig"} },
         .{ .name = "sme-runtime-authored-scene-timing-v1-check", .tests = .{"tests/sme/runtime_authored_scene_timing_test.zig"} },
         .{ .name = "sme-runtime-constant-tempo-stinger-sidechain-v1-check", .tests = .{"tests/sme/runtime_constant_tempo_stinger_sidechain_test.zig"} },
+        .{ .name = "sme-runtime-room-clear-fill-admission-check", .tests = .{"tests/sme/runtime_room_clear_fill_admission_test.zig"} },
         .{ .name = "sme-runtime-constant-tempo-stinger-v3-check", .tests = .{"tests/sme/runtime_constant_tempo_stinger_v3_test.zig"} },
         .{ .name = "sme-runtime-owned-scene-graph-v3-check", .tests = .{"tests/sme/runtime_owned_scene_graph_v3_test.zig"} },
         .{ .name = "sme-scene-graph-oracle-v3-check", .tests = .{ "tests/sme/scene_graph_oracle_v3_test.zig", "tools/sme_debug/scene_graph_project_oracle_v3.zig" } },
