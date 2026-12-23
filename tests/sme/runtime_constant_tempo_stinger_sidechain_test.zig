@@ -86,6 +86,8 @@ test "constant Stinger sidechain 128 and 150 nine voices Stop restart and actual
         const submitted = host.frames;
         const overlay = try host.session.triggerOverlay(host.bank.?, f.h.event_id, .immediate);
         host.overlay_ticket = overlay;
+        try t.expectError(error.RequestInProgress, host.session.requestSceneEvent(host.bank.?, 1, f.graphState(1), f.h.event_id, .immediate));
+        try t.expectEqual(@as(u32, 0), (try host.session.shutdownStatus()).queued_requests);
         // Accept the overlay before requesting the transition, never inside it.
         try host.tick();
         const accepted = try host.session.overlayLifetime(overlay);
@@ -296,14 +298,10 @@ const RoomClear = struct {
     accepted: bool = false,
     fn onClear(self: *RoomClear, host: *Host) !?f.Ticket {
         if (self.accepted) return null; // duplicate game event for this room
-        const overlay = try host.session.triggerOverlay(host.bank.?, f.h.event_id, .next_beat);
-        host.overlay_ticket = overlay;
-        try host.tick(); // observe overlay admission before scene request
-        const life = try host.session.overlayLifetime(overlay);
-        try t.expect(life.accepted != null);
-        const ticket = try host.session.requestSceneState(host.bank.?, f.graphState(0));
+        const event = try host.session.requestSceneEvent(host.bank.?, 1, f.graphState(0), f.h.event_id, .next_beat);
+        host.overlay_ticket = event.overlay;
         self.accepted = true;
-        return ticket;
+        return event.scene;
     }
 };
 
@@ -316,15 +314,19 @@ test "gameplay clear absent early late and bypass drive real PCM and scene recei
     var oracle = try f.Oracle.initConstantTempo(bytes, 120);
     defer oracle.deinit();
     const accent: [48000]f32 = @splat(0.4);
-    const modes = [_]struct { clear: ?u64, sidechain: bool }{
+    const modes = [_]struct { clear: ?u64, sidechain: bool, retry: bool = false }{
         .{ .clear = null, .sidechain = true },
         .{ .clear = 18000, .sidechain = true },
         .{ .clear = 66000, .sidechain = true },
+        .{ .clear = 66000, .sidechain = true, .retry = true },
         .{ .clear = 66000, .sidechain = false },
     };
     var common_entry: ?u64 = null;
     var common_return: ?u64 = null;
     var late_onset: ?u64 = null;
+    var single_pcm: ?[32]u8 = null;
+    var single_event: ?f.Session.SceneEventTicket = null;
+    var single_life: ?f.Session.OverlayLifetime = null;
     for (modes) |mode| {
         const host = try Host.createGraphConstantSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{ .sidechain_enabled = mode.sidechain });
         var done = false;
@@ -343,7 +345,12 @@ test "gameplay clear absent early late and bypass drive real PCM and scene recei
         const stable = try host.settled();
         try t.expectEqual(f.graphState(1), stable.state);
         try t.expectEqual(@as(u32, 4), stable.window_count);
-        var room: RoomClear = .{};
+        // Both invalid sibling cases must leave the same stable source and no
+        // overlay reservation. Rejecting an occurrence does not consume its ID.
+        try t.expectError(error.InvalidState, host.session.requestSceneEvent(bank_ref, 1, f.graphState(1), f.h.event_id, .next_beat));
+        try t.expectError(error.InvalidArgument, host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), 0, .next_beat));
+        try t.expect(!(try host.session.status()).overlay_occupied);
+        try t.expectEqual(@as(u32, 0), (try host.session.shutdownStatus()).queued_requests);
         var submitted: ?u64 = null;
         var returned: ?u64 = null;
         var onset: ?u64 = null;
@@ -351,9 +358,21 @@ test "gameplay clear absent early late and bypass drive real PCM and scene recei
         if (mode.clear) |offset| {
             try host.renderTo(combat + offset);
             submitted = host.frames;
-            const ticket = (try room.onClear(host)) orelse return error.ClearNotAdmitted;
-            try t.expect((try room.onClear(host)) == null);
-            const result = try host.wait(ticket);
+            const event = try host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), f.h.event_id, .next_beat);
+            host.overlay_ticket = event.overlay;
+            if (mode.retry) {
+                try t.expectEqualDeep(event, try host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), f.h.event_id, .next_beat));
+                try t.expectError(error.SceneEventConflict, host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), f.h.event_id, .next_bar));
+                try t.expectError(error.SceneEventConflict, host.session.requestSceneEvent(bank_ref, 1, f.graphState(1), f.h.event_id, .next_beat));
+                try t.expectError(error.SceneEventConflict, host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), 0, .next_beat));
+                // Cross the real original beat boundary before inspecting either
+                // ticket outcome. The original must not be re-quantized.
+                try host.renderTo(combat + 72000 + 256);
+                try t.expectEqualDeep(event, try host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), f.h.event_id, .next_beat));
+                try t.expectEqualDeep(single_event.?, event);
+                try t.expectError(error.RequestInProgress, host.session.requestSceneEvent(bank_ref, 2, f.graphState(0), f.h.event_id, .next_beat));
+            }
+            const result = try host.wait(event.scene);
             try t.expect(result == .executed);
             returned = result.executed.effective_frame;
             try t.expectEqual(combat + 96000, returned.?);
@@ -375,7 +394,17 @@ test "gameplay clear absent early late and bypass drive real PCM and scene recei
                 if (late_onset) |prior| try t.expectEqual(prior, onset.?) else late_onset = onset;
                 try t.expect(onset.? < returned.? and terminal.? >= returned.? + 6000);
             }
+            if (offset == 66000 and mode.sidechain) {
+                if (mode.retry) try t.expectEqualDeep(single_life.?.start_phase, life.start_phase) else {
+                    single_event = event;
+                    single_life = life;
+                }
+            }
             try ack(host, host.overlay_ticket.?);
+            // Retry after acknowledgement still returns the original identities;
+            // it must not resurrect the drained overlay or enqueue a new edge.
+            if (mode.retry) try t.expectEqualDeep(event, try host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), f.h.event_id, .next_beat));
+            try t.expect(!(try host.session.status()).overlay_occupied);
         }
         try host.renderTo(combat + 144000);
         try t.expectEqual(if (mode.clear == null) f.graphState(1) else f.graphState(0), (try host.session.sceneProgress(bank_ref)).state);
@@ -425,7 +454,36 @@ test "gameplay clear absent early late and bypass drive real PCM and scene recei
         try t.expectEqual(@as(usize, if (mode.clear != null and mode.sidechain) accent.len else 0), compressed);
         try t.expectEqual(@as(usize, if (mode.clear == null) 6000 else 12000), fade_count);
         try t.expectEqual(@as(usize, if (mode.clear != null and mode.clear.? == 66000) 6000 else 0), overlap_count);
+        if (mode.clear != null and mode.clear.? == 66000 and mode.sidechain) {
+            var hash: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(std.mem.sliceAsBytes(host.pcm[0 .. host.frames * 2]), &hash, .{});
+            if (mode.retry) {
+                try t.expectEqual(single_pcm.?, hash);
+                std.debug.print("cross-boundary retry identical scene+overlay tickets, start receipt and {d} PCM samples\n", .{host.frames * 2});
+            } else single_pcm = hash;
+        }
         std.debug.print("gameplay-room-clear offset={any} sidechain={} combat={d} event={any} return={any} accent={any} terminal={any} PCM={d} fade={d} overlay={d} compressed={d} overlap={d} max_error={d}\n", .{ mode.clear, mode.sidechain, combat, submitted, returned, onset, terminal, compared, fade_count, overlay_frames, compressed, overlap_count, max_error });
+        if (mode.retry) {
+            // Same room, a second genuine encounter. The new occurrence must
+            // produce a fresh transition and accent; old occurrence cannot replay.
+            const engage_again = try host.session.requestSceneState(bank_ref, f.graphState(1));
+            const battle_again = try host.wait(engage_again);
+            try t.expect(battle_again == .executed);
+            _ = try host.settled();
+            try host.renderTo(battle_again.executed.effective_frame + 18000);
+            const second = try host.session.requestSceneEvent(bank_ref, 2, f.graphState(0), f.h.event_id, .next_beat);
+            host.overlay_ticket = second.overlay;
+            try t.expect(second.scene.request_id > single_event.?.scene.request_id and second.overlay.serial > single_event.?.overlay.serial);
+            try t.expectError(error.StaleSceneEvent, host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), f.h.event_id, .next_beat));
+            const second_return = try host.wait(second.scene);
+            try t.expect(second_return == .executed);
+            const second_life = try waitOverlay(host, second.overlay);
+            try t.expectEqual(.executed, second_life.start_phase.?.outcome);
+            try t.expectEqual(battle_again.executed.effective_frame + 24000, second_life.start_phase.?.effective_frame);
+            try t.expectEqual(f.graphState(0), (try host.settled()).state);
+            try ack(host, second.overlay);
+            std.debug.print("second encounter scene={d} accent={d} onset={d} return={d}; stale prior occurrence rejected\n", .{ second.scene.request_id, second.overlay.serial, second_life.start_phase.?.effective_frame, second_return.executed.effective_frame });
+        }
         try stopUnload(host);
         try finish(host, &done);
     }

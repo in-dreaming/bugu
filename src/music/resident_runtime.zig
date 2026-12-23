@@ -2141,6 +2141,13 @@ pub const MusicRuntime = struct {
         }
         return error.InvalidState;
     }
+    // Caller owns Control and has validated the stable source and target.
+    // After ingress publication, no fallible operation is allowed here.
+    fn enqueueOwnedSceneEdge(self: *MusicRuntime, reference: v1.BankRefV1, state: api.MusicStateId) !v1.RequestTicketV1 {
+        const ticket = try self.submitV1(reference, .{ .set_state = .{ .state = state } });
+        self.owned_stream_stages.?.queued_scene = .{ .ticket = ticket, .source_group = self.active_group.?, .source_state = self.generation.?.director.?.committed_state, .source_segment = self.rendering_segment, .source_incarnation = self.active_source_incarnation, .target = state };
+        return ticket;
+    }
     fn acceptOwnedSceneSource(self: *MusicRuntime, item: ingress.Item) !void {
         const stages = self.owned_stream_stages.?;
         const target = item.command.music.set_state.state;
@@ -15116,6 +15123,13 @@ pub const OwnedStreamStageSessionV1 = opaque {
         transport_epoch: u64,
         device_epoch: u64,
     };
+    /// One admission identity for a game occurrence, not a room or event type.
+    /// Tickets independently report actual execution (including later failure).
+    pub const SceneEventTicket = struct {
+        occurrence: u64,
+        scene: v1.RequestTicketV1,
+        overlay: OverlayTicket,
+    };
     pub const OverlayAdmission = struct {
         disposition: trace.schema.AdmissionDisposition,
         frame: u64,
@@ -15449,6 +15463,10 @@ pub const OwnedStreamStageSessionV1 = opaque {
         const usage: rt.bus_runtime.Usage = if (owner.control.bus_manager) |manager| manager.usage() else .{};
         return .{ .configured = true, .install_submitted = if (graph.plan) |plan| plan.submitted and !graph.retiring else false, .installed = graph.installed, .install_phase = graph.install_phase, .retire_phase = graph.retire_phase, .retirement = graph.retirement, .failure = graph.failure, .reserved_bytes = graph.buffer.len, .graphs = usage.graphs, .routes = usage.routes, .batches = usage.batches, .graph_dsp_charged_bytes = usage.graph_dsp_charged_bytes, .graph_allocation_bytes = if (graph.graph) |handle| try (try owner.control.bus_manager.?.get(handle)).graph.allocationBytes() else 0, .bus_metadata_bytes = usage.retained_metadata_bytes };
     }
+    fn sceneOverlayTicket(owner: *const MusicRuntime, overlay: *const SceneOverlay) OverlayTicket {
+        const generation = owner.generation.?;
+        return .{ .binding = .{ .bank = owner.bankRef(), .binding_serial = owner.resident_binding_serial, .registry = .{ .handle = generation.registry_handle.?, .identity = .{ .build_id = buildId(generation.loaded.content_hash), .content_hash = generation.loaded.content_hash }, .generation = @enumFromInt(generation.runtime_generation) }, .transport_epoch = generation.transport.transport_epoch }, .serial = overlay.next_serial, .transport_epoch = generation.transport.transport_epoch, .device_epoch = generation.transport.device_epoch };
+    }
     pub fn triggerOverlay(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, id: u64, sync: OverlaySync) !OverlayTicket {
         const entry = try self.storage().enter(.control);
         defer entry.leave();
@@ -15461,10 +15479,58 @@ pub const OwnedStreamStageSessionV1 = opaque {
         if (overlay.slot != null) return error.RequestInProgress;
         const next = try std.math.add(u64, overlay.next_serial, 1);
         const generation = owner.generation.?;
-        const ticket: OverlayTicket = .{ .binding = .{ .bank = owner.bankRef(), .binding_serial = owner.resident_binding_serial, .registry = .{ .handle = generation.registry_handle.?, .identity = .{ .build_id = buildId(generation.loaded.content_hash), .content_hash = generation.loaded.content_hash }, .generation = @enumFromInt(generation.runtime_generation) }, .transport_epoch = generation.transport.transport_epoch }, .serial = overlay.next_serial, .transport_epoch = generation.transport.transport_epoch, .device_epoch = generation.transport.device_epoch };
+        const ticket = sceneOverlayTicket(owner, overlay);
         const lease = try generation.retainPolicy();
         overlay.slot = .{ .lease = lease, .sync = sync, .result = .{ .ticket = ticket, .event_id = id } };
         overlay.next_serial = next;
+        return ticket;
+    }
+    /// Bounded atomic ingress for a scene edge and its resident accent.
+    /// Occurrences are nonzero, strictly increasing for this session. The most
+    /// recent accepted occurrence can be retried with identical intent, even
+    /// after its musical boundary; older occurrences are rejected. This cache
+    /// holds value identities only, not receipt credits or generation leases.
+    /// Acknowledging individual receipts still releases their original storage.
+    /// Admission is all-or-none; later scheduler/media/Render outcomes remain
+    /// independent and must be observed using the returned tickets.
+    pub fn requestSceneEvent(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, occurrence: u64, target: api.MusicStateId, id: u64, sync: OverlaySync) !SceneEventTicket {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        const overlay = if (owner.scene_overlay) |*value| value else return error.UnsupportedCapability;
+        try owner.checkBank(reference);
+        if (occurrence == 0) return error.InvalidArgument;
+        if (overlay.last_scene_event) |last| {
+            if (occurrence < last.ticket.occurrence) return error.StaleSceneEvent;
+            if (occurrence == last.ticket.occurrence) {
+                const generation = owner.generation.?;
+                if (!std.meta.eql(reference, last.ticket.scene.bank) or
+                    last.ticket.overlay.binding.binding_serial != owner.resident_binding_serial or
+                    last.ticket.overlay.transport_epoch != generation.transport.transport_epoch or
+                    last.ticket.overlay.device_epoch != generation.transport.device_epoch)
+                    return error.StaleSceneEvent;
+                if (target != last.target or id != last.id or sync != last.sync) return error.SceneEventConflict;
+                return last.ticket;
+            }
+        }
+        try owner.requireOwnedSceneStable(reference, false);
+        try owner.sceneEdgeTarget(target);
+        if (id != overlay.id) return error.InvalidArgument;
+        if (overlay.slot != null) return error.RequestInProgress;
+        const next = try std.math.add(u64, overlay.next_serial, 1);
+        const generation = owner.generation.?;
+        const accent = sceneOverlayTicket(owner, overlay);
+        const lease = try generation.retainPolicy();
+        errdefer generation.releasePolicy(lease) catch unreachable;
+        // This is the last fallible operation. Control consumption cannot
+        // interleave with these writes on the same claimed Control owner.
+        const scene = try owner.enqueueOwnedSceneEdge(reference, target);
+        overlay.slot = .{ .lease = lease, .sync = sync, .result = .{ .ticket = accent, .event_id = id } };
+        overlay.next_serial = next;
+        const ticket: SceneEventTicket = .{ .occurrence = occurrence, .scene = scene, .overlay = accent };
+        overlay.last_scene_event = .{ .ticket = ticket, .target = target, .id = id, .sync = sync };
         return ticket;
     }
     pub fn overlayLifetime(self: *OwnedStreamStageSessionV1, ticket: OverlayTicket) !OverlayLifetime {
@@ -15812,11 +15878,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         defer owner.control_guard.store(false, .release);
         try owner.requireOwnedSceneStable(reference, false);
         try owner.sceneEdgeTarget(state);
-        const ticket = try owner.submitV1(reference, .{ .set_state = .{ .state = state } });
-        // Same Control guard: no consumer can see this successful enqueue
-        // without the copied source identity. Failed enqueue owns no record.
-        owner.owned_stream_stages.?.queued_scene = .{ .ticket = ticket, .source_group = owner.active_group.?, .source_state = owner.generation.?.director.?.committed_state, .source_segment = owner.rendering_segment, .source_incarnation = owner.active_source_incarnation, .target = state };
-        return ticket;
+        return owner.enqueueOwnedSceneEdge(reference, state);
     }
     pub fn stop(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1) !v1.RequestTicketV1 {
         const entry = try self.storage().enter(.control);
@@ -16175,6 +16237,12 @@ const SceneOverlay = struct {
     id: u64,
     frames: u64,
     next_serial: u64 = 1,
+    last_scene_event: ?struct {
+        ticket: OwnedStreamStageSessionV1.SceneEventTicket,
+        target: api.MusicStateId,
+        id: u64,
+        sync: OwnedStreamStageSessionV1.OverlaySync,
+    } = null,
     music_stop_ticket: ?v1.RequestTicketV1 = null,
     music_stop_phase: ?api.PhaseReceipt = null,
     slot: ?struct {
