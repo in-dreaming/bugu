@@ -1,0 +1,44 @@
+# SME v1 当前推进基线（2026-12-23）
+
+**完整 release：NOT_QUALIFIED。** 本文及 [current-capabilities.json](current-capabilities.json) 是当前实现状态、能力边界和后续调度的入口；2026-10 的 setup、任务元数据及 dependencies.json 保留为原始规划/分配及审查历史，不再将其 TODO 解读为未实现，也不据源码存在改为 DONE。未重新分配 Owner/Reviewer，不修改历史正式验收状态。27 个 ID 不变；build fragments 028–033 只是构建/测试定位，不是新增 release epic。新证据必须按源码 commit/tree、环境/工具链、入口、输入/输出、结果和限制分别追加。
+
+## 1. 基线恢复
+
+以公开 delivery/sme-authored-editor-7453fb2 的精确提交 4eb8489584ea76d88b5a3d53e026ace1776afd35、tree 1298380c4642f2c8f3795a424e3c07d8c03273a4 建立清洁续作分支。此次连接的开发环境没有此前本地 checkout；未访问用户 Windows 机器。历史 6802b6c（Windows path/async-media fix）与 b52b946（Job Object 独立 probe）没有随公开分支发布，本次不可将它们或其测试结果冒充新 baseline 已集成。优先从既存备份恢复，并核验精确身份；若不可恢复，按旧修复范围重新实现、独立验证。不得为此降低安全检查。公开分支不导入历史恢复提交、原始日志或媒体。
+
+## 2. 任务路线修订（2026-11-03 用户已批准 TS+Web）
+
+此处是对旧 GPU-only authoring 计划的明确执行覆盖：
+
+- **018**：使用 tools/sme_web_editor、原生 compiler/authoring API；不等待 027 的 GPU pin/IME 基础，不另起 GPU editor。保留原 graph/timeline/cue/fill/layer、validation、预览、Live tuning、hot reload、undo/redo、可操作性等产品目标；不把 saved WAV 试听当 Live 通过。
+- **027**：旧 GPU editor-only prerequisite 不再排入 018 的关键路径。实际 Web 交互需验证焦点、键盘、取消/提交/重开；Unicode/IME 用真实预期支持的显示文本字段，不改变 ASCII author ID 语法。若 native debugger 后续选定，GPU 所需输入/渲染基础仍需单独资格化。
+- **019**：观察协议、transport, candidate/plan, layer/bus/stream/generation, live/replay 及 nonblocking observer 等验收目标不改。调试器 frontend 未有新的明确选择；Web saved timeline 不代替 runtime live debugger。独立 GPU 依赖仅在选定 native debugger route 时适用。
+- **024**：GPU author smoke 改为真实 Web 作者 workflow；独立 debugger smoke 按最终实现路线运行；027 的可适用交互 gate 继续保留。CI、设备、8 小时、replay、packaging、安全、完整能力与失败测试门槛均不降低。
+
+旧 dependencies.json 图保留历史关系；实际调度以此覆盖与下列顺序为准。禁止继续以旧 GPU 依赖自动触发 GPU editor 开发；旧 performance throughput/cost 结论保持，不重新开启优化循环。
+
+## 3. 证据口径
+
+src/music/api.zig 明确 full_runtime=false、streaming_runtime=false、fill_runtime=false、save_restore=false；bounded resident/stream/fill/snapshot 类型存在。不更改这些 flags 来制造资格化。矩阵的 partial 表示真实源代码存在但完整产品 gate 未关闭；route_changed 不表示完成、unqualified 不表示没有实现。entry 是实际 build fragment 注册的定位，不是通过证明。每项独立验收目前 NOT_QUALIFIED。
+
+历史证据（非本次重跑）：公布树 Linux Web 2106/2106、native authored 4/4；云端未发布 6802b6c Linux Web 2108/2108、native author 6/6、media pipeline 34/34、Windows 交叉链接；12-22 b52b946 抽查 Web 10/10。历史 Windows Chrome+WSL 合成播放通过不等价于原生 Windows 后端或扬声器。历史 Live 确有实际录制、新进程重放与拒绝负例，不等于当前候选所有组合。旧 003 52/52 无完整原始日志，独立 whole-bank gate 仍未闭；006 亦保留独立验收。固定 multi-tempo 4/4 历史 native PCM/时钟通过，不覆盖任意 meter/ramp。新证据记录见本文件后续附录。
+
+## 4. P0 顺序及完成定义
+
+1. 以当前源为准检查 27 个 task ID、source locator、注册入口和受限 profile，执行 scripts/check_sme_capabilities.py。它只是完整性检查，不执行引擎。
+2. Clean clone smoke：固定 Git commit/tree、Zig 0.16.0、Node >=24.3、必要 submodule 精确 pin。Web: tools/sme_web_editor 下 npm run build、npm test。Native: 先准备符合原 hash 的实际 inputs（tools/sme/prepare_live_fixtures.py / --verify-only；不同 fixture 用规定生成器，不以替代波形绕过原 oracle），执行 zig build sme-bank-check，随后 sme-virtual-voice-check、sme-virtual-voice-occupancy-check、sme-voice-budget-trace-check、sme-runtime-optional-layer-lowlevel-check、sme-runtime-optional-layer-owner-check；每个入口独立保留 result；不能因缺工具/fixture 标为通过或修改测试期望。
+3. 复用 TASK-020 owned-scene-cycle demo/oracle（4 states、16 stems、实际 6000-frame overlap）；确认 exact-candidate receipt 或重新执行。现有 cyclic JSON 不证明任意分支，且无有效 Fill/Stinger；不得仅改脚本标签。
+4. 在同一 authored 素材增加实际 gameplay clear event 对照：无事件、clear A、clear B，A/B 跨不同音乐量化边界，只有提交事件时刻变化。不以 render frame 65536 的固定 overlay 请求冒充 game event。验证 accent 和 duck 恰好一次随事件移动，分别验证主状态转移、Cue/Fill 和 stem PCM。若公共 profile 拒绝，应保留具体边界及最小复现，先修 runtime contract，再扩大 editor。早/同帧取消与晚清房独立验证；晚清房按实际 receipt 选择退出边界。听感 A/B 独立于 PCM oracle。
+5. 当前树经 release gate 独立审查后才能给完整 v1 release 结论。Windows 路径媒体修复、Job Object custody、private DACL/同卷无覆盖 Save As、native browser；之后 Live、device/8h 等逐项执行。Windows 验收使用用户指定设备与模型，不在该机开发。
+
+## 5. 维护规则
+
+所有状态更新通过 current-capabilities.json 和依据明确的 receipt。若源变更，重新判断证据适用的精确依赖，不继承旧 PASS。不得用统计/名称/生成文件掩盖未运行、失败或拒绝。保留源、历史、原始证据；无生产发布或 main 修改。
+
+## 6. 2026-12-23 恢复与清洁环境结果
+
+- 公开分支实际 clone 的 HEAD/tree 与第 1 节一致。Zig 0.16.0 重新准备；Node 24.24.0。
+- 此前的 7453fb2 完整恢复 bundle 三部分已从历史备份重新获取；独立 bare Git 仓库验证 bundle、head 7453fb2139883a387d17892ffc25f1c258b85cf0。源恢复 history 不进入当前 delivery branch。
+- 原发布树缺 003/010 synthetic fixture（含 legacy bank rejection binary、current golden hex、原媒体报告、PCM/Opus）。恢复脚本从该精确 Git 对象逐个对照 CURRENT_INVENTORY.toml/manifest.json/LICENSES.toml 的长度和 SHA-256，不产生新 oracle。干净独立 fixture 目录：恢复 21，verify-only 共 27 项通过（另 6 项原已存在）；故意改写单一 Opus 文件后拒绝且保留其字节。原始素材、恢复历史和二进制产物不提交。
+- Linux 新 Web frontend build 成功；完整 npm test 在本次运行终态前不得记 PASS。原始 2106/2106 仍仅历史证据。
+- 原始 clean native `zig build sme-bank-check` 在构建注册阶段报 FileNotFound/ABRT，还未运行一个 Bank test。原因定位为 TASK-027 的 Unicode helper 注册预检查要求未初始化的 pinned Unicode 数据，即使仅选择 Bank check 也会失败。其数据依赖保留；不能将未执行的 Unicode 检查计为 PASS。准确的后续结果按 receipt 记录。

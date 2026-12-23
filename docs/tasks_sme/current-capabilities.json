@@ -1,0 +1,253 @@
+{
+  "schema_version": 1,
+  "review_date": "2026-12-23",
+  "source_commit": "4eb8489584ea76d88b5a3d53e026ace1776afd35",
+  "source_tree": "1298380c4642f2c8f3795a424e3c07d8c03273a4",
+  "release_verdict": "NOT_QUALIFIED",
+  "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
+  "tasks": [
+    {
+      "id": "TASK-001",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/api.zig",
+      "entry": "sme-contract",
+      "scope": "公开 facade、模块 seam 已有；full_runtime 等仍为 false",
+      "next_gate": "重新核对公共契约与 CI"
+    },
+    {
+      "id": "TASK-002",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/scheduler.zig",
+      "entry": "sme-scheduler-check",
+      "scope": "schedule、invalidation/receipt 已有",
+      "next_gate": "真实 render-ahead、取消、组合和设备"
+    },
+    {
+      "id": "TASK-003",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/assets/music_bank.zig",
+      "entry": "sme-bank-check",
+      "scope": "版本化 bank/schema/compiler；历史 52/52 证据不完整且非本树",
+      "next_gate": "whole-bank robustness 与独立 review"
+    },
+    {
+      "id": "TASK-004",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/replay.zig",
+      "entry": "sme-trace-check",
+      "scope": "trace/public chunk/causal/semantic，历史有限实际 Live replay",
+      "next_gate": "当前候选跨组合、新进程、跨平台及拒绝"
+    },
+    {
+      "id": "TASK-005",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/mixer/music_group.zig",
+      "entry": "sme-multichannel-check",
+      "scope": "多声道 group/atomic command 已有",
+      "next_gate": "matching device layouts、group 与 streaming 联合"
+    },
+    {
+      "id": "TASK-006",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/mixer/virtual_voice.zig",
+      "entry": "sme-virtual-voice-check",
+      "scope": "virtual voice、预算、optional resident owner 实现",
+      "next_gate": "独立 gate，real/virtual/stream/ownership 联合"
+    },
+    {
+      "id": "TASK-007",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/clock.zig",
+      "entry": "sme-tempo-clock-test",
+      "scope": "clock/source Map；历史固定多 tempo 实际验证",
+      "next_gate": "一般 meter/ramp/pickup/loop 全链"
+    },
+    {
+      "id": "TASK-008",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/director.zig",
+      "entry": "sme-logic-director-test",
+      "scope": "logic/director/selector；resident 路径",
+      "next_gate": "stream/Fill/layer composition"
+    },
+    {
+      "id": "TASK-009",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/planner.zig",
+      "entry": "sme-planner-replay-test",
+      "scope": "Cue/Fill 规划及有限真实 0/1/2 fill",
+      "next_gate": "partial fill/cancel/reload/组合"
+    },
+    {
+      "id": "TASK-010",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "tools/sme_compiler/media_pipeline.zig",
+      "entry": "sme-media-pipeline-test",
+      "scope": "Opus/quality/media pipeline；历史媒体测试",
+      "next_gate": "全 bank、源/字节身份、原生 Windows"
+    },
+    {
+      "id": "TASK-011",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/runtime_assets.zig",
+      "entry": "sme-stream-test",
+      "scope": "stream/worker/readiness/seek；明确有限 profiles",
+      "next_gate": "通用 streaming 与 emergency、Fill、生命周期"
+    },
+    {
+      "id": "TASK-012",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/layers.zig",
+      "entry": null,
+      "scope": "layer/controller/curve/span；已有有限组合",
+      "next_gate": "通用 stinger/stream/sidechain 叠加"
+    },
+    {
+      "id": "TASK-013",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/mixer/bus_graph.zig",
+      "entry": "sme-compiled-bus-runtime-check",
+      "scope": "Bus DAG、automation duck、signal sidechain",
+      "next_gate": "多层/stream/tempo 组合"
+    },
+    {
+      "id": "TASK-014",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/resident_runtime.zig",
+      "entry": null,
+      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false",
+      "next_gate": "统一公共契约；游戏宿主、state/event/lifetime"
+    },
+    {
+      "id": "TASK-015",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/stinger_policy.zig",
+      "entry": null,
+      "scope": "真实 stinger 和 duck policy；固定离线触发",
+      "next_gate": "游戏 clear event 因果触发与 transition 独立验证"
+    },
+    {
+      "id": "TASK-016",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/music/generation_registry.zig",
+      "entry": null,
+      "scope": "generation/retention/reload、迁移值契约",
+      "next_gate": "hot reload/rollback 及 checkpoint/stream 联合"
+    },
+    {
+      "id": "TASK-017",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "tools/sme_authoring/core/graph_project_v3.zig",
+      "entry": "sme-authored-scene-author-v1-check",
+      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色",
+      "next_gate": "一般项目、异构 native 及一致的 bank/export"
+    },
+    {
+      "id": "TASK-018",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "tools/sme_web_editor/package.json",
+      "entry": null,
+      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证",
+      "next_gate": "通用编排、浏览器输入、Native Windows、Live"
+    },
+    {
+      "id": "TASK-019",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "tools/sme_debug/protocol.zig",
+      "entry": null,
+      "scope": "observer/debug wire、Web saved execution timeline",
+      "next_gate": "确定调试器 frontend；real live/replay，不将 saved WAV 冒充"
+    },
+    {
+      "id": "TASK-020",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "examples/sme/owned_scene_cycle_demo.zig",
+      "entry": "sme-owned-scene-cycle-demo-build",
+      "scope": "受限四状态流式 demo/oracle，无有效 Fill/Stinger",
+      "next_gate": "同一项目游戏事件移动与 absent control，证明 realtime 合成"
+    },
+    {
+      "id": "TASK-021",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "tools/sme/validate.py",
+      "entry": null,
+      "scope": "测试与 wrapper 有，当前树无 .github workflow",
+      "next_gate": "clean clone, fixture, CI 全矩阵"
+    },
+    {
+      "id": "TASK-022",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "tools/sme_stress",
+      "entry": null,
+      "scope": "metrics/fault/device harness；有限历史证据",
+      "next_gate": "实际设备、恢复、切换、8 小时"
+    },
+    {
+      "id": "TASK-023",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "tools/sme/package_runtime.py",
+      "entry": null,
+      "scope": "runtime export/kit/source-only package 存在",
+      "next_gate": "clean install、legacy migration 与平台矩阵"
+    },
+    {
+      "id": "TASK-024",
+      "implementation": "unqualified",
+      "qualification": "NOT_QUALIFIED",
+      "source": "docs/tasks_sme/task-024-v1-product-qualification.md",
+      "entry": null,
+      "scope": "没有全项 release verdict PASS",
+      "next_gate": "所有硬门槛，独立审查"
+    },
+    {
+      "id": "TASK-025",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "src/runtime/runtime.zig",
+      "entry": null,
+      "scope": "ControlRuntime/Renderer、lease/completion、生产前置",
+      "next_gate": "统一公共入口及跨平台生命周期"
+    },
+    {
+      "id": "TASK-026",
+      "implementation": "partial",
+      "qualification": "NOT_QUALIFIED",
+      "source": "examples/sme/early_runtime_slice.zig",
+      "entry": null,
+      "scope": "早期 resident music + SFX slice 与测试",
+      "next_gate": "当前统一候选重复验证，以实际公共入口为准"
+    },
+    {
+      "id": "TASK-027",
+      "implementation": "route_changed",
+      "qualification": "NOT_QUALIFIED",
+      "source": "tools/sme_ui",
+      "entry": null,
+      "scope": "旧 GPU UI 底座有实现；作者 Web 路线取代 GPU-only 依赖",
+      "next_gate": "Web 输入焦点/IME/文本 smoke；native debugger 若选用再评估 GPU"
+    }
+  ]
+}

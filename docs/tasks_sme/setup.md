@@ -1,5 +1,7 @@
 # Bugu SME v1 实施上下文
 
+> 历史规划快照（2026-10-09）。当前实现状态、验收边界与 TS+Web 对旧 GPU-only 路线的执行覆盖见 [current-status.md](current-status.md) 及 [current-capabilities.json](current-capabilities.json)。下方 TODO/依赖图仅用于原始计划追溯，不据此调度旧 GPU 作者应用或计算完成率。
+
 文档状态：REVIEW（文档修订草案；完整 v1 范围不变，代码实施尚未开始）
 任务状态基线：TODO
 最后更新：2026-10-09
