@@ -48,3 +48,29 @@ src/music/api.zig 明确 full_runtime=false、streaming_runtime=false、fill_run
 - Exact original public source 4eb8489 (ledger changes only): build PASS; npm test 2104/2106, 2 fail, zero cancel/skip/todo. Failure A: draft-audition-http.unit.test.mjs, "SYNTHETIC completed draft fetch rejects changed render/output.wav", mock terminal timeout before tampering. Failure B: runtime-timeline-ui.unit.test.mjs, "explicit verified WAV load, paused/clamped approximate seek, graph selection and bound WAV download", seek disabled after simulated metadata. Isolated unchanged reproduction selector: both passed 2/2; this does not replace full-run failures.
 - B harness emitted loadedmetadata after a fixed number of event-loop turns rather than after real digest verification & URL attachment. Test-only fix: wait explicitly for verified source, then emit metadata. New controlled delayed WebCrypto test holds actual digest until after old premature event-loop window and verifies no early source/seek/autoplay; underlying digest still real. Targeted tests 2/2 and entire runtime-timeline-ui.unit.test.mjs 13/13. No production application source change. Full updated Web suite still NOT_RUN; failure A remains a load-sensitive unresolved terminal-timeout observation; do not just extend timeout or infer production bug.
 - Unicode submodule restored to its pinned ecd26be2e82be37609090942c14e518e57e905d8, actual Unicode check 2/2 build steps PASS. An experimental registration deferral was tried locally and discarded, no build registration change delivered. On native retry, Zig child compiler could not use read-only default cache; explicit ZIG_GLOBAL_CACHE_DIR and ZIG_LOCAL_CACHE_DIR in workspace are required in addition to build options for nested compilation. Relevant log outcomes are kept separately.
+
+### Bank gate（当前有效实跑）
+
+在完整恢复 21 个固定输入、恢复 pinned Unicode、显式设置 workspace Zig 缓存、撤销实验性 build graph 改动后，原生 Debug `zig build sme-bank-check -j2 --summary all` 退出 0，10/10 build steps，53/53 tests（music_bank_test 28/28、bank_source_test 25/25）。源代码与第一个 ledger 提交 fb79eae（公开树 b4db5d384a4c6f6e11fcf5509c20f00b5079d425）一致；后来 Web 测试修复与 native 编译输入无关。保留原失败过程与恢复证据；这关闭一次 Linux Debug 命名入口的执行缺口，而不是宣布 TASK-003 独立 whole-bank robustness、跨平台或 v1 完成。
+
+可复跑命令（源码 clone 根）：
+
+```sh
+git submodule update --init --depth 1 third_party/freetype third_party/miniaudio third_party/ogg third_party/opus third_party/unicodetools
+# use the exact verified backup Git repository, not copied/rebuilt goldens:
+python3 scripts/restore_sme_test_fixtures.py --history-git-dir /path/to/local/recovery.git
+python3 scripts/restore_sme_test_fixtures.py --verify-only
+mkdir -p .zig-cache .zig-global-cache
+export ZIG_LOCAL_CACHE_DIR="$PWD/.zig-cache" ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-global-cache"
+zig build sme-bank-check -j2 --summary all --cache-dir "$ZIG_LOCAL_CACHE_DIR" --global-cache-dir "$ZIG_GLOBAL_CACHE_DIR"
+```
+
+Source-only delivery still needs access to the exact synthetic test inputs; the restore tool does not silently download or regenerate them. Full clone/release CI must define distributable fixture provision separately. Native GPU, fonts and remaining device/frontend platform gates are not run by this named check.
+
+### Task 006 public runtime owner baseline
+
+Linux Debug five named entries: 35/40, 18/20 build steps, exit 1. Voice 18/18, Occupancy 2/2, Budget trace 3/3, Optional low-level 9/9, Optional owner 3/8 (5 crashed). Crashes share exact source location src/music/resident_runtime.zig scheduleTransition planner_query diagnostic. Ordinary resident path may legitimately have no streaming preparation; diagnostic arguments evaluated eagerly even if live diagnostic disabled. The existing prepare_enter diagnostic already guards null preparation. This is a genuine correctness defect, not a performance issue. Fix scoped to planner_query argument (no planner logic, acceptance, schedule, replay rules or test expectation changes). Re-run the actual owner suite, then the whole affected suite on the updated tree; do not count pre-fix results toward updated release qualification.
+
+修复 commit 5e17216f3b18c7b662b22bab391a4150de1a8eb6（公开等内容 f22a207b573ceb5bcd02bf09f5c71326678d339d），tree b3fae68a5c34aaaae0ea9c02b268d730066066fe，resident_runtime.zig blob de7e2877dd3c45b8934a1621b368930babd19f64。先复跑 optional owner 8/8、exit 0；再同源完整五入口重跑：40/40、20/20 build steps、exit 0，原四套 18/2/3/9 与 owner 8 全通过。原失败保留。没有改变调度器或测试值，也没有将旧分支未验证的 Windows 修复引入。TASK-006 整体独立审查、ReleaseSafe/Windows 及其他 profile 仍开。
+
+最后在同一修复源 tree b3fae68a5c34aaaae0ea9c02b268d730066066fe 复跑 Bank + Unicode：53/53、12/12 build steps、exit 0；Unicode 官方 fixture check 成功，未修改构建图。故该源 Linux Debug 两组 53 + 40 均已实跑通过。仍不合并为 release 百分比，不替代独立审查。后续优先真实 room-clear 公共 runtime loop 与 Web 当前版本回归/HTTP 终态超时定位，保留原生 Windows 等平台门槛。

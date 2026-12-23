@@ -24,4 +24,14 @@ for t in ledger["tasks"]:
     assert t["scope"] and t["next_gate"], t["id"]
     if t["entry"]:
         assert re.search(r'\.name\s*=\s*"' + re.escape(t["entry"]) + r'"', registrations), t["entry"]
+receipts = ledger.get("receipts", [])
+assert len({r["id"] for r in receipts}) == len(receipts), "duplicate receipt"
+for r in receipts:
+    assert r["task_ids"] and set(r["task_ids"]) <= expected, r["id"]
+    assert re.fullmatch(r"[0-9a-f]{40}", r["source_tree"]), r["id"]
+    assert r["environment"] and r["entry"] and r["limit"], r["id"]
+    assert r["result"] in {"PASS", "FAIL", "NOT_RUN"}, r["id"]
+    assert 0 <= r["passed"] <= r["total"], r["id"]
+    if r["result"] == "PASS":
+        assert r["passed"] == r["total"] and r["total"] > 0, r["id"]
 print(f"Ledger integrity PASS: {len(seen)} epics; {sum(t['entry'] is not None for t in ledger['tasks'])} registration locators; release NOT_QUALIFIED (no runtime executed)")
