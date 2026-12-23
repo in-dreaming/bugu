@@ -144,3 +144,15 @@ Linux Zig 0.16.0 Debug：第一轮 `zig build sme-runtime-constant-tempo-stinger
 - Linux Debug Zig 0.16.0 两轮：第一轮 sidechain + admission + crossfade contract + projection 46/46 exit0；新增 Stop 与 marker 负例后 sidechain + contract + V3 57/57 exit0；最终 distinct 76（15 sidechain、14 contract、28 V3、4 admission、15 projection），admission/projection 编译输入未变。另最初 projection 15/15 exit0。保留实际三轮日志。不是单次 76/76。
 
 后续优先游戏事件原子性、vertical Layer 与通用作者→宿主，以避免在固定示例里无限扩展；并保留长 rolling 多跳 continuous、triple overlap、精确同帧竞争、连续 Fill 的真实 fault/restart/fallback、Windows、Live/device/CI 等未关闭 gate。完整 release **NOT_QUALIFIED**。
+
+## 游戏事件原子接纳与 occurrence 去重（2026-12-23）
+
+生产源码 commit 101f95babc6bf08b9041f3be9d17e6e32f1e88bf / tree 6944368dd8ad044f69bda1ba2f0c8a4056980771。公开 owned scene facade 新增 `requestSceneEvent(bank, occurrence, target, overlay_id, sync)`：在同一个 Control owner/guard 内校验两个 sibling、预留真实 generation policy lease（失败 rollback）、scene 入队后仅写入无失败的 source/overlay ownership record。复用旧 scene 入队与 overlay ticket 生成路径。独立 scene/overlay API 保留；不依赖调用者先 trigger、tick 再 request，也不修改 Render 时钟、线程或环形缓存。
+
+- occurrence 为单 session 非零递增 ID（不是 room ID）；仅保留最近一次已接纳的 value tickets 和 intent，旧 occurrence 拒绝。相同 occurrence + bank/binding/transport/device identity + target/event/sync 重试返回原 ticket，无新计划或重定时；冲突则拒绝。ack 后仍返回 identity，不复活已释放的 receipt/lifetime storage。新游戏遭遇应递增 occurrence。
+- 真实 fixed 120 BPM 双场景、相同 compiled Bank，五种独立运行：absent/early/late/late retry/bypass。错误 target、错误 overlay ID 被拒绝且 queued_requests=0、overlay 未占用；已有独立 overlay 时也拒绝新 pair，原 overlay 仍正常执行。五组共 2389760 立体声 PCM samples 零超差（tol 0.00006，最大误差 0.000003119452851585436）。
+- late 原 event 162816、Stinger 168640、return 192640、overlay terminal 216640；重试在真实 Stinger boundary 后 256-frame step，测试未读取 ticket outcome 前发出（fixture 正常收集 receipts，并非人为停止 Control）。与单次 delivery 的 tickets、实际 overlay start phase、481280 个 PCM samples 的字节 SHA-256 一致；冲突 target/event/sync 和新 occurrence busy 均拒绝。ack 后重试不复活 overlay。第二次遭遇同房间新 occurrence：scene request=5、overlay serial=2，Stinger=312640，return=384640，实际执行；旧 occurrence 1 被拒绝。
+- 原 rolling source replay / 独立 bridge / 三种真实迟收据与读失败 / active overlay Stop / 短连续 Fill gap/touch / 两次淡化 Stop fixtures 现改用联合入口，原 PCM、phase、故障与零 retained 生命周期均通过。实际已经可闻的前缀不能回滚。
+- Linux Debug Zig 0.16.0：`zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-owned-scene-graph-v3-check sme-runtime-crossfade-contract-check -j2 --summary all` 独立 57/57 exit 0（15/28/14，pre-format tree d9ce8ded7b737e0a4067f081fe776d9d7e4760a1）；仅 test 的 slice 空格经 Zig fmt 规范化（production 及另外两 suite 输入不变），最终树 `zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check -j2 --summary all` 15/15 exit 0，fmt 和 git diff --check 通过。保留两次原始日志，distinct 57。
+
+**边界**：本轮仅同步接纳全有/全无和重复投递；不是异步两计划共同执行承诺。后续媒体/准备/调度失败仍由两个真实 ticket 各自报告；不能对已听到的声音伪造回滚。实际 ingress credits 耗尽的 lease rollback 及两计划未来发布/取消协调仍需独立故障验证；精确同帧 contention、跨进程事件幂等、通用 shipping game、动态 Layer、作者入口、Windows/Live/device 未资格化。完整 SME v1 **NOT_QUALIFIED**。
