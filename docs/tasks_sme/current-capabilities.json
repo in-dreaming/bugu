@@ -84,8 +84,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/planner.zig",
       "entry": "sme-planner-replay-test",
-      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝；真实 phase receipt 验证成功及 Stop before/during 的已执行前缀/取消后缀；独立非 state Fill segment 的 4 stems、实际 PCM 与取消通过；独立 Fill 迟收据、真实 read fault 与缺供给时旧 target 阻断、active overlay Stop 已验证",
-      "next_gate": "连续逐 hop overlap；同边界取消、fallback/recovery、动态 Cue"
+      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝；真实 phase receipt 验证成功及 Stop before/during 的已执行前缀/取消后缀；独立非 state Fill segment 的 4 stems、实际 PCM 与取消通过；独立 Fill 迟收据、真实 read fault 与缺供给时旧 target 阻断、active overlay Stop 已验证；短 full-span 独立桥段两跳连续 linear fade（2000/1500 frames）、gap/touch、双收据与 active Stinger Stop 正例通过",
+      "next_gate": "生产通用 continuous Fill、长 rolling tail、triple overlap、同边界取消、fallback/recovery、动态 Cue"
     },
     {
       "id": "TASK-010",
@@ -129,7 +129,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/resident_runtime.zig",
       "entry": null,
-      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过；混合离线 hard-cut Fill + direct fade + overlay/sidechain 正例通过",
+      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过；混合离线 hard-cut Fill + direct fade + overlay/sidechain 正例通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）",
       "next_gate": "统一公共契约；shipping_game 拒绝、room clear/transition 原子提交与失败/cancel lifecycle"
     },
     {
@@ -138,7 +138,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/stinger_policy.zig",
       "entry": null,
-      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证；长 rolling hard-cut Fill 与 enabled/bypass 的 PCM 并行组合通过",
+      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证；长 rolling hard-cut Fill 与 enabled/bypass 的 PCM 并行组合通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）",
       "next_gate": "通用 authoring/game host、连续 Fill、取消及设备"
     },
     {
@@ -183,7 +183,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "examples/sme/owned_scene_cycle_demo.zig",
       "entry": "sme-owned-scene-cycle-demo-build",
-      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过",
+      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）",
       "next_gate": "同一实际音乐项目通用 authoring→Bank→game host；独立/连续 Fill、动态层、Live/replay、设备"
     },
     {
@@ -479,6 +479,24 @@
       "passed": 16,
       "total": 16,
       "limit": "Test-only: first clean 15/15, final sidechain 12/12, unchanged admission 4/4. Three actual fault cuts: no Worker/Control after entry (fault 207872), actual scene-sound-11 read failure (208640), no Worker/Control before entry (199808). Bridge entry 192640 retained, exactly one executed and one cancelled phase; stale target 288640 silent even before late Control; fault physical bridge identity, one fault, no windows or allocated bytes retained. Withheld modes resident accent continues to natural terminal then silence. Active overlay Stop bridge=192640 stop=197248, stopped overlay terminal=197280 before natural 216640, stop ticket only after physical drain, silence from 197632 through old target, no fault. No new production code, no claim of continuous Fill, fallback/restart or same-frame race qualification."
+    },
+    {
+      "id": "continuous-full-span-fill-20261223",
+      "task_ids": [
+        "TASK-002",
+        "TASK-009",
+        "TASK-011",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "26dd94ce6e644191e51e1bd19bb3c4008527f63f",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug, pinned submodules, official Zig SHA verified",
+      "entry": "zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-room-clear-fill-admission-check sme-runtime-crossfade-contract-check sme-runtime-crossfade-projection-check; then sidechain/contract/owned-scene-graph-v3 checks",
+      "result": "PASS",
+      "passed": 76,
+      "total": 76,
+      "limit": "First integrated 46/46 exit0; second after added Stop+marker tests 57/57 exit0; 76 distinct final tests (15 sidechain +14 contract +28 V3 +4 admission +15 projection), unchanged projection/admission inputs. Actual 120 BPM two-state+independent bridge, first ramp 2000 / second 1500, bridge span 3000 or 2000 (1000 gap / touching); four same-bank enabled/bypass runs, 1729536 stereo PCM samples zero over 0.00006, max 3.052e-6, peak12 windows, retained0. Real Planner 1000 BPM test map 1 frame/tick gap1/touch/overlap1 rejection, real authored 25-frame triple-way overlap rejected before provider. Stop during first/second ramp 1 executed+1 cancelled /2+0, active overlay stopped/retired, exact committed state, stale target silence. Full span only (bridge including tail <=7168, no ring increase), fixed 120 BPM profile, not long rolling continuous, arbitrary paths, exact same-frame race, fallback or Live/device/Windows qualification."
     }
   ]
 }
