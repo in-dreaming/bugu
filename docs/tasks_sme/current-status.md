@@ -101,3 +101,16 @@ Linux Debug five named entries: 35/40, 18/20 build steps, exit 1. Voice 18/18, O
 - 实跑四组入口首次 38/39：取消测试在只看 snapshot.pending（含 in-flight 尚未发布的请求）时过早 Stop，实际无已发布 phase 可取消；旧断言要求两个取消 phase 不成立。修正测试等待真正 pending_plans owner 后重跑该入口，不改变期望数字、不动生产 scheduler。新核验：Stop before bridge：executed 0/cancelled 2；Stop after actual bridge +16000 frames：executed 1/cancelled 1。两组 committed state 保持 combat，原 target 帧 288640 之后实际 PCM 全零，prepared windows 0，retained=0。该入口 exit0 2/2，8/8 build steps。
 - 最终源码仅变更了上述取消测试的等待条件，另外三套编译输入不变：sidechain 9/9（含两组 PCM 及真实 acquired phase 对照），crossfade contract 13/13，owned scene cycle 15/15。合计四个入口 39 个独立 native tests 通过（分两次运行，不冒充首次全绿）。原失败与最终日志单独保存。
 - 当前仅覆盖 explicit one-bar hard-cut bridge 路径的 Stop before/during 与成功两阶段；未执行精确同帧争用、overlay 在取消中的联动、fault/recovery、continuous per-hop overlap、独立素材、Live/设备/Windows。完整 SME v1 NOT_QUALIFIED。下一迭代优先独立音乐桥及逐 hop 正确性、清房事件原子化，随后按技术债清单推进。
+
+## 独立 authored bridge（2026-12-23）
+
+源 commit 60416af5be47a586df2f0a7f37d0f0430f6f1e8c / tree c5cbc7100f8ceb67f595bddb192d2a8e719c8d12。保留原 source-replay，以及 mixed 显式 one-bar 硬切切片的 8 个总 segment、16 sources、最多 4 stems/segment、120 BPM/4/4、13 real voices/4 groups/1 stinger、8192-frame ring 限制。额外 bridge 必须是唯一非 state-owned segment，完整独立 Cue/layer/sound 归属，恰由显式 Fill 引用；不能把任意未选 segment 混入。state selector 与直接 fade 验证不放宽。
+
+真实 TOML→Compiler→Bank→public session→Worker/Render→独立 Opus PCM oracle；测试 bank 为 exploration/combat 两 states，另一个独立四 stem bridge，无对应 state/selector。Sidechain enabled/bypass 相同 bank 分别实际执行 combat=96640、bridge=192640、target=288640、accent=168640；每次 605952 stereo samples、24000 overlay/bridge frames，合计 1211904 samples zero over tolerance 0.00006，最大误差 0.0000030519162483415296。每次有 95821/96000 bridge frames 的独立 PCM 与错误的源段重播区分超过 tolerance。实收两阶段执行收据，peak windows=12，retained bytes=0。独立 bridge before/during Stop 复跑：0+2 / 1+1 执行/取消，旧 target 288640 后 PCM 为零，状态仍 combat，windows=0。旧线性 facade 对硬切规则的 InvalidBinding 对应 public source_io；明确 mixed profile 对额外未选孤立 segment 返回 unsupported_capability；两者 provider binds/opens 皆 0。
+
+Zig 0.16.0 / Linux Debug / pinned deps，命令：
+```sh
+zig build sme-runtime-room-clear-fill-admission-check sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-owned-scene-graph-v3-check sme-runtime-crossfade-contract-check -j2 --summary all
+zig build sme-runtime-room-clear-fill-admission-check -j2 --summary all
+```
+第一次 54/55：新负例误预期旧 facade 的错误分类，未改生产代码或放宽拒绝条件；按既有 InvalidBinding→source_io 映射修复该测试，第二次 4/4 exit 0；其余三个原实现/测试输入未改变，分别 10/10、28/28、13/13。合计 55 distinct tests across two runs，非一次全绿。原始失败与成功日志均保留。没有 Windows、Live、真实设备或通用 authoring qualification。下一步 continuous Fill 两跳 readiness 与实际执行/cancel/fault，检查 overlap gap、touching、1-frame overlap 的 PCM 和真实 ownership；不能把当前 hard-cut 标为连续。

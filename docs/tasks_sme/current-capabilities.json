@@ -84,8 +84,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/planner.zig",
       "entry": "sme-planner-replay-test",
-      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝；真实 phase receipt 验证成功及 Stop before/during 的已执行前缀/取消后缀",
-      "next_gate": "独立 authored bridge 和连续逐 hop overlap；同边界取消、overlay/fault/rollback、动态 Cue"
+      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝；真实 phase receipt 验证成功及 Stop before/during 的已执行前缀/取消后缀；独立非 state Fill segment 的 4 stems、实际 PCM 与取消通过",
+      "next_gate": "连续逐 hop overlap；同边界取消、overlay/fault/rollback、动态 Cue"
     },
     {
       "id": "TASK-010",
@@ -183,7 +183,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "examples/sme/owned_scene_cycle_demo.zig",
       "entry": "sme-owned-scene-cycle-demo-build",
-      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game",
+      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过",
       "next_gate": "同一实际音乐项目通用 authoring→Bank→game host；独立/连续 Fill、动态层、Live/replay、设备"
     },
     {
@@ -444,6 +444,23 @@
       "passed": 39,
       "total": 39,
       "limit": "Across two real runs: first 38/39 (test stopped accepted-but-not-published request; no phases existed), corrected wait for actual pending_plans in cancellation test only; rerun 2/2. Same other compile inputs 9/9, 13/13, 15/15. Actual bridge/target phase receipts; before/during cancellation 0+2 / 1+1, stale target never played, windows and requested allocated bytes drain. Not same-frame races, overlay stop composition, continuous fills, general graph, device or Live qualification."
+    },
+    {
+      "id": "independent-authored-bridge-20261223",
+      "task_ids": [
+        "TASK-002",
+        "TASK-009",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "c5cbc7100f8ceb67f595bddb192d2a8e719c8d12",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug; pinned dependencies",
+      "entry": "zig build sme-runtime-room-clear-fill-admission-check sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-owned-scene-graph-v3-check sme-runtime-crossfade-contract-check",
+      "result": "PASS",
+      "passed": 55,
+      "total": 55,
+      "limit": "54/55 first run, new rejection test initially expected unsupported_capability but old linear binding on hard-cut yields InvalidBinding mapped to source_io; corrected test only, targeted 4/4 rerun. Unchanged other inputs 10/10 sidechain, 28/28 graph V3, 13/13 contract. Actual TOML compiler 2 states + 1 independent Fill segment, 4 distinct stems each, 120 BPM one 96000-frame rolling hard-cut bridge; 1211904 new PCM samples zero over 0.00006, max error 3.052e-6, 95821/96000 bridge frames distinguish source replay per run. Before/during Stop 0 executed+2 cancelled / 1 executed+1 cancelled, stale target silent, windows/retained zero. Unselected orphan rejected, old profile rejects, binds/opens zero. Continuous per-hop fades, generalized authoring, Windows, Live, device not qualified."
     }
   ]
 }
