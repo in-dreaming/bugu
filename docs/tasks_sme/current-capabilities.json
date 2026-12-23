@@ -84,8 +84,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/planner.zig",
       "entry": "sme-planner-replay-test",
-      "scope": "Cue/Fill 规划及有限真实 0/1/2 fill",
-      "next_gate": "partial fill/cancel/reload/组合"
+      "scope": "已有 0/1/2 bounded Fill；真实一步连续 Fill Bank 在组合 scene/Sidechain load 被拒绝（UnsupportedCapability，0 provider bind/open）",
+      "next_gate": "扩展组合 runtime 契约；Fill 连续/取消/rollback、动态 Cue；不降低 admission guard"
     },
     {
       "id": "TASK-010",
@@ -111,8 +111,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/layers.zig",
       "entry": null,
-      "scope": "layer/controller/curve/span；已有有限组合",
-      "next_gate": "通用 stinger/stream/sidechain 叠加"
+      "scope": "有限四层真实 stream/clear Stinger/Sidechain 组合离线 PCM 验证；未证明动态纵向层变化",
+      "next_gate": "动态 layer/curve/controller 与组合 Fill、shipping game"
     },
     {
       "id": "TASK-013",
@@ -120,8 +120,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/mixer/bus_graph.zig",
       "entry": "sme-compiled-bus-runtime-check",
-      "scope": "Bus DAG、automation duck、signal sidechain",
-      "next_gate": "多层/stream/tempo 组合"
+      "scope": "Bus DAG、automation duck、signal sidechain；清房晚事件全 6000-frame overlap 与 bypass 同 Bank PCM 对照通过",
+      "next_gate": "任意 graph/controller、Fill/stream、real-time device"
     },
     {
       "id": "TASK-014",
@@ -129,8 +129,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/resident_runtime.zig",
       "entry": null,
-      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；原 resident optional owner 崩溃修复，8/8，相关 5 suites 40/40",
-      "next_gate": "统一公共契约；游戏宿主、state/event/lifetime"
+      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过",
+      "next_gate": "统一公共契约；shipping_game 拒绝、room clear/transition 原子提交与失败/cancel lifecycle"
     },
     {
       "id": "TASK-015",
@@ -138,8 +138,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/stinger_policy.zig",
       "entry": null,
-      "scope": "真实 stinger 和 duck policy；固定离线触发",
-      "next_gate": "游戏 clear event 因果触发与 transition 独立验证"
+      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证",
+      "next_gate": "真实 authoring host 绑定用户事件；Fill 与 runtime 完整组成，取消及设备"
     },
     {
       "id": "TASK-016",
@@ -183,8 +183,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "examples/sme/owned_scene_cycle_demo.zig",
       "entry": "sme-owned-scene-cycle-demo-build",
-      "scope": "受限四状态流式 demo/oracle，无有效 Fill/Stinger",
-      "next_gate": "同一项目游戏事件移动与 absent control，证明 realtime 合成"
+      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，无实际 Fill，非 shipping_game",
+      "next_gate": "同一实际音乐项目通用 authoring→Bank→game event host；非零 Fill、动态层、Live/replay、设备"
     },
     {
       "id": "TASK-021",
@@ -192,8 +192,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme/validate.py",
       "entry": null,
-      "scope": "测试与 wrapper 有，当前树无 .github workflow；clean baseline Web 2104/2106（2 fail）",
-      "next_gate": "clean clone, fixture, CI 全矩阵"
+      "scope": "测试与 wrapper 有，无 .github workflow；clean baseline Web 2104/2106 历史失败；最新 f7182b3 Web 2107/2107，无超时复现；原示例 98/98 源包测试及 24/24 native named checks",
+      "next_gate": "clean clone CI 固定 fixtures/toolchain，保留历史超时根因未确认，跨平台全矩阵"
     },
     {
       "id": "TASK-022",
@@ -332,6 +332,85 @@
       "passed": 53,
       "total": 53,
       "limit": "53 Bank/source tests plus separate Unicode helper success; no whole-product or independent reviewer claim."
+    },
+    {
+      "id": "web-clean-updated-20261223",
+      "task_ids": [
+        "TASK-018",
+        "TASK-019",
+        "TASK-021"
+      ],
+      "source_tree": "4c6e19e3a8d6571bf3b9fbc7c3612fb2669e1455",
+      "environment": "Linux Node 24.24.0",
+      "entry": "npm run build; npm test",
+      "result": "PASS",
+      "passed": 2107,
+      "total": 2107,
+      "limit": "Previous timeout in successful() awaiting draft-audition terminal not reproduced; root cause unproven. Web test only; no native/device claim."
+    },
+    {
+      "id": "lantern-source-20261223",
+      "task_ids": [
+        "TASK-020",
+        "TASK-021"
+      ],
+      "source_tree": "cf26b8726a4ba3c4d9e32104baeb289ff634a45c",
+      "environment": "Linux Python 3, original generator hashes",
+      "entry": "seven materialize.py --verify-source-only; seven test_source.py suites (stream-direct with actual generated audio)",
+      "result": "PASS",
+      "passed": 98,
+      "total": 98,
+      "limit": "7 source contracts; 98 distinct tests including authentic source audio. No production code or media hash altered."
+    },
+    {
+      "id": "lantern-original-runtime-oracle-20261223",
+      "task_ids": [
+        "TASK-009",
+        "TASK-012",
+        "TASK-014",
+        "TASK-020"
+      ],
+      "source_tree": "cf26b8726a4ba3c4d9e32104baeb289ff634a45c",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug; exact pinned dependencies",
+      "entry": "sme-compiler build; sme-owned-scene-cycle-demo-build; sme-owned-scene-cycle-oracle-build; native binaries executed",
+      "result": "PASS",
+      "passed": 1,
+      "total": 1,
+      "limit": "Original 16 stems, 1635584 compared samples, 0 mismatches, 48000 complete overlap frames, 3200 excluded boundary frames. Fixed 4-state route; no Fill/Stinger or physical device. Test-only changes in candidate tree 2faa4ac0 not used by these three runtime binaries."
+    },
+    {
+      "id": "clear-causal-room-20261223",
+      "task_ids": [
+        "TASK-009",
+        "TASK-012",
+        "TASK-013",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "2faa4ac02fdccaba3db03a81e77694f7b879fe2e",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug",
+      "entry": "zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-owned-scene-cycle-check",
+      "result": "PASS",
+      "passed": 23,
+      "total": 23,
+      "limit": "4 causal A/B/absent/bypass cases on one compiled synthetic bank, 1911808 compared samples, no over tolerance; no dynamic vertical layers, actual Fill, real game or device."
+    },
+    {
+      "id": "clear-fill-admission-negative-20261223",
+      "task_ids": [
+        "TASK-009",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "9075ad6d5971956a21d362821d3103a9091853a8",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug",
+      "entry": "zig build sme-runtime-room-clear-fill-admission-check",
+      "result": "PASS",
+      "passed": 1,
+      "total": 1,
+      "limit": "Valid continuous nonzero Fill bank loaded by bank parser/validator, combined scene-sidechain profile rejects before provider bind/open. This PASS is a failure-closure proof, not Fill composition support."
     }
   ]
 }
