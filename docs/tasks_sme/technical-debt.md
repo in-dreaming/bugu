@@ -1,0 +1,26 @@
+# SME v1 技术债闭环
+
+当前发布资格：**NOT_QUALIFIED**。以 [current-status.md](current-status.md) 与 [current-capabilities.json](current-capabilities.json) 记录的逐项证据为准；原有 27 个 epic 的正式状态不由本清单覆盖。
+
+原则：优先消除真实产品使用中的阻塞，不反复优化已具备证据的旧性能路径。改动先以最小可复现用例证实问题，再通过真实 public entry 验证独立输出和所有权生命周期。已有 bounded profile 的正反例都保留。拒绝非法内容的测试通过不表示合法内容具备播放能力。每项关闭必须记录源码 commit/tree、固定输入、运行环境及命令、可检查的实际结果、残留边界。
+
+| 优先级 | 技术债 | 关闭依据（不是仅代码存在） |
+| --- | --- | --- |
+| P0 | 组合 runtime，Cue + 非零 Fill + streaming + overlay / sidechain | 同 Bank 的 absent/A/B；独立按源游标对比每 hop PCM；长 Fill 的 rolling 供给和实际执行/取消收据；正常 direct edge 不回归；连续 overlap 按 hop 独立验证，而非放宽 direct gate。 |
+| P0 | 游戏事件事务 | 单个 game state/event 入口的接受/拒绝/取消语义明确；Stinger 和 return 不得在第二步拒绝时留下不应出现的副作用；早/同边界/晚事件实际渲染；拒绝和重复事件不改变已执行历史。 |
+| P0 | 动态 vertical layer 与 graph | 运行时参数驱动独立 stems；图切换、Fill 和增益曲线组合；source/target 归属、实际干湿 PCM、上限和窗口所有权。 |
+| P0 | 通用作者到宿主路径 | 新建任意受支持形态项目，import、编辑 Cue/Fill/layers、preview、undo/redo、Save As、Build、导出后由独立游戏宿主加载。明确 supported shape，不能通过切换 demo 专属硬编码 profile 假装通用。 |
+| P1 | Runtime profile 统一 | 从每个既有真实实现中提取可执行契约，决定哪些组合可共用，旧 API 兼容或明确迁移，运行时按实际 Bank 能力选择；统一 debug/诊断，减少 duplicated admission；不先改 full_runtime flag。 |
+| P1 | Windows 原生路径/媒体 | E: 路径、Unicode/空格、异步读取正常及失败收据；Windows x64 实机 native author/media/runtime 回归，不以 Linux 或 cross-link 代替。 |
+| P1 | 进程托管及文件安全 | native Windows Job Object 控制断连/父子退出/超时/正常终止及无关进程存活；private DACL/owner/reparse/identity 校验；同卷 fresh directory 原子发布，禁止无资格覆盖和路径逃逸。 |
+| P1 | Live 与 replay | saved WAV 与 native Live 两条入口真实身份；新进程重放各合格组合、严格因果/错误模式、篡改拒绝；跨平台 replay 及存在非确定性差异的明确上报。 |
+| P1 | 设备与健壮性 | 实际音频后端、pause/resume/device loss/close、布局一致性；8 小时实际运行未发生 underrun、泄漏或控制卡死，保存明确输出与测量。 |
+| P1 | 基线和 CI | 从 clean clone 可获得规定合成 fixtures，精确 pin 的 Zig/Node 与 submodules；Linux/Windows 独立 CI、ReleaseSafe / Debug 入口均可复跑；未执行不标 PASS。保留原 goldens，不以替代重建绕过。 |
+| P2 | 产品交付与迁移 | SDK 示例、可安装包、Bank/schema 版本迁移、诊断与限制文档，真实用户项目走通；对照原 27 个 release epic 独立验收并注明未覆盖项。 |
+
+## 组合实现约束
+
+- Planner 已经能构建 Fill entry/tail/stop 及 target entry，但现有 direct projection 认证单个无 Fill 的 source→target fade；旧 rolling Fill lowering 是零 overlap、一次性发布整个 phase block，不能直接继承为 continuous 方案。
+- 首先让 **显式 mixed hard-cut Fill** 与其他 direct fade 共享现有 Control/Worker/Render 及请求-owned PCM。长桥必须实际滚动补给，不扩大环形缓存掩盖供给问题。主状态只在 target-entry 的 acquired receipt 提交，不在第一个 Fill 进入时提交。
+- 后续 continuous Fill 要对每个 hop 的 overlap / source-tail 及 target head 单独证明，以及明确已执行 phase 前缀、当前物理组、未来 suffix 的取消/回滚。未来尚未播放的 Fill 尾部不能被当前 live-source 的 readiness 冒充；需要独立 window ownership 和 deadline/fault 处理。Render 仍只执行已准备的无锁无分配命令；计划或预计 PCM 不算执行。
+- 每个能力切片都对比旧 profile 的拒绝行为、资源归还以及真实数据。最终把证据扩展至独立 authored bridge（而非仅重播 source bar）、通用图、通用 authoring 与 shipping host。

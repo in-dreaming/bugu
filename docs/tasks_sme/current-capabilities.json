@@ -84,8 +84,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/planner.zig",
       "entry": "sme-planner-replay-test",
-      "scope": "已有 0/1/2 bounded Fill；真实一步连续 Fill Bank 在组合 scene/Sidechain load 被拒绝（UnsupportedCapability，0 provider bind/open）",
-      "next_gate": "扩展组合 runtime 契约；Fill 连续/取消/rollback、动态 Cue；不降低 admission guard"
+      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝",
+      "next_gate": "phase receipts/取消/失败/rollback；实际独立桥素材与连续逐 hop overlap，动态 Cue；不降低 admission guard"
     },
     {
       "id": "TASK-010",
@@ -129,7 +129,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/resident_runtime.zig",
       "entry": null,
-      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过",
+      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过；混合离线 hard-cut Fill + direct fade + overlay/sidechain 正例通过",
       "next_gate": "统一公共契约；shipping_game 拒绝、room clear/transition 原子提交与失败/cancel lifecycle"
     },
     {
@@ -138,8 +138,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/stinger_policy.zig",
       "entry": null,
-      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证",
-      "next_gate": "真实 authoring host 绑定用户事件；Fill 与 runtime 完整组成，取消及设备"
+      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证；长 rolling hard-cut Fill 与 enabled/bypass 的 PCM 并行组合通过",
+      "next_gate": "通用 authoring/game host、连续 Fill、取消及设备"
     },
     {
       "id": "TASK-016",
@@ -183,8 +183,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "examples/sme/owned_scene_cycle_demo.zig",
       "entry": "sme-owned-scene-cycle-demo-build",
-      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，无实际 Fill，非 shipping_game",
-      "next_gate": "同一实际音乐项目通用 authoring→Bank→game event host；非零 Fill、动态层、Live/replay、设备"
+      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game",
+      "next_gate": "同一实际音乐项目通用 authoring→Bank→game host；独立/连续 Fill、动态层、Live/replay、设备"
     },
     {
       "id": "TASK-021",
@@ -411,6 +411,22 @@
       "passed": 1,
       "total": 1,
       "limit": "Valid continuous nonzero Fill bank loaded by bank parser/validator, combined scene-sidechain profile rejects before provider bind/open. This PASS is a failure-closure proof, not Fill composition support."
+    },
+    {
+      "id": "mixed-rolling-fill-20261223",
+      "task_ids": [
+        "TASK-009",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "19ffd7d2e3cf8929f63772e75d7efcc56e1035af",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug",
+      "entry": "zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-room-clear-fill-admission-check",
+      "result": "PASS",
+      "passed": 10,
+      "total": 10,
+      "limit": "Explicit 120 BPM offline mixed one-bar rolling hard-cut bridge repeats source bar; direct 6000-frame fades + Stinger + enabled/bypass fixed sidechain. Two actual PCM variants, 1211904 samples, zero over tolerance, peak 12 prepared windows, retained=0. Old continuous Fill rejection preserved. Continuous Fill, cancellation suffix, arbitrary authoring, shipping_game, Live/replay, Windows not qualified."
     }
   ]
 }
