@@ -432,10 +432,19 @@ test "gameplay clear absent early late and bypass drive real PCM and scene recei
 }
 
 test "explicit mixed rolling return Fill, direct fade and audible Stinger sidechain" {
+    try mixedFill(false);
+}
+test "independent authored rolling bridge with distinct stems, direct fade and audible Stinger sidechain" {
+    try mixedFill(true);
+}
+fn mixedFill(independent: bool) !void {
     try f.beginBudget();
     defer f.endBudget();
     var shape = spec(120);
     shape.rolling_fill_edge = 1;
+    shape.independent_bridge = independent;
+    if (independent) shape.counts = &.{ 4, 4, 4 };
+    const bridge_segment: usize = if (independent) 2 else 1;
     const bytes = try f.buildGraph(shape);
     defer f.a.free(bytes);
     var oracle = try f.Oracle.initConstantTempo(bytes, 120);
@@ -494,14 +503,17 @@ test "explicit mixed rolling return Fill, direct fade and audible Stinger sidech
         var max_error: f64 = 0;
         var samples: usize = 0;
         var mixed_fill: usize = 0;
+        var wrong_source_samples: usize = 0;
         var frame = start + 1024;
         while (frame < host.frames) : (frame += 1) {
             const music = if (frame < combat) try oracle.sum(0, frame - start) else if (frame < combat + 6000) mixed: {
                 const mix = @as(f64, @floatFromInt(frame - combat)) / 6000.0;
                 break :mixed (1 - mix) * try oracle.sum(0, frame - start) + mix * try oracle.sum(1, frame - combat);
-            } else if (frame < bridge) try oracle.sum(1, frame - combat) else if (frame < target) try oracle.sum(1, frame - bridge) else try oracle.sum(0, frame - target);
+            } else if (frame < bridge) try oracle.sum(1, frame - combat) else if (frame < target) try oracle.sum(bridge_segment, frame - bridge) else try oracle.sum(0, frame - target);
             const active = frame >= onset and frame < end;
             if (active and frame >= bridge and frame < target) mixed_fill += 1;
+            if (independent and frame >= bridge and frame < target and
+                @abs(music - try oracle.sum(1, frame - bridge)) > 0.00006) wrong_source_samples += 1;
             const add: f64 = if (active) @as(f64, accent[0]) * @sqrt(@as(f64, 0.5)) else 0;
             const reduction = if (enabled and active) @min(@as(f64, 12), @max(@as(f64, 0), (20 * @log10(@abs(add)) + 18) * 0.75)) else 0;
             const expected = @min(@as(f64, 1), @max(@as(f64, -1), music * std.math.pow(f64, 10, -reduction / 20) + add));
@@ -513,8 +525,9 @@ test "explicit mixed rolling return Fill, direct fade and audible Stinger sidech
             }
         }
         try t.expectEqual(@as(usize, 24000), mixed_fill);
+        if (independent) try t.expect(wrong_source_samples > 48000);
         try t.expect(host.peak_windows >= 12);
-        std.debug.print("mixed rolling fill sidechain={} combat={d} bridge={d} target={d} accent={d} PCM={d} overlay-fill={d} max_error={d} peak_windows={d}\n", .{ enabled, combat, bridge, target, onset, samples, mixed_fill, max_error, host.peak_windows });
+        std.debug.print("mixed rolling fill independent={} sidechain={} combat={d} bridge={d} target={d} accent={d} PCM={d} overlay-fill={d} distinguish-source={d} max_error={d} peak_windows={d}\n", .{ independent, enabled, combat, bridge, target, onset, samples, mixed_fill, wrong_source_samples, max_error, host.peak_windows });
         try stopUnload(host);
         try finish(host, &done);
     }

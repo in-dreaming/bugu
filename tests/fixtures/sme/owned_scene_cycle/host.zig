@@ -192,7 +192,7 @@ pub const Host = struct {
             .sidechain_v1 => try f.Session.createSceneStingerSidechainV1(a, f.config, admission, overlay orelse return error.InvalidFixtureGraph, bindings, sidechain),
         };
         retain = true;
-        self.* = .{ .bytes = bytes, .pcm = pcm, .session = session, .worker = .{ .session = session, .call_budget = .scene_cycle }, .actual = actual, .provider = undefined, .scene_count = @min(spec.counts.len, 8), .initial_state = f.graphState(spec.initial), .mixed_fill = profile == .rolling_fill_sidechain_v1 };
+        self.* = .{ .bytes = bytes, .pcm = pcm, .session = session, .worker = .{ .session = session, .call_budget = .scene_cycle }, .actual = actual, .provider = undefined, .scene_count = @min(spec.counts.len - @intFromBool(spec.independent_bridge), 8), .initial_state = f.graphState(spec.initial), .mixed_fill = profile == .rolling_fill_sidechain_v1 };
         for (spec.counts[0..self.scene_count], 0..) |count, i| {
             self.layer_counts[i] = count;
             self.scene_states[i] = f.graphState(i);

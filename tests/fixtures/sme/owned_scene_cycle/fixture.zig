@@ -301,6 +301,7 @@ pub const GraphSpec = struct {
     initial: usize = 0,
     reverse_edges: bool = false,
     rolling_fill_edge: ?usize = null,
+    independent_bridge: bool = false,
 };
 pub fn graphState(index: usize) music.MusicStateId {
     var name: [48]u8 = undefined;
@@ -326,6 +327,9 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
     for (spec.counts) |count| total += count;
     if (total > 16) return error.InvalidFixtureGraph;
     const cut = if (spec.rolling_fill_edge) |index| (if (index >= spec.edges.len or spec.constant_bpm != 120 or spec.edges[index].from >= spec.counts.len or spec.edges[index].to != spec.initial) return error.InvalidFixtureGraph else spec.edges[index]) else null;
+    const state_count = spec.counts.len - @intFromBool(spec.independent_bridge);
+    if (state_count == 0 or spec.initial >= state_count or (spec.independent_bridge and cut == null)) return error.InvalidFixtureGraph;
+    for (spec.edges) |edge| if (edge.from >= state_count or edge.to >= state_count) return error.InvalidFixtureGraph;
     const original = @embedFile("project.toml");
     const prefix = original[0..std.mem.indexOf(u8, original, "[[states]]").?];
     const long_loop = try std.mem.replaceOwned(u8, a, prefix, "7680", "15360");
@@ -341,9 +345,9 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(a);
     try out.appendSlice(a, header);
-    for (spec.counts, 0..) |_, i| try graphPrint(&out, "[[states]]\nid=\"graph-state-{d}\"\nselector=\"graph-selector-{d}\"\n\n", .{ i, i });
-    for (spec.counts, 0..) |_, i| try graphPrint(&out, "[[selectors]]\nid=\"graph-selector-{d}\"\ncandidates={{first={d},count=1}}\n\n", .{ i, i });
-    for (spec.counts, 0..) |_, i| try graphPrint(&out, "[[candidates]]\nid=\"graph-choice-{d}\"\nsegment=\"graph-segment-{d}\"\n\n", .{ i, i });
+    for (spec.counts[0..state_count], 0..) |_, i| try graphPrint(&out, "[[states]]\nid=\"graph-state-{d}\"\nselector=\"graph-selector-{d}\"\n\n", .{ i, i });
+    for (spec.counts[0..state_count], 0..) |_, i| try graphPrint(&out, "[[selectors]]\nid=\"graph-selector-{d}\"\ncandidates={{first={d},count=1}}\n\n", .{ i, i });
+    for (spec.counts[0..state_count], 0..) |_, i| try graphPrint(&out, "[[candidates]]\nid=\"graph-choice-{d}\"\nsegment=\"graph-segment-{d}\"\n\n", .{ i, i });
     var first: usize = 0;
     for (spec.counts, 0..) |count, i| {
         try graphPrint(&out, "[[segments]]\nid=\"graph-segment-{d}\"\nstorage=\"streaming\"\nlayers={{first={d},count={d}}}\ncues={{first={d},count=2}}\nloop_end=384000\n\n", .{ i, first, count, i * 2 });
@@ -356,9 +360,10 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
             first += 1;
         }
     }
-    for (spec.counts, 0..) |_, i| try graphPrint(&out, "[[cues]]\nid=\"graph-entry-{d}\"\nsegment=\"graph-segment-{d}\"\nkind=\"entry\"\n\n[[cues]]\nid=\"graph-exit-{d}\"\nsegment=\"graph-segment-{d}\"\nkind=\"exit\"\ntick={d}\ntail_frames={d}\n\n", .{ i, i, i, i, if (spec.exit_ticks) |ticks| ticks[i] else @as(u64, 3840), @as(u32, if (cut != null and cut.?.from == i) 0 else 6000) });
+    for (spec.counts, 0..) |_, i| try graphPrint(&out, "[[cues]]\nid=\"graph-entry-{d}\"\nsegment=\"graph-segment-{d}\"\nkind=\"entry\"\n\n[[cues]]\nid=\"graph-exit-{d}\"\nsegment=\"graph-segment-{d}\"\nkind=\"exit\"\ntick={d}\ntail_frames={d}\n\n", .{ i, i, i, i, if (spec.exit_ticks) |ticks| ticks[i] else @as(u64, 3840), @as(u32, if (cut != null and (cut.?.from == i or (spec.independent_bridge and i == state_count))) 0 else 6000) });
     if (cut) |edge| {
-        try graphPrint(&out, "[[fills]]\nid=\"return-bridge\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\nsteps={{first=0,count=1}}\n\n[[fill_steps]]\nid=\"return-bridge-step\"\nsegment=\"graph-segment-{d}\"\nentry=\"graph-entry-{d}\"\nexit=\"graph-exit-{d}\"\n\n", .{ edge.from, edge.to, edge.from, edge.from, edge.from });
+        const bridge = if (spec.independent_bridge) state_count else edge.from;
+        try graphPrint(&out, "[[fills]]\nid=\"return-bridge\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\nsteps={{first=0,count=1}}\n\n[[fill_steps]]\nid=\"return-bridge-step\"\nsegment=\"graph-segment-{d}\"\nentry=\"graph-entry-{d}\"\nexit=\"graph-exit-{d}\"\n\n", .{ edge.from, edge.to, bridge, bridge, bridge });
     } else {
         try graphPrint(&out, "[[fills]]\nid=\"unused-zero-step\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\nsteps={{first=0,count=0}}\n\n", .{ spec.counts.len - 1, spec.initial });
     }

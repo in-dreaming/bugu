@@ -1886,10 +1886,14 @@ pub const MusicRuntime = struct {
         const edges = t.transitions.len;
         const cut_id = self.config_v1.crossfade.hard_cut_fill_transition;
         if (cut_id != null and (bpm != 120 or authored != null or fixed_meter or self.scene_sidechain == null or t.fill_steps.len != 1)) return error.UnsupportedCapability;
+        // The one declared Fill may own one non-state segment. No other
+        // unselected segment enters this bounded profile.
+        const segment_count = t.segments.len;
+        const independent_bridge = cut_id != null and segment_count == n + 1;
         if (n < 2 or n > 8 or edges < 1 or edges > 8 or value.sources.len != 16 or t.sounds.len != 16 or
-            t.segments.len != n or t.selectors.len != n or t.candidates.len != n or t.cues.len != n * 2 or
+            (segment_count > 8 or (segment_count != n and !independent_bridge)) or t.selectors.len != n or t.candidates.len != n or t.cues.len != segment_count * 2 or
             t.transition_paths.len != edges or self.config_v1.crossfade.bindings.len + @intFromBool(cut_id != null) != edges or
-            t.layers.len < n or t.layers.len > 16 or t.themes.len != 1 or t.buses.len != 1 or
+            t.layers.len < segment_count or t.layers.len > 16 or t.themes.len != 1 or t.buses.len != 1 or
             t.platforms.len != 1 or t.tempos.len != 1 or (authored == null and t.tempo_spans.len != 1) or t.fills.len != 1) return error.UnsupportedCapability;
         inline for (std.meta.fields(s.Tables)) |field| {
             const table: s.Table = @field(s.Table, field.name);
@@ -1956,10 +1960,20 @@ pub const MusicRuntime = struct {
             candidates[ci] = true;
             const candidate = t.candidates[ci];
             const si = candidate.segment;
-            if (si >= n or segments[si] or !std.meta.eql(candidate, s.Candidate{ .segment = si, .authored_order = candidate.authored_order })) return error.UnsupportedCapability;
+            if (si >= segment_count or segments[si] or !std.meta.eql(candidate, s.Candidate{ .segment = si, .authored_order = candidate.authored_order })) return error.UnsupportedCapability;
             segments[si] = true;
             state_segments[index] = si;
-            const segment = t.segments[si];
+        }
+        const bridge_segment: ?u32 = if (independent_bridge) blk: {
+            const step = t.fill_steps[0];
+            if (step.segment >= segment_count or segments[step.segment]) return error.UnsupportedCapability;
+            break :blk step.segment;
+        } else null;
+        var segment_entries: [8]u32 = undefined;
+        var segment_exits: [8]u32 = undefined;
+        for (t.segments, 0..) |segment, segment_index| {
+            const si: u32 = @intCast(segment_index);
+            if (!segments[si] and bridge_segment != si) return error.UnsupportedCapability;
             if (segment.layers.count < 1 or segment.layers.count > 4 or segment.layers.first > t.layers.len or
                 segment.layers.count > t.layers.len - segment.layers.first or segment.cues.count != 2 or
                 segment.cues.first > t.cues.len or segment.cues.count > t.cues.len - segment.cues.first or
@@ -1985,7 +1999,7 @@ pub const MusicRuntime = struct {
                     },
                     .exit => {
                         const timed = self.owned_stream_stages.?.cue_exit_timing;
-                        const tail: u32 = if (cut_id != null and t.fills[0].source_exit == qi) 0 else 6000;
+                        const tail: u32 = if (cut_id != null and (t.fills[0].source_exit == qi or bridge_segment == si)) 0 else 6000;
                         if (authored) |facts| {
                             const map = try clock.Map.init(t, 0, &.{}, t.platforms[0]);
                             if (exit != null or cue.tick <= facts.final_region_start_tick or cue.tick >= facts.loop_ticks or
@@ -1999,8 +2013,12 @@ pub const MusicRuntime = struct {
                     else => return error.UnsupportedCapability,
                 }
             }
-            state_entries[index] = entry orelse return error.UnsupportedCapability;
-            state_exits[index] = exit orelse return error.UnsupportedCapability;
+            segment_entries[si] = entry orelse return error.UnsupportedCapability;
+            segment_exits[si] = exit orelse return error.UnsupportedCapability;
+        }
+        for (state_segments[0..n], 0..) |si, index| {
+            state_entries[index] = segment_entries[si];
+            state_exits[index] = segment_exits[si];
         }
         for (layers[0..t.layers.len]) |owned| if (!owned) return error.UnsupportedCapability;
         if (t.themes[0].initial_segment != state_segments[initial]) return error.UnsupportedCapability;
@@ -2029,10 +2047,11 @@ pub const MusicRuntime = struct {
             const path = t.transition_paths[rule.paths.first];
             if (!std.meta.eql(path, s.TransitionPath{ .key = path.key, .transition = @intCast(index), .source_exit = state_exits[rule.from], .target_entry = state_entries[rule.to], .fill = if (is_cut) 0 else s.none, .handoff = if (is_cut) .hard_cut else .continuous })) return error.UnsupportedCapability;
             if (is_cut) {
-                // First mixed slice: replay the source state as a one-bar bridge.
-                // A distinct request-owned group/decoder is still required.
+                // Exactly one authored one-bar bridge: either the prior
+                // source-replay shape or one independently owned segment.
+                const si = bridge_segment orelse state_segments[rule.from];
                 if (sentinel.source_exit != path.source_exit or sentinel.target_entry != path.target_entry or
-                    !std.meta.eql(t.fill_steps[0], s.FillStep{ .segment = state_segments[rule.from], .entry = state_entries[rule.from], .exit = state_exits[rule.from] })) return error.UnsupportedCapability;
+                    !std.meta.eql(t.fill_steps[0], s.FillStep{ .segment = si, .entry = segment_entries[si], .exit = segment_exits[si] })) return error.UnsupportedCapability;
             } else {
                 const layout = try bank.transition_validation.boundedDirectTailLayout(t, path, t.platforms[value.loaded.metadata.profile]);
                 if (layout.crosses_loop or layout.fade_frames != 6000) return error.UnsupportedCapability;
@@ -15270,7 +15289,8 @@ pub const OwnedStreamStageSessionV1 = opaque {
         return result;
     }
     /// Mixed offline graph: one explicit rolling one-bar hard-cut fill edge,
-    /// other edges retain direct linear fades. No Live/replay qualification.
+    /// with an optional independent non-state segment; other edges retain
+    /// direct linear fades. At most eight total segments; no Live/replay qualification.
     pub fn createSceneRollingFillStingerSidechainV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, direct_ids: []const u64, fill_id: u64, sidechain: FixedSidechainConfig) !*OwnedStreamStageSessionV1 {
         if (config.kind != .offline or config.streamed_fill_mode != .full_span or config.crossfade.bindings.len != 0 or config.crossfade.hard_cut_fill_transition != null or direct_ids.len == 0 or direct_ids.len > 7) return error.UnsupportedCapability;
         if (admission.voice.max_real_voices < 13 or admission.voice.max_groups < 4 or admission.voice.max_stingers < 1) return error.VoiceBudgetExceeded;
