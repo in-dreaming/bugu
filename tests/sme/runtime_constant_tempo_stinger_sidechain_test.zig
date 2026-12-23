@@ -288,3 +288,145 @@ test "constant Stinger sidechain installed graph render shutdown releases real r
     try t.expectEqual(@as(usize, 0), retired.graph_dsp_charged_bytes);
     try finish(host, &done); // Actual provider retirement, Worker join and final zero leases.
 }
+
+// Causal game-host witness: the Runtime sees the room-clear event through the
+// same public scene/overlay API a host would call. Times below are test input
+// delivery windows, never an authoring/preview trigger baked into the bank.
+const RoomClear = struct {
+    accepted: bool = false,
+    fn onClear(self: *RoomClear, host: *Host) !?f.Ticket {
+        if (self.accepted) return null; // duplicate game event for this room
+        const overlay = try host.session.triggerOverlay(host.bank.?, f.h.event_id, .next_beat);
+        host.overlay_ticket = overlay;
+        try host.tick(); // observe overlay admission before scene request
+        const life = try host.session.overlayLifetime(overlay);
+        try t.expect(life.accepted != null);
+        const ticket = try host.session.requestSceneState(host.bank.?, f.graphState(0));
+        self.accepted = true;
+        return ticket;
+    }
+};
+
+test "gameplay clear absent early late and bypass drive real PCM and scene receipts on identical compiled media" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const shape = spec(120);
+    const bytes = try f.buildGraph(shape);
+    defer f.a.free(bytes);
+    var oracle = try f.Oracle.initConstantTempo(bytes, 120);
+    defer oracle.deinit();
+    const accent: [48000]f32 = @splat(0.4);
+    const modes = [_]struct { clear: ?u64, sidechain: bool }{
+        .{ .clear = null, .sidechain = true },
+        .{ .clear = 18000, .sidechain = true },
+        .{ .clear = 66000, .sidechain = true },
+        .{ .clear = 66000, .sidechain = false },
+    };
+    var common_entry: ?u64 = null;
+    var common_return: ?u64 = null;
+    var late_onset: ?u64 = null;
+    for (modes) |mode| {
+        const host = try Host.createGraphConstantSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{ .sidechain_enabled = mode.sidechain });
+        var done = false;
+        defer if (!done) host.cleanup();
+        try host.load();
+        const bank_ref = host.bank.?;
+        const start = (try host.start()).effective_frame;
+        _ = try host.settled();
+        try host.renderTo(start + 16000);
+        const engage = try host.session.requestSceneState(bank_ref, f.graphState(1));
+        const battle = try host.wait(engage);
+        try t.expect(battle == .executed);
+        const combat = battle.executed.effective_frame;
+        try t.expectEqual(start + 96000, combat);
+        if (common_entry) |entry| try t.expectEqual(entry, combat) else common_entry = combat;
+        const stable = try host.settled();
+        try t.expectEqual(f.graphState(1), stable.state);
+        try t.expectEqual(@as(u32, 4), stable.window_count);
+        var room: RoomClear = .{};
+        var submitted: ?u64 = null;
+        var returned: ?u64 = null;
+        var onset: ?u64 = null;
+        var terminal: ?u64 = null;
+        if (mode.clear) |offset| {
+            try host.renderTo(combat + offset);
+            submitted = host.frames;
+            const ticket = (try room.onClear(host)) orelse return error.ClearNotAdmitted;
+            try t.expect((try room.onClear(host)) == null);
+            const result = try host.wait(ticket);
+            try t.expect(result == .executed);
+            returned = result.executed.effective_frame;
+            try t.expectEqual(combat + 96000, returned.?);
+            if (common_return) |entry| try t.expectEqual(entry, returned.?) else common_return = returned;
+            try t.expectEqual(f.graphState(0), (try host.settled()).state);
+            const life = try waitOverlay(host, host.overlay_ticket.?);
+            try t.expect(life.preparation_failure == null and life.physical_drained);
+            try t.expectEqual(submitted.?, life.accepted.?.accepted_control_frame);
+            try t.expectEqual(.executed, life.start_phase.?.outcome);
+            onset = life.start_phase.?.effective_frame;
+            terminal = life.terminal.?.boundary_frame;
+            const minimum = submitted.? + 128;
+            const expected = start + ((minimum - start + 23999) / 24000) * 24000;
+            try t.expectEqual(expected, onset.?);
+            try t.expectEqual(combat + @as(u64, if (offset == 18000) 24000 else 72000), onset.?);
+            try t.expectEqual(onset.? + accent.len, terminal.?);
+            try t.expectEqual(.natural, life.terminal.?.reason);
+            if (offset == 66000) {
+                if (late_onset) |prior| try t.expectEqual(prior, onset.?) else late_onset = onset;
+                try t.expect(onset.? < returned.? and terminal.? >= returned.? + 6000);
+            }
+            try ack(host, host.overlay_ticket.?);
+        }
+        try host.renderTo(combat + 144000);
+        try t.expectEqual(if (mode.clear == null) f.graphState(1) else f.graphState(0), (try host.session.sceneProgress(bank_ref)).state);
+        // Independently decode each authored stem; derive actual active scene
+        // from executed receipts, and apply the frozen peak compressor formula
+        // to the known center-panned overlay. No production mixer/DSP imported.
+        var compared: usize = 0;
+        var compressed: usize = 0;
+        var overlay_frames: usize = 0;
+        var fade_count: usize = 0;
+        var overlap_count: usize = 0;
+        var max_error: f64 = 0;
+        var frame = start + 1024;
+        while (frame < host.frames) : (frame += 1) {
+            var music: f64 = undefined;
+            var fade = false;
+            if (frame < combat) {
+                music = try oracle.sum(0, frame - start);
+            } else if (frame < combat + 6000) {
+                const mix = @as(f64, @floatFromInt(frame - combat)) / 6000.0;
+                music = (1 - mix) * try oracle.sum(0, frame - start) + mix * try oracle.sum(1, frame - combat);
+                fade = true;
+            } else if (returned != null and frame >= returned.?) {
+                const return_frame = returned.?;
+                if (frame < return_frame + 6000) {
+                    const mix = @as(f64, @floatFromInt(frame - return_frame)) / 6000.0;
+                    music = (1 - mix) * try oracle.sum(1, frame - combat) + mix * try oracle.sum(0, frame - return_frame);
+                    fade = true;
+                } else music = try oracle.sum(0, frame - return_frame);
+            } else music = try oracle.sum(1, frame - combat);
+            if (fade) fade_count += 1;
+            const active = onset != null and frame >= onset.? and frame < terminal.?;
+            const add: f64 = if (active) @as(f64, accent[0]) * @sqrt(@as(f64, 0.5)) else 0;
+            if (active) overlay_frames += 1;
+            if (active and fade) overlap_count += 1;
+            const reduction = if (mode.sidechain and active) @min(@as(f64, 12), @max(@as(f64, 0), (20 * @log10(@abs(add)) + 18) * 0.75)) else 0;
+            if (reduction > 0) compressed += 1;
+            const expected = @min(@as(f64, 1), @max(@as(f64, -1), music * std.math.pow(f64, 10, -reduction / 20) + add));
+            for (0..2) |channel| {
+                const actual: f64 = host.pcm[frame * 2 + channel];
+                max_error = @max(max_error, @abs(expected - actual));
+                try t.expectApproxEqAbs(expected, actual, 0.00006);
+                compared += 1;
+            }
+        }
+        try t.expectEqual(@as(usize, if (mode.clear == null) 0 else accent.len), overlay_frames);
+        try t.expectEqual(@as(usize, if (mode.clear != null and mode.sidechain) accent.len else 0), compressed);
+        try t.expectEqual(@as(usize, if (mode.clear == null) 6000 else 12000), fade_count);
+        try t.expectEqual(@as(usize, if (mode.clear != null and mode.clear.? == 66000) 6000 else 0), overlap_count);
+        std.debug.print("gameplay-room-clear offset={any} sidechain={} combat={d} event={any} return={any} accent={any} terminal={any} PCM={d} fade={d} overlay={d} compressed={d} overlap={d} max_error={d}\n", .{ mode.clear, mode.sidechain, combat, submitted, returned, onset, terminal, compared, fade_count, overlay_frames, compressed, overlap_count, max_error });
+        try stopUnload(host);
+        try finish(host, &done);
+    }
+}

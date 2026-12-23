@@ -135,6 +135,11 @@ pub const Host = struct {
     pub fn createGraphConstantSidechain(spec: f.GraphSpec, overlay: f.Session.OverlayInput, config: f.Session.FixedSidechainConfig) !*Host {
         return createGraphBytesWithOverlay(try f.buildGraph(spec), spec, .constant_sidechain_v1, null, overlay, config);
     }
+    /// The caller transfers exact compiled bank bytes, allowing controlled
+    /// gameplay-event comparisons without rebuilding or changing media.
+    pub fn createGraphConstantSidechainBytes(bytes: []u8, spec: f.GraphSpec, overlay: f.Session.OverlayInput, config: f.Session.FixedSidechainConfig) !*Host {
+        return createGraphBytesWithOverlay(bytes, spec, .constant_sidechain_v1, null, overlay, config);
+    }
     pub fn createGraphAuthored(spec: f.GraphSpec, overlay: ?f.Session.OverlayInput, sidechain: ?f.Session.FixedSidechainConfig) !*Host {
         return createGraphBytesWithOverlay(try f.buildGraph(spec), spec, if (sidechain != null) .authored_sidechain_v1 else .authored_v1, null, overlay, sidechain orelse .{});
     }
