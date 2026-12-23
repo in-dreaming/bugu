@@ -84,8 +84,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/planner.zig",
       "entry": "sme-planner-replay-test",
-      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝；真实 phase receipt 验证成功及 Stop before/during 的已执行前缀/取消后缀；独立非 state Fill segment 的 4 stems、实际 PCM 与取消通过",
-      "next_gate": "连续逐 hop overlap；同边界取消、overlay/fault/rollback、动态 Cue"
+      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝；真实 phase receipt 验证成功及 Stop before/during 的已执行前缀/取消后缀；独立非 state Fill segment 的 4 stems、实际 PCM 与取消通过；独立 Fill 迟收据、真实 read fault 与缺供给时旧 target 阻断、active overlay Stop 已验证",
+      "next_gate": "连续逐 hop overlap；同边界取消、fallback/recovery、动态 Cue"
     },
     {
       "id": "TASK-010",
@@ -461,6 +461,24 @@
       "passed": 55,
       "total": 55,
       "limit": "54/55 first run, new rejection test initially expected unsupported_capability but old linear binding on hard-cut yields InvalidBinding mapped to source_io; corrected test only, targeted 4/4 rerun. Unchanged other inputs 10/10 sidechain, 28/28 graph V3, 13/13 contract. Actual TOML compiler 2 states + 1 independent Fill segment, 4 distinct stems each, 120 BPM one 96000-frame rolling hard-cut bridge; 1211904 new PCM samples zero over 0.00006, max error 3.052e-6, 95821/96000 bridge frames distinguish source replay per run. Before/during Stop 0 executed+2 cancelled / 1 executed+1 cancelled, stale target silent, windows/retained zero. Unselected orphan rejected, old profile rejects, binds/opens zero. Continuous per-hop fades, generalized authoring, Windows, Live, device not qualified."
+    },
+    {
+      "id": "independent-bridge-fault-overlay-stop-20261223",
+      "task_ids": [
+        "TASK-002",
+        "TASK-009",
+        "TASK-011",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "689b39822c34064b81c3b7df1de529ca4dcb817b",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug; pinned dependencies, official Zig sha256 verified",
+      "entry": "zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-room-clear-fill-admission-check; then repeat sidechain check with added active-overlay Stop coverage",
+      "result": "PASS",
+      "passed": 16,
+      "total": 16,
+      "limit": "Test-only: first clean 15/15, final sidechain 12/12, unchanged admission 4/4. Three actual fault cuts: no Worker/Control after entry (fault 207872), actual scene-sound-11 read failure (208640), no Worker/Control before entry (199808). Bridge entry 192640 retained, exactly one executed and one cancelled phase; stale target 288640 silent even before late Control; fault physical bridge identity, one fault, no windows or allocated bytes retained. Withheld modes resident accent continues to natural terminal then silence. Active overlay Stop bridge=192640 stop=197248, stopped overlay terminal=197280 before natural 216640, stop ticket only after physical drain, silence from 197632 through old target, no fault. No new production code, no claim of continuous Fill, fallback/restart or same-frame race qualification."
     }
   ]
 }

@@ -114,3 +114,21 @@ zig build sme-runtime-room-clear-fill-admission-check sme-runtime-constant-tempo
 zig build sme-runtime-room-clear-fill-admission-check -j2 --summary all
 ```
 第一次 54/55：新负例误预期旧 facade 的错误分类，未改生产代码或放宽拒绝条件；按既有 InvalidBinding→source_io 映射修复该测试，第二次 4/4 exit 0；其余三个原实现/测试输入未改变，分别 10/10、28/28、13/13。合计 55 distinct tests across two runs，非一次全绿。原始失败与成功日志均保留。没有 Windows、Live、真实设备或通用 authoring qualification。下一步 continuous Fill 两跳 readiness 与实际执行/cancel/fault，检查 overlap gap、touching、1-frame overlap 的 PCM 和真实 ownership；不能把当前 hard-cut 标为连续。
+
+## 独立 Fill 迟收据/供给故障与 active Stinger Stop（2026-12-23）
+
+测试源码 commit e38ad6934b007818271a2eb88efbb8a481f4af09 / tree 689b39822c34064b81c3b7df1de529ca4dcb817b。**生产实现未改动**，新增真实公开 facade 端到端验收，确认已有机制在独立桥段 + Stinger + Sidechain 的完整组合中工作。没有人造 phase/terminal、直接写 runtime state 或伪造 ready。
+
+同一个真实 authored Bank，bridge 192640，原 target 288640。三种供给故障：
+
+| 故障切点 | 实际 Render underrun boundary | 前缀/后缀 |
+| --- | ---: | --- |
+| bridge 已实际进入后停 Worker/Control | 207872 | 1 executed + 1 cancelled |
+| bridge 第 4 stem 的实际 provider read 返回 SourceReadFailed（1 次）后停止供给 | 208640 | 1 executed + 1 cancelled |
+| bridge 进入之前停 Worker/Control，实际进入/故障/后续 gate 同在迟收集区间内 | 199808 | 1 executed + 1 cancelled |
+
+三个 case 均在迟收集之前检查实际 PCM：旧 target 时间后无样本；随后实际 receipt 拒绝、committed state 仍 combat、fault.segment 为独立 bridge、fault_count=1、window_count=0，关闭后 requested allocation retained=0。两个 withheld case 的已经执行的 resident accent 继续至自然终点，故障后只剩该 accent 的 PCM，与独立单声道→立体声系数相符，随后至旧 target 静音。
+
+另一个 active-overlay Stop case：bridge=192640、music Stop=197248，overlay 实际 stopped terminal=197280（预定自然终点 216640）；查询到 Stop ticket terminal 时 overlay 已物理退役，确认真实 suffix cancellation、状态仍 combat、stream faults=0、windows=0；从 197632 至旧 target 后 1024 frames 实际 PCM 0。该 case 不声称精确同一 frame race 或后续 restart/fallback qualification。
+
+Linux Zig 0.16.0 Debug：第一轮 `zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-room-clear-fill-admission-check -j2 --summary all` 15/15 exit0；新增 active-overlay Stop 测试后同一 sidechain 入口 12/12 exit0，admission 编译输入未变 4/4，最终 16 个 distinct tests。保留两轮日志。连续 Fill/overlap、通用 event transaction、动态 Layer、Windows、Live/device/release 仍 NOT_QUALIFIED。下一实际切片优先短 full-span continuous bridge（未来 Fill tail 必须由完整 request-owned entry window 证明），严格分离两个 hop 的 gain/stop 与 acquired receipt，超出已支持最大并发/窗口或 triple overlap 明确拒绝。
