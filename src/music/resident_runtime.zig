@@ -11421,7 +11421,9 @@ pub const MusicRuntime = struct {
             loop_observed = observed;
         }
         const q: planner.Query = .{ .source_tail_pcm_mode = if (loop_tail != null) .live_one_loop else .contiguous, .live_source_tail = if (loop_tail != null) &live_source_tail else null, .readiness = ready, .fill_pcm_mode = generation.fill_pcm_mode, .intent = intent, .source_segment = if (self.active_group != null) self.rendering_segment else self.generation.?.loaded.tables.segments[self.generation.?.director.?.committed_segment].key.id, .source_group = if (self.active_group) |group| group.generation else null, .source_clock = self.generation.?.transport, .request_position = self.latest_request_position, .position = .{ .accepted_control_frame = frame, .control_tick = self.tick, .input_order = self.input_order }, .frontier = .{ .earliest_submit_frame = try self.planningFrontier() }, .context = self.config.context, .asset_generation = self.generation.?.runtime_generation, .transport_epoch = self.generation.?.transport.transport_epoch, .plan_id = id, .plan_epoch = 1, .plan_id_floor = (try self.generation.?.director.?.nextPlanIdFloor()).value() };
-        self.edgeDiagnostic("planner_query", .{ id, intent.request_id, q.frontier.earliest_submit_frame, q.request_position.accepted_control_frame, @intFromBool(self.preparing.?.edge_candidate != null), 0, 0, 0 }, "");
+        // A resident request need not own a streaming preparation. The
+        // diagnostic arguments are evaluated even when live_diag is disabled.
+        self.edgeDiagnostic("planner_query", .{ id, intent.request_id, q.frontier.earliest_submit_frame, q.request_position.accepted_control_frame, @intFromBool(self.preparing != null and self.preparing.?.edge_candidate != null), 0, 0, 0 }, "");
         var issued = false;
         errdefer if (issued) self.generation.?.solver.?.forgetPlan(id, 1) catch {};
         if (self.active_group == null) {
