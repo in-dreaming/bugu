@@ -2,7 +2,7 @@
 // These assertions are not real-browser layout, audibility or sample-accurate seek qualification.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { harness, ok, rejected, deferred, settle, drain, texts, custom, append, isRuntimeTimelineReview, runtimeTimelineMatchesSession, runtimeTimelineStableId } from './runtime-timeline-ui-harness.mjs';
 
@@ -29,10 +29,20 @@ export function fixture({route=['start','middle','end'],cue=false,mode='default'
 }
 const terminal=(s,r,changes={})=>({id:'timeline-op',sessionId:s.id,kind:'inspect-runtime',status:'succeeded',phase:'complete',cancellable:false,cancelRequested:false,receiptStatus:'persisted',diagnostics:[],admission:{activeOperationId:null,poisoned:false},runtimeTimeline:r,...changes});
 const wavResponse=bytes=>({ok:true,status:200,headers:{get:name=>name==='Content-Length'?String(bytes.length):null},body:{},arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)});
-async function ready(options={}) {const h=await harness(),f=fixture(options);h.app.setSession(f.s);if(options.mode==='custom'){custom(h);for(const id of f.s.artifact.routeAudition.stateIds.slice(1))append(h,id);}return {h,...f};}
+async function ready(options={}) {const h=await harness({digest:options.digest??null}),f=fixture(options);h.app.setSession(f.s);if(options.mode==='custom'){custom(h);for(const id of f.s.artifact.routeAudition.stateIds.slice(1))append(h,id);}return {h,...f};}
 function successful({h,s,r,bytes},result=terminal(s,r)){h.fetchWith(url=>url.endsWith('/inspect-runtime')?ok({operationId:'timeline-op'}):url==='/api/operations/timeline-op'?ok(result):url==='/api/sessions/session'?ok(s):url==='/api/artifacts/artifact'?wavResponse(bytes):rejected());}
 async function inspect(f){successful(f);f.h.click('inspect-runtime');await drain();assert.equal(f.h.element('download-runtime-timeline').hidden,false,texts(f.h.element('notice-text')));}
-async function loaded(f){f.h.click('load-runtime-wav');await drain();f.h.element('audio-player').duration=f.r.renderedFrames/48000;f.h.element('audio-player').emit('loadedmetadata');}
+async function loaded(f){
+ const {h,r}=f,audio=h.element('audio-player');h.click('load-runtime-wav');
+ // The browser cannot dispatch metadata for a new WAV until its verified
+ // object URL has actually been attached. A fixed number of event-loop
+ // turns is not a completion signal for WebCrypto.
+ const deadline=Date.now()+5000;
+ while(!audio.src&&Date.now()<deadline)await settle();
+ assert.ok(audio.src,'verified WAV source was not attached: '+texts(h.element('notice-text')));
+ assert.equal(audio.src,h.urls.at(-1));
+ audio.duration=r.renderedFrames/48000;audio.emit('loadedmetadata');
+}
 
 test('admission refuses unsupported, dirty/history, absent and wrong saved Build without a POST',async()=>{
  for(const reason of ['capability','dirty','source-dirty','history-dirty','actions','unsaved','no-wav','old-wav','route','v1','v2','stinger','sidechain','draft']) {
@@ -62,6 +72,16 @@ test('explicit verified WAV load, paused/clamped approximate seek, graph selecti
  h.click('focus-runtime-event');assert.equal(h.app.graphSelection().edge,r.transitions[0].edgeId);assert.equal(h.posts().length,1);h.click('runtime-event-2');h.click('focus-runtime-event');assert.equal(h.app.graphSelection().state,r.occurrences[1].stateId);
  h.click('download-runtime-wav');assert.equal(h.anchors.at(-1).download,'runtime-wav-r2.wav');assert.equal(h.anchors.at(-1).href,h.urls[0]);assert.equal(h.urls.length,1);assert.equal(h.requests.filter(x=>x.url.startsWith('/api/artifacts/')).length,1);
  h.click('download-runtime-timeline');const staleSeek=h.element('seek-runtime-event'),staleDownload=h.element('download-runtime-wav');h.click('dismiss-runtime-timeline');const before=audio.currentTime;staleSeek.click();staleDownload.click();assert.equal(audio.currentTime,before);assert.equal(h.anchors.length,2);assert.ok(h.revoked.includes(h.urls[1]));
+});
+test('metadata follows verified source even when real digest completion is delayed',{timeout:10000},async()=>{
+ const entered=deferred(),release=deferred();
+ const f=await ready({digest:async(...args)=>{entered.resolve();await release.promise;return webcrypto.subtle.digest(...args);}}),{h}=f;
+ await inspect(f);h.click('runtime-event-1');
+ const loading=loaded(f);await entered.promise;await drain();
+ assert.equal(h.element('audio-player').src??'', '');assert.equal(h.element('seek-runtime-event').disabled,true);
+ release.resolve();await loading;
+ assert.equal(h.element('seek-runtime-event').disabled,false);
+ assert.equal(h.element('audio-player').playCount,0);
 });
 test('malformed, mismatched, pending/unpersisted, failed and wrong-operation receipts never expose downloads',async()=>{
  for(const failure of ['failed','cancelled','pending','receipt-failed','cancel','cancellable','phase','active','poisoned','kind','operation','session','report-session','revision','artifact','bytes','source','policy','authority','native','occurrence','compare','onset','overlap','nan','cleanup','extra','oversize','timing','route']) {
