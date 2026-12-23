@@ -21,7 +21,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/scheduler.zig",
       "entry": "sme-scheduler-check",
-      "scope": "schedule、invalidation/receipt 已有",
+      "scope": "schedule、invalidation/receipt 已有；mixed hard-cut Fill 的实际两阶段执行及取消前缀/后缀通过",
       "next_gate": "真实 render-ahead、取消、组合和设备"
     },
     {
@@ -84,8 +84,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/planner.zig",
       "entry": "sme-planner-replay-test",
-      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝",
-      "next_gate": "phase receipts/取消/失败/rollback；实际独立桥素材与连续逐 hop overlap，动态 Cue；不降低 admission guard"
+      "scope": "已有 0/1/2 bounded Fill；新 explicit mixed profile 在 120 BPM 执行 96000-frame rolling hard-cut Fill + 其他 direct 6000-frame fades，含 Stinger/Sidechain；原连续 Fill Bank 旧 profile 仍拒绝；真实 phase receipt 验证成功及 Stop before/during 的已执行前缀/取消后缀",
+      "next_gate": "独立 authored bridge 和连续逐 hop overlap；同边界取消、overlay/fault/rollback、动态 Cue"
     },
     {
       "id": "TASK-010",
@@ -427,6 +427,23 @@
       "passed": 10,
       "total": 10,
       "limit": "Explicit 120 BPM offline mixed one-bar rolling hard-cut bridge repeats source bar; direct 6000-frame fades + Stinger + enabled/bypass fixed sidechain. Two actual PCM variants, 1211904 samples, zero over tolerance, peak 12 prepared windows, retained=0. Old continuous Fill rejection preserved. Continuous Fill, cancellation suffix, arbitrary authoring, shipping_game, Live/replay, Windows not qualified."
+    },
+    {
+      "id": "mixed-fill-phase-stop-20261223",
+      "task_ids": [
+        "TASK-002",
+        "TASK-009",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "7b545182a001b9d4201fd4bdec8f108ca3da38a8",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug",
+      "entry": "zig build sme-runtime-room-clear-fill-admission-check sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-crossfade-contract-check sme-runtime-owned-scene-cycle-check",
+      "result": "PASS",
+      "passed": 39,
+      "total": 39,
+      "limit": "Across two real runs: first 38/39 (test stopped accepted-but-not-published request; no phases existed), corrected wait for actual pending_plans in cancellation test only; rerun 2/2. Same other compile inputs 9/9, 13/13, 15/15. Actual bridge/target phase receipts; before/during cancellation 0+2 / 1+1, stale target never played, windows and requested allocated bytes drain. Not same-frame races, overlay stop composition, continuous fills, general graph, device or Live qualification."
     }
   ]
 }

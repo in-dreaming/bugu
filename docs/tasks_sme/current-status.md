@@ -93,3 +93,11 @@ Linux Debug five named entries: 35/40, 18/20 build steps, exit 1. Voice 18/18, O
 - 源 fixture 由普通 TOML authoring→compiler 生成有效 Fill（不是修补 Bank 后绕过编译）。两组相同 Bank 的 sidechain enabled/bypass：真实 direct onset=96640，bridge onset=192640，target executed=288640，accent onset=168640，24000 frames overlay 与 bridge 交叠。两组独立解码 PCM oracle 共 1,211,904 samples，0 over-tolerance（max error 0.0000030519162483415296，tol 0.00006），每组 peak 12 windows，stop/unload/Worker close 后 retained=0。该桥重播 source segment 的一小节，不等同独立作曲 Fill 或连续 crossfade Fill。
 - Zig 0.16.0 Linux Debug 实跑 `zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-room-clear-fill-admission-check -j2 --summary all`（显式 workspace local/global cache）11/11 steps、10/10 tests exit 0。原 8 sidechain tests 不变；旧 continuous Fill Bank 仍在原 profile unsupported_capability，provider bind/open 0。早期 compile error/并发源码编辑使首次构建失败，修复后完整实跑通过。未从此声称通用 Fill、任意 BPM/meter、Live、shipping_game、真实 Windows 设备及 release。
 - 后续：实际 acquired phase receipt 的公开观测与 stop-before/during-fill 的取消 suffix、回滚及实际故障处理，之后实现具备独立 bridge 素材和逐 hop overlap/可见 PCM/所有权证明的 continuous profile；不得把本次 bounded hard cut 当连续 Fill 完成。游戏事件原子提交与 Web→game host 仍未闭。
+
+### 实际 phase receipts 与 Stop 取消
+
+源码 71692180102f8487f45c935ffe6fe717ffb470ab，tree 7b545182a001b9d4201fd4bdec8f108ca3da38a8。新增 mixed-only `pollMixedFillPhaseReceipt`，返回已有 Render acquired phase terminal（不制造事件，不修改调度）；同一 plan 的实际 bridge / target 两个 executed phase 与 PCM 对照一致。保留独立 request terminal。
+
+- 实跑四组入口首次 38/39：取消测试在只看 snapshot.pending（含 in-flight 尚未发布的请求）时过早 Stop，实际无已发布 phase 可取消；旧断言要求两个取消 phase 不成立。修正测试等待真正 pending_plans owner 后重跑该入口，不改变期望数字、不动生产 scheduler。新核验：Stop before bridge：executed 0/cancelled 2；Stop after actual bridge +16000 frames：executed 1/cancelled 1。两组 committed state 保持 combat，原 target 帧 288640 之后实际 PCM 全零，prepared windows 0，retained=0。该入口 exit0 2/2，8/8 build steps。
+- 最终源码仅变更了上述取消测试的等待条件，另外三套编译输入不变：sidechain 9/9（含两组 PCM 及真实 acquired phase 对照），crossfade contract 13/13，owned scene cycle 15/15。合计四个入口 39 个独立 native tests 通过（分两次运行，不冒充首次全绿）。原失败与最终日志单独保存。
+- 当前仅覆盖 explicit one-bar hard-cut bridge 路径的 Stop before/during 与成功两阶段；未执行精确同帧争用、overlay 在取消中的联动、fault/recovery、continuous per-hop overlap、独立素材、Live/设备/Windows。完整 SME v1 NOT_QUALIFIED。下一迭代优先独立音乐桥及逐 hop 正确性、清房事件原子化，随后按技术债清单推进。
