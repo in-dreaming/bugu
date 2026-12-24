@@ -30,7 +30,12 @@ int wmain(int argc,wchar_t **argv){
         SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE};HANDLE ready=CreateEventW(&sa,TRUE,FALSE,NULL);CHECK(ready);
         wchar_t self[32768],cmd[32768];DWORD len=GetModuleFileNameW(NULL,self,32768);CHECK(len&&len<32768);CHECK(swprintf(cmd,32768,L"\"%ls\" hang %llu",self,(unsigned long long)(uintptr_t)ready)>0);
         STARTUPINFOW si={0};si.cb=sizeof(si);PROCESS_INFORMATION pi={0};CHECK(CreateProcessW(self,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi));
-        CHECK(WaitForSingleObject(ready,10000)==WAIT_OBJECT_0);CHECK(CloseHandle(ready));CHECK(CloseHandle(pi.hProcess));CHECK(CloseHandle(pi.hThread));return 17;
+        CHECK(WaitForSingleObject(ready,10000)==WAIT_OBJECT_0);
+        /* The descendant signaled our inherited ready event. Its standard
+         * output is not guaranteed inherited without STARTF_USESTDHANDLES.
+         * Record this independently on the direct worker output. */
+        printf("{\"ready\":true,\"descendantPid\":%lu}\n",(unsigned long)pi.dwProcessId);fflush(stdout);
+        CHECK(CloseHandle(ready));CHECK(CloseHandle(pi.hProcess));CHECK(CloseHandle(pi.hThread));return 17;
     }
     return 90;
 }
