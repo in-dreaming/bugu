@@ -11,10 +11,13 @@ from pathlib import Path
 import platform
 import subprocess
 
-EXPECTED = (
+SCENARIOS = (
     "graceful", "deadline", "last-handle-close", "worker-first-descendant",
-    "owner-normal-exit", "owner-abrupt-exit", "unrelated-sibling-survived", "handle-balance",
+    "owner-normal-exit", "owner-abrupt-exit", "unrelated-sibling-survived",
 )
+
+
+EXPECTED = SCENARIOS + SCENARIOS + ("handle-balance",)
 
 
 def main():
