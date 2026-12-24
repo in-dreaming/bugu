@@ -30,7 +30,7 @@ LANES = {
     "stream": ["sme-stream-test"],
     "author": ["sme-author-preview-config-test", "sme-author-preview-v1-test",
                "sme-scene-author-cli-build"],
-    "media": ["sme-media-pipeline-test"],
+    "media": ["sme-native-file-compat-test", "sme-media-pipeline-test"],
 }
 
 

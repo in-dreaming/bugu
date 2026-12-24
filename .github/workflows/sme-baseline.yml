@@ -1,7 +1,7 @@
 name: SME bounded baseline
 on:
   push:
-    branches: [continuation/sme-v1-baseline-20261223, main]
+    branches: [continuation/sme-v1-baseline-20261223, main, "validation/sme-ci-*"]
   pull_request:
     branches: [continuation/sme-v1-baseline-20261223, main]
   workflow_dispatch:

@@ -16,6 +16,7 @@
 //! positional ranges. Canonical serialization drops comments; originalSource()
 //! and writeOriginal() retain the exact input for text-editor round trips.
 const std = @import("std");
+const file_compat = @import("sme-native-file-compat");
 const compiler = @import("sme-compiler");
 
 pub const source_schema = compiler.source_schema;
@@ -535,8 +536,9 @@ fn readImpl(allocator: std.mem.Allocator, io: std.Io, root: std.Io.Dir, diagnost
         else => return err,
     };
     if (stat.kind != .file) return error.UnsafeProjectEntry;
-    const file = try root.openFile(io, manifest_name, .{ .allow_directory = false, .follow_symlinks = false, .resolve_beneath = true });
+    const file = try file_compat.openFile(root, io, manifest_name, .{ .allow_directory = false, .follow_symlinks = false, .resolve_beneath = true });
     defer file.close(io);
+    if ((try file.stat(io)).kind != .file) return error.UnsafeProjectEntry;
     var reader = file.reader(io, &.{});
     const input = reader.interface.allocRemaining(allocator, .limited(source_byte_limit + 1)) catch |err| switch (err) {
         error.ReadFailed => return reader.err.?,

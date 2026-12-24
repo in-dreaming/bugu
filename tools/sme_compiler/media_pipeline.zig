@@ -3,6 +3,7 @@
 //! mandatory. A successful media result alone is not a validated whole bank.
 const std = @import("std");
 const builtin = @import("builtin");
+const file_compat = @import("sme-native-file-compat");
 const compiler = @import("sme-compiler");
 const s = @import("sme-bank").schema;
 const importer = @import("sme-import");
@@ -69,7 +70,7 @@ fn openSourceLeaf(dir: std.Io.Dir, io: std.Io, name: []const u8) Error!std.Io.Fi
         // Zig's no-follow Windows open uses handle-relative NtCreateFile with
         // OPEN_REPARSE_POINT and ASYNCHRONOUS. Relative validated components
         // cannot select the absolute named-pipe namespace.
-        return dir.openFile(io, name, .{ .follow_symlinks = false, .resolve_beneath = true, .allow_directory = false }) catch error.SourceReadFailed;
+        return file_compat.openFile(dir, io, name, .{ .follow_symlinks = false, .resolve_beneath = true, .allow_directory = false }) catch error.SourceReadFailed;
     } else if (@hasField(std.posix.O, "NONBLOCK") and @hasField(std.posix.O, "NOFOLLOW")) {
         var flags: std.posix.O = .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .NOFOLLOW = true };
         if (@hasField(std.posix.O, "CLOEXEC")) flags.CLOEXEC = true;

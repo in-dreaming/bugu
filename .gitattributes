@@ -4,3 +4,5 @@ tests/fixtures/sme/minimal-v1/** -text
 tests/fixtures/sme/opus/** -text
 tests/fixtures/sme/media-pipeline/** -text
 tests/fixtures/sme/audio-import/** -text
+# This source fixture is embedded and edited by exact newline-delimited tokens.
+tests/fixtures/sme/layer-curves/project.toml text eol=lf
