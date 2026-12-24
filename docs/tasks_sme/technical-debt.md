@@ -52,3 +52,7 @@
 ### 2026-12-24 Job Object 独立 Windows gate
 - 原生 Windows 2022 O0/O2 实际 28 个生命周期场景及2个 handle balance 通过，最终候选 f2356451、[CI 51646201443](https://github.com/in-dreaming/bugu/actions/runs/51646201443) 7/7；前两次失败保留。真实 last-job-close 终止进程可为 exit0，独立 ready/stop/done 和实际 handle/descendant 证明回收，不能用 exit0 判定任务成功。冷进程46→58（首个 sibling 前一次性12，根因未定），显式 ledger 每轮0，暖轮58→58、逐场景65，仅 sibling 7 个显式 handles；不外推至长期泄漏。
 - 仍需 production PE supervisor 的独立 terminal receipt/control disconnect、partial output quarantine、Windows path/DACL/owner/identity、fresh publication 同卷 no-clobber；不打开 Windows Web/Graph 写入。保留既有 Linux 策略。其后继续 shipping underrun、held Layer、通用 author→game host、Live、设备/8h 及 release gates。
+
+### 2026-12-24 Windows supervisor transport
+- 已实跑实际 pinned PE + Node transport（Graph read/stale/retry、argv、native wrong pin、取消/EOF/deadline、combined cap、worker-first、supervisor lost），22 场景/6 watcher，候选 6a1f7d2 [CI 51665557417](https://github.com/in-dreaming/bugu/actions/runs/51665557417) 7/7；失去 supervisor terminal 的真实 worker exit0 + valid-looking stdout 仍 custody_unknown，禁止 publication。正常 exit1 保留正常已知拒绝语义，可重试。首次两个 Windows job 9/11 因 test-only descendant stdout witness 不正确，改独立 ready event 回执，保留原失败。
+- 仍开放 production server/workspace/runner integration、workRoot monitor、Windows private ancestor DACL/owner/reparse/identity/same-volume no-clobber publication，Live 路径另有 POSIX 配置，不得一起开启。独立 native supervisor 对可信路径执行，不宣称对 hostile worker 安全或完整 v1 通过。优先实际 private filesystem 与发布契约，然后 production 路由、shipping underrun、动态 Layer、通用 author→game host、设备/8h。

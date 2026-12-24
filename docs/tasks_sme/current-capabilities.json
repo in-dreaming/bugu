@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "f2356451c2d82904e0aa9eef2734e594f1e5bcff",
-  "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
+  "source_commit": "6a1f7d26074fb45566ce1a1d28d35f87c9ea1c41",
+  "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -156,8 +156,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_authoring/core/graph_project_v3.zig",
       "entry": "sme-authored-scene-author-v1-check",
-      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑；普通 Graph V3 真正 Linux 保存作者项目 gen1/rev2，在 Windows/Linux 实际 read/apply/preview/undo 50/50 进程，原 Graph Linux suite40/40",
-      "next_gate": "一般项目、其他 authored roles Windows、生产 PE supervisor/控制断连/终态证据、private DACL/发布及一致的 bank/export"
+      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑；普通 Graph V3 真正 Linux 保存作者项目 gen1/rev2，在 Windows/Linux 实际 read/apply/preview/undo 50/50 进程，原 Graph Linux suite40/40；实际 Windows native pinned supervisor + Node transport 读取/stale/重试，真实 Graph 正例与既有 bytes 一致",
+      "next_gate": "一般项目、其他 authored roles Windows、生产 Web 路由接入、private DACL/identity/发布及一致的 bank/export"
     },
     {
       "id": "TASK-018",
@@ -165,8 +165,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_web_editor/package.json",
       "entry": null,
-      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，Windows 写入明确拒绝；独立真实 Windows Job Object probe 七场景两轮两配置28/28，显式句柄及稳态 OS 句柄计数通过（非生产 launcher）",
-      "next_gate": "通用编排、浏览器输入、实际 supervisor/control EOF/terminal receipt 与 Windows Web 接入、Live"
+      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，Windows 写入明确拒绝；独立真实 Windows Job Object probe 七场景两轮两配置28/28，显式句柄及稳态 OS 句柄计数通过（非生产 launcher）；Win 原生 supervisor + Node standalone transport 实际22个 gate，控制断连、取消、终态丢失及业务拒绝区分；未启用 server",
+      "next_gate": "通用编排、浏览器输入、private DACL/identity、生产 runner/server 接入/work limit、Windows Web、Live"
     },
     {
       "id": "TASK-019",
@@ -192,8 +192,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme/validate.py",
       "entry": null,
-      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新七 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致；Graph 真实 saved fixture exact manifest 与27文件四主机核验，额外50/50进程，原 Graph Linux Debug40/40；Windows 独立 Job Object 七种生命周期两轮 O0/O2 共28/28 加两次 handle-balance；退过两次候选，保留失败",
-      "next_gate": "全部 release gates、Windows 生产 Web launcher/Job Object control EOF/terminal receipt、文件发布、设备；历史 Web timeout 根因未确认"
+      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新七 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致；Graph 真实 saved fixture exact manifest 与27文件四主机核验，额外50/50进程，原 Graph Linux Debug40/40；Windows 独立 Job Object 七种生命周期两轮 O0/O2 共28/28 加两次 handle-balance；退过两次候选，保留失败；真实 Windows supervisor 两配置22/22（各10 transport+1 pin）及六 watcher, 既有七 CI jobs 全通过，Linux Web 增3端态合同 tests 至2113/2113",
+      "next_gate": "全部 release gates、Windows 生产 Web route/launcher、文件发布、设备；历史 Web timeout 根因未确认"
     },
     {
       "id": "TASK-022",
@@ -1213,6 +1213,184 @@
       "passed": 7,
       "total": 8,
       "limit": "Seven actual lifecycle witnesses passed; uninstrumented cold process-wide handle equality failed. Added per-stage ownership ledger and repeated strict warm equality, preserving cold delta and failure receipts."
+    },
+    {
+      "id": "windows-supervisor-transport-debug-20261224",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "GitHub Actions Windows 2022 x64 Zig0.16 Debug (C supervisor -O0), Node24.24.0",
+      "entry": "run 51665557417 job 159705028543: scripts/check_sme_windows_supervisor.py",
+      "result": "PASS",
+      "passed": 11,
+      "total": 11,
+      "limit": "Actual pinned native Graph read and retry exact 2584-byte SHA c9b29264..., stale normal exit1 empty stdout verified rejection, 72-byte argv, native wrong SHA no launch, cancel/EOF/deadline exit2816, 4096-byte combined cap, worker-first exit17 interrupted; terminal-lost actual observer sees worker killed exit0 but Node unknown/publish-ineligible with valid-looking output. 3 exact process-handle watchers; input inventory/cwd/pins unchanged; unrelated sibling alive. Only standalone transport/private trusted paths, no server or Windows publication/ancestor DACL/Live/8h."
+    },
+    {
+      "id": "windows-supervisor-transport-releasesafe-20261224",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "GitHub Actions Windows 2022 x64 Zig0.16 ReleaseSafe (C supervisor -O2), Node24.24.0",
+      "entry": "run 51665557417 job 159705028033: scripts/check_sme_windows_supervisor.py",
+      "result": "PASS",
+      "passed": 11,
+      "total": 11,
+      "limit": "Actual pinned native Graph read and retry exact 2584-byte SHA c9b29264..., stale normal exit1 empty stdout verified rejection, 72-byte argv, native wrong SHA no launch, cancel/EOF/deadline exit2816, 4096-byte combined cap, worker-first exit17 interrupted; terminal-lost actual observer sees worker killed exit0 but Node unknown/publish-ineligible with valid-looking output. 3 exact process-handle watchers; input inventory/cwd/pins unchanged; unrelated sibling alive. Only standalone transport/private trusted paths, no server or Windows publication/ancestor DACL/Live/8h."
+    },
+    {
+      "id": "windows-supervisor-regression-159705028543",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "GitHub Actions Windows Debug x64 Zig 0.16",
+      "entry": "run 51665557417 job 159705028543: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, prior skips; 75/75 steps; actual separate Graph/Draft CLI gates, Windows supervisor transport separately counted."
+    },
+    {
+      "id": "windows-supervisor-regression-159705028033",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "GitHub Actions Windows ReleaseSafe x64 Zig 0.16",
+      "entry": "run 51665557417 job 159705028033: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, prior skips; 75/75 steps; actual separate Graph/Draft CLI gates, Windows supervisor transport separately counted."
+    },
+    {
+      "id": "windows-supervisor-regression-159705028537",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "GitHub Actions Linux Debug x64 Zig 0.16",
+      "entry": "run 51665557417 job 159705028537: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, prior skips; 75/75 steps; actual separate Graph/Draft CLI gates, Windows supervisor transport separately counted."
+    },
+    {
+      "id": "windows-supervisor-regression-159705028609",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "GitHub Actions Linux ReleaseSafe x64 Zig 0.16",
+      "entry": "run 51665557417 job 159705028609: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, prior skips; 75/75 steps; actual separate Graph/Draft CLI gates, Windows supervisor transport separately counted."
+    },
+    {
+      "id": "windows-supervisor-web-regression-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "GitHub Actions Ubuntu 24.04 Node24.24.0",
+      "entry": "run 51665557417 job 159705028490 Web",
+      "result": "PASS",
+      "passed": 2113,
+      "total": 2113,
+      "limit": "Linux Web existing2110+3 supervisor terminal contract tests; Windows Web not admitted."
+    },
+    {
+      "id": "windows-custody-regression-o0-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "Windows Server 2022 x64 Zig cc -O0",
+      "entry": "run 51665557417 job 159705028551",
+      "result": "PASS",
+      "passed": 15,
+      "total": 15,
+      "limit": "Existing independent 14 lifecycle+1 warm handle balance. Not long term stability."
+    },
+    {
+      "id": "windows-custody-regression-o2-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "d6582bbb0684ad163380f6778e8c27e6acd81e78",
+      "environment": "Windows Server 2022 x64 Zig cc -O2",
+      "entry": "run 51665557417 job 159705028542",
+      "result": "PASS",
+      "passed": 15,
+      "total": 15,
+      "limit": "Existing independent 14 lifecycle+1 warm handle balance. Not long term stability."
+    },
+    {
+      "id": "windows-supervisor-first-failure-debug",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "979d0cbef87fba34c516d3feb4bea1f024796861",
+      "environment": "Windows Server 2022 x64 debug",
+      "entry": "run 51662822706 job 159695984148",
+      "result": "FAIL",
+      "passed": 9,
+      "total": 11,
+      "limit": "Actual pin/Graph read/stale/retry/argv/cancel/EOF/timeout/log-cap pass. Supervisor worker-first terminal active0 exit17 interrupted, fixture missing stdout witness because grandchild default standard handles not guaranteed. Final terminal-lost not run. Fixed direct worker ready-event receipt only, unchanged supervisor/adapter."
+    },
+    {
+      "id": "windows-supervisor-first-failure-releasesafe",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "979d0cbef87fba34c516d3feb4bea1f024796861",
+      "environment": "Windows Server 2022 x64 releasesafe",
+      "entry": "run 51662822706 job 159695984237",
+      "result": "FAIL",
+      "passed": 9,
+      "total": 11,
+      "limit": "Actual pin/Graph read/stale/retry/argv/cancel/EOF/timeout/log-cap pass. Supervisor worker-first terminal active0 exit17 interrupted, fixture missing stdout witness because grandchild default standard handles not guaranteed. Final terminal-lost not run. Fixed direct worker ready-event receipt only, unchanged supervisor/adapter."
     }
   ]
 }
