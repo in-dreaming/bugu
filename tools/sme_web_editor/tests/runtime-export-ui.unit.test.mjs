@@ -52,7 +52,7 @@ async function harness({capabilities={},stored=[],restoreSession=null}={}) {
  let recoveryRead=async()=>ok({scope:'current-server',instanceId:'launch',sessions:[],warnings:[],active:null}),fetchOther=async()=>rejected();
  const bootstrap={projects:[],recipes:[],capabilities:{explicitGraphV3:true,graphBuildV3:true,graphRouteBuildV3:true,runtimeBundleExportV3:true,maxActions:15,maxGenerations:8,...capabilities},limits:{}};
  class LocalURL extends URL { static createObjectURL(){const url=`blob:verified-${urls.length}`;urls.push(url);return url;} static revokeObjectURL(url){revoked.push(url);} }
- const context=vm.createContext({isAuthoredTiming,sameConstantTempo,mountMediaCatalog:()=>({update(){},destroy(){},stopPlayback(){}}),mountSourceWaveform:()=>({update(){},destroy(){}}),mountGraphCanvas:()=>({update(){},destroy(){}}),LivePlayer,canResubmitPending,Event,console,URLSearchParams,URL:LocalURL,Blob,AbortController,TextEncoder,crypto:{randomUUID:()=>`request-${++id}`,subtle:{digest:digestForUiTest}},setTimeout,
+ const context=vm.createContext({isAuthoredTiming,sameConstantTempo,AuthoredTimingBuffer:class{constructor(identity){this.identity=identity;}},renderAuthoredTimingTable:()=>{},mountMediaCatalog:()=>({update(){},destroy(){},stopPlayback(){}}),mountSourceWaveform:()=>({update(){},destroy(){}}),mountGraphCanvas:()=>({update(){},destroy(){}}),LivePlayer,canResubmitPending,Event,console,URLSearchParams,URL:LocalURL,Blob,AbortController,TextEncoder,crypto:{randomUUID:()=>`request-${++id}`,subtle:{digest:digestForUiTest}},setTimeout,
  document:{getElementById:find,createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element(),{textContent:text}),addEventListener(){}},Option,
  window:{location:{hash:'#token=test',pathname:'/',search:''},addEventListener:(...args)=>windowEvents.addEventListener(...args),setTimeout},history:{state:null,replaceState(){}},sessionStorage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)},
  fetch:async(url,options)=>{requests.push({url,options});if(url==='/api/bootstrap')return ok(bootstrap);if(url==='/api/recovery')return recoveryRead();if(restoreSession&&url===`/api/sessions/${restoreSession.id}`)return ok(restoreSession);return fetchOther(url,options);}});
@@ -226,4 +226,19 @@ test('tempo Stinger runtime export refuses legacy schema and mismatched default-
  for(const changes of [{schema:'bugu.sme.runtime-export/v1'},{routeBindingSha256:'1'.repeat(64)}]){
   const {h}=await comboReady();h.fetchWith(()=>zipResponse());await h.app.loadRuntimeExport(portable({schema:'bugu.sme.constant-tempo-stinger-runtime-export/v1',...changes}),h.app.runtimeBinding());assert.equal(h.urls.length,0);assert.equal(h.requests.some(r=>r.url.startsWith('/api/runtime-exports/')),false);
  }
+});
+
+test('authored runtime ZIP has its own capability, script binding and independent native consumer instructions',async()=>{
+ const h=await harness({capabilities:{runtimeBundleExportV3:false,authoredTimingBuildV1:true,authoredTimingRuntimeExportV1:true}}),s=graphSession({actionCount:0,artifact:artifact()});
+ Object.assign(s.draft,{authored_timing_edit:{schema:'bugu.sme.authored-timing-edit/v1'},authored_timing:{loop_frames:96000,regions:[{}],exit_cues:[],transitions:[]}});
+ delete s.artifact.routeAudition;s.artifact.authoredTiming={schema:'bugu.sme.authored-scene-artifact/v1',projectSha256:sourceHash,policySha256:policyHash,sourceProvenanceSha256:s.draft.provenance_sha256,bankSha256:'a'.repeat(64),timingSha256:'b'.repeat(64),loopFrames:96000,regionCount:1,overlaySha256:null,audioSha256:null,sidechainSha256:null};
+ h.app.setSession(s);
+ assert.equal(h.element('export-runtime').disabled,false,h.element('export-runtime').title);
+ const good=portable({schema:'bugu.sme.authored-runtime-export/v1',routeBindingSha256:s.draft.script_sha256});
+ h.fetchWith(()=>zipResponse());
+ await h.app.loadRuntimeExport({...good,routeBindingSha256:'0'.repeat(64)},h.app.runtimeBinding());assert.equal(h.urls.length,0);
+ await h.app.loadRuntimeExport({...good,schema:'bugu.sme.runtime-export/v1'},h.app.runtimeBinding());assert.equal(h.urls.length,0);
+ await h.app.loadRuntimeExport(good,h.app.runtimeBinding());assert.equal(h.urls.length,1);
+ assert.match(h.element('runtime-export-handoff').value,/sme-authored-scene-project-v1/);assert.doesNotMatch(h.element('runtime-export-handoff').value,/inspect-handoff|reproduce-handoff/);
+ h.bootstrap.capabilities.authoredTimingRuntimeExportV1=false;h.app.render();assert.equal(h.revoked.length,1);assert.equal(h.element('export-runtime').disabled,true);
 });

@@ -165,7 +165,7 @@
       </section>
       <section class="panel portable-export" aria-labelledby="runtime-export-heading">
         <div class="panel-heading"><h2 id="runtime-export-heading">运行资源交付<span class="heading-label">RUNTIME BUNDLE</span></h2></div>
-        <p class="muted">向现有离线消费者交付已编译的五文件资源包。固定使用当前构建的所选路线，不改变保存的默认路线。不包含可执行程序、项目源码或历史；不是安装包、SDK 或 Live。</p>
+        <p class="muted">向匹配的现有离线消费者交付当前已保存构建的资源包；不改变项目路线。不包含可执行程序、完整可编辑项目或历史。Authored Timing 包保留原生 TOML、策略及必要侧文件；不是安装包、SDK 或 Live。</p>
         <p id="runtime-export-route" class="muted tiny"></p>
         <textarea id="runtime-export-handoff" class="full-width mono" rows="8" readonly hidden aria-label="运行资源包校验摘要与接收命令"></textarea>
         <div class="export-actions"><button id="export-runtime" class="button" disabled aria-describedby="runtime-export-status">导出运行资源 ZIP</button><button id="download-runtime" class="button primary" hidden disabled>下载运行资源 ZIP</button><button id="dismiss-runtime" class="button" disabled>关闭下载</button><span id="runtime-export-status" class="muted tiny" role="status" aria-live="polite">请先打开项目。</span></div>

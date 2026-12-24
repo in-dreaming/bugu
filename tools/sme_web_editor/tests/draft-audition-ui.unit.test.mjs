@@ -223,7 +223,7 @@ test('terminal recovery refresh retains admission ownership until prior submissi
 });
 
 test('Save As and subsequent saved Build remain independent of draft audio authority',async()=>{
- const run=await audition({s:dirtySession()}),h=run.h;await run.complete();assert.equal(h.app.isAudioCurrent(),true);
+ const run=await audition({s:dirtySession()}),h=run.h;await run.complete();await waitForUi(()=>h.app.isAudioCurrent(),'verified draft audio before Save As');assert.equal(h.app.isAudioCurrent(),true);
  const saved=graphSession({id:'saved-session',revision:0,actionCount:0,generation:1});saved.draft.saved_revision=saved.draft.document_revision=0;saved.draft.generation=1;saved.draft.dirty=saved.draft.source_dirty=saved.draft.history_dirty=false;
  const savedArtifact=draftArtifact(saved);delete savedArtifact.draftAudition;savedArtifact.id='saved-build';saved.artifact=savedArtifact;
  h.app.setSession(saved);assert.equal(h.app.isAudioCurrent(),false);assert.equal(h.element('build').disabled,false);

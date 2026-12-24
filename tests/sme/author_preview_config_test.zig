@@ -596,3 +596,31 @@ test "optional boundary and seek modes survive owned copy clone and exact equali
     try std.testing.expect(!preview.configuration.equal(resolved, other));
     try std.testing.expect(!preview.configuration.equal(caller, cloned.value));
 }
+
+test "Fill profile markers are scalar owned identity, not silently dropped or admitted by legacy preview" {
+    const Cross = @FieldType(preview.configuration.Config, "crossfade");
+    const Binding = std.meta.Elem(@FieldType(Cross, "bindings"));
+    const bindings = [_]Binding{.{ .transition_id = 11, .curve = .linear }};
+    var hard = config(71, 83);
+    hard.streaming_reservation = .release_profile;
+    hard.crossfade = .{ .bindings = &bindings, .hard_cut_fill_transition = 22 };
+    var continuous = hard;
+    continuous.crossfade.hard_cut_fill_transition = null;
+    continuous.crossfade.continuous_fill_transition = 22;
+    for ([_]preview.configuration.Config{ hard, continuous }) |value| {
+        const owned = try preview.configuration.Owned.create(a, value);
+        defer owned.destroy();
+        const cloned = try owned.clone();
+        defer cloned.destroy();
+        try std.testing.expectEqualDeep(value, owned.value);
+        try std.testing.expectEqualDeep(value, cloned.value);
+        try std.testing.expect(preview.configuration.equal(value, cloned.value));
+        try std.testing.expectError(error.UnsupportedPreviewConfig, preview.configuration.resolve(71, 83, value));
+        var other = value;
+        other.crossfade.hard_cut_fill_transition = null;
+        other.crossfade.continuous_fill_transition = null;
+        try std.testing.expect(!preview.configuration.equal(value, other));
+        try std.testing.expect(!preview.configuration.equal(other, value));
+    }
+    try std.testing.expect(!preview.configuration.equal(hard, continuous));
+}

@@ -17,7 +17,7 @@ const QuarterBeats = @FieldType(Duration, "quarter_beats");
 comptime {
     if (std.meta.fields(Config).len != 16 or std.meta.fields(Capacity).len != 11 or
         std.meta.fields(LayerConfig).len != 3 or std.meta.fields(Binding).len != 4 or
-        std.meta.fields(CrossfadeConfig).len != 2 or std.meta.fields(CrossfadeBinding).len != 2 or
+        std.meta.fields(CrossfadeConfig).len != 4 or std.meta.fields(CrossfadeBinding).len != 2 or
         std.meta.fields(Ramps).len != 2 or std.meta.fields(Duration).len != 2 or
         std.meta.fields(QuarterBeats).len != 2)
         @compileError("Preview config ownership must be extended for the actual runtime config shape");
@@ -48,6 +48,8 @@ comptime {
         @compileError("Preview binding ownership requires explicit handling of this shape");
     if (@FieldType(CrossfadeConfig, "version") != u16 or
         @FieldType(CrossfadeConfig, "bindings") != []const CrossfadeBinding or
+        @FieldType(CrossfadeConfig, "hard_cut_fill_transition") != ?u64 or
+        @FieldType(CrossfadeConfig, "continuous_fill_transition") != ?u64 or
         @FieldType(CrossfadeBinding, "transition_id") != u64 or
         @typeInfo(@FieldType(CrossfadeBinding, "curve")) != .@"enum")
         @compileError("Preview crossfade ownership requires explicit handling of this shape");
@@ -89,6 +91,8 @@ fn copyWithBindings(value: Config, owned_bindings: []const Binding, owned_crossf
         .crossfade = .{
             .version = value.crossfade.version,
             .bindings = owned_crossfades,
+            .hard_cut_fill_transition = value.crossfade.hard_cut_fill_transition,
+            .continuous_fill_transition = value.crossfade.continuous_fill_transition,
         },
         .sfx_generation_custody = value.sfx_generation_custody,
         .control_driver = value.control_driver,
@@ -110,7 +114,8 @@ pub fn resolve(context: u64, seed: u64, explicit: ?Config) !Config {
         .quantum_frames = 256,
     };
     if (value.context != context or value.seed != seed) return error.PreviewConfigIdentityMismatch;
-    if (value.kind != .offline or value.control_driver != .integrated or value.quantum_frames != 256)
+    if (value.kind != .offline or value.control_driver != .integrated or value.quantum_frames != 256 or
+        value.crossfade.fillTransition() != null)
         return error.UnsupportedPreviewConfig;
     try value.validate();
     return value;
@@ -179,6 +184,8 @@ pub fn equal(left: Config, right: Config) bool {
         left.layer_gain.parameter_sampling != right.layer_gain.parameter_sampling or
         left.layer_gain.bindings.len != right.layer_gain.bindings.len or
         left.crossfade.version != right.crossfade.version or
+        left.crossfade.hard_cut_fill_transition != right.crossfade.hard_cut_fill_transition or
+        left.crossfade.continuous_fill_transition != right.crossfade.continuous_fill_transition or
         left.crossfade.bindings.len != right.crossfade.bindings.len) return false;
     for (left.layer_gain.bindings, right.layer_gain.bindings) |l, r| {
         if (l.layer != r.layer or l.parameter != r.parameter or l.output_policy != r.output_policy or

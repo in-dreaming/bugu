@@ -28,7 +28,7 @@ export function storedZip(entries:ZipEntry[],check=()=>{}):Buffer {
 }
 export function assertExportBinding(s:SessionSnapshot,a:Artifact,op:OperationSnapshot|undefined,request:Record<string,unknown>):asserts s is SessionSnapshot&{draft:DraftV3} {
  assert(a.draftAudition===undefined&&op?.kind!=='draft-audition','draft_audition_not_exportable','Current-draft audio is not portable. Save As and run saved Build before export.',409);
- assert(s.draft.schema==='bugu.sme.web-draft/v3'&&s.draft.fixed_meter===undefined&&s.draft.fixed_meter_edit===undefined&&!s.draft.stinger_overlay&&!s.draft.fixed_sidechain,'unsupported_export','Portable export supports ordinary and exit-Cue V3 projects only.',409);
+ assert(s.draft.schema==='bugu.sme.web-draft/v3'&&s.draft.authored_timing_edit===undefined&&s.draft.fixed_meter===undefined&&s.draft.fixed_meter_edit===undefined&&!s.draft.stinger_overlay&&!s.draft.fixed_sidechain,'unsupported_export','Portable export supports ordinary and exit-Cue V3 projects only.',409);
  assert(!s.draft.dirty&&!s.draft.source_dirty&&!s.draft.history_dirty&&s.actionCount===0&&s.saved,'unsaved_draft','Save source and history before export.',409);
  assert(request.expectedRevision===s.revision&&request.artifactId===a.id&&hashString(request.expectedSourceSha256)===s.draft.draft_sha256&&hashString(request.expectedPolicySha256)===s.draft.policy_sha256,'stale_export','Export binding is not current.',409);
  assert(op?.receiptStatus==='persisted','stale_artifact','Build receipt must be persisted before export.',409);assertCurrentArtifact(a,s,op);

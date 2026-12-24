@@ -1479,6 +1479,7 @@ function clearPortableExport(): void {
 }
 function portableExportProblem(): string | null {
   if(fixedMeterSession())return '固定 6/8 首片未开放此功能；仅支持普通编排、保存重开和默认路线 Build。';
+  if(session?.draft.schema==='bugu.sme.web-draft/v3'&&isAuthoredTiming(session.draft))return '此 Authored Timing 项目仅开放运行资源交付，不支持可编辑项目 ZIP。';
   if (!(session?.draft.schema === 'bugu.sme.web-draft/v3' && isConstantTempoStinger(session.draft)) && bootstrap?.capabilities.portableProjectExportV3 !== true) return '本机未启用可携带项目导出。';
   if (!session) return '请先打开项目。';
   const draft = session.draft;
@@ -1742,6 +1743,12 @@ function clearRuntimeExport(): void {
 }
 function runtimeExportProblem(): string | null {
   if(fixedMeterSession())return '固定 6/8 首片未开放此功能；仅支持普通编排、保存重开和默认路线 Build。';
+  if(session?.draft.schema==='bugu.sme.web-draft/v3'&&isAuthoredTiming(session.draft)){
+    if(bootstrap?.capabilities.authoredTimingRuntimeExportV1!==true)return '本机未启用 Authored Timing 运行资源包导出。';
+    if(!session.saved||session.draft.dirty||session.draft.source_dirty||session.draft.history_dirty||session.actionCount!==0)return '请先另存当前版本，再构建 WAV。';
+    if(!session.artifact||!artifactMatchesSelection(session.artifact))return '请先为当前保存版本构建 WAV。';
+    return null;
+  }
   if (!(session?.draft.schema === 'bugu.sme.web-draft/v3' && isConstantTempoStinger(session.draft)) && bootstrap?.capabilities.runtimeBundleExportV3 !== true) return '本机未启用运行资源包导出。';
   if (!session) return '请先打开项目。';
   const draft = session.draft;
@@ -1758,12 +1765,14 @@ function renderRuntimeExport(): void {
   const button = element<HTMLButtonElement>('export-runtime');
   button.disabled = Boolean(problem) || isBusy() || runtimeExportLoading || !connected;
   const combo = Boolean(session?.draft.schema === 'bugu.sme.web-draft/v3' && isConstantTempoStinger(session.draft));
-  button.title = problem || (combo ? '打包版本化恒定速度 Stinger 运行资源包；不修改项目。' : '打包固定所选路线的五文件运行资源包；不修改项目。');
-  element('runtime-export-status').textContent = runtimeExportLoading ? '正在读取并核对 ZIP…' : problem || (runtimeExportUrl ? 'ZIP 已核验，点击下载保存到本机。' : combo ? '可导出：须使用明确匹配的恒定速度 Stinger 消费工具。' : '可导出：供现有离线消费者使用的五文件运行资源包。');
+  const authored=Boolean(session?.draft.schema==='bugu.sme.web-draft/v3'&&isAuthoredTiming(session.draft));
+  button.title=problem||(authored?'打包保存的 Authored Timing 原生资源；不修改项目。':combo ? '打包版本化恒定速度 Stinger 运行资源包；不修改项目。' : '打包固定所选路线的五文件运行资源包；不修改项目。');
+  element('runtime-export-status').textContent = runtimeExportLoading ? '正在读取并核对 ZIP…' : problem || (runtimeExportUrl ? 'ZIP 已核验，点击下载保存到本机。' : authored ? '可导出：使用明确匹配的 Authored Scene 离线消费者。' : combo ? '可导出：须使用明确匹配的恒定速度 Stinger 消费工具。' : '可导出：供现有离线消费者使用的五文件运行资源包。');
   const handoff = element<HTMLTextAreaElement>('runtime-export-handoff');
   handoff.hidden = !runtimeExportUrl || Boolean(problem);
   handoff.value = runtimeExportUrl && !problem ? `交付文件：${runtimeExportFilename}\n完整 ZIP SHA-256：${runtimeExportSha256}\n请把此摘要与 ZIP 一起通过可信渠道交给接收者。兼容离线 kit 可直接检查或复现，无须手工解压：\nnode /ABS/KIT/kit.mjs inspect-handoff /ABS/EXPORT.zip ${runtimeExportSha256}\nnode /ABS/KIT/kit.mjs reproduce-handoff /ABS/EXPORT.zip ${runtimeExportSha256} /ABS/NEW-OUTPUT\n检查不运行原生程序；复现会运行 kit 内已核验的 runtime，并核对 WAV 与清理结果。请替换绝对路径；输出目录须全新且在 kit 外。仅限定 Linux 开发宿主，不代表 SDK、实机或跨机资格。` : '';
   if (combo && runtimeExportUrl && !problem) handoff.value = `交付文件：${runtimeExportFilename}\n完整 ZIP SHA-256：${runtimeExportSha256}\n版本化恒定速度 Stinger 运行资源包。请把摘要与 ZIP 一起通过可信渠道交给接收者，并使用明确匹配、已固定版本的消费工具。播放不需要源项目；包内保留原生绑定与预览证据。不适用于旧版五文件 kit 命令，也不代表 SDK、实机或跨机资格。`;
+  if(authored&&runtimeExportUrl&&!problem)handoff.value=`交付文件：${runtimeExportFilename}\n完整 ZIP SHA-256：${runtimeExportSha256}\n请使用独立可信且匹配 handoff.json 工具 SHA-256 的 Authored Scene 消费者：\nsme-authored-scene-project-v1 --bundle /ABS/EXTRACTED/bundle --output-dir /ABS/NEW-OUTPUT\n保持 bundle 原样；核对预览 WAV。仅限离线执行，不代表 SDK、Live 或实机资格。`;
   const route = session?.artifact?.routeAudition;
   element('runtime-export-route').textContent = session?.draft.schema === 'bugu.sme.web-draft/v3'
     ? `保存的默认路线：${session.draft.route.state_ids.join(' → ')}。${route ? `WAV ${route.mode === 'custom' ? '临时自定义' : '默认'}路线：${route.stateIds.join(' → ')}。` : ''}临时路线仅记录在试听产物中，不替换项目默认路线。` : '';
@@ -1779,8 +1788,9 @@ async function loadRuntimeExport(artifact: RuntimeExport, binding: string): Prom
   try {
     const draft = session!.draft;
     const combo = draft.schema === 'bugu.sme.web-draft/v3' && isConstantTempoStinger(draft);
-    if (artifact.schema !== (combo ? 'bugu.sme.constant-tempo-stinger-runtime-export/v1' : 'bugu.sme.runtime-export/v1') || !/^[a-f0-9]{64}$/.test(artifact.bundleSha256)
-      || !/^[a-f0-9]{64}$/.test(artifact.routeBindingSha256) || artifact.routeBindingSha256 !== (combo ? draft.route_binding_sha256 : session!.artifact!.routeAudition?.routeBindingSha256)
+    const authored=draft.schema==='bugu.sme.web-draft/v3'&&isAuthoredTiming(draft);
+    if (artifact.schema !== (authored?'bugu.sme.authored-runtime-export/v1':combo ? 'bugu.sme.constant-tempo-stinger-runtime-export/v1' : 'bugu.sme.runtime-export/v1') || !/^[a-f0-9]{64}$/.test(artifact.bundleSha256)
+      || !/^[a-f0-9]{64}$/.test(artifact.routeBindingSha256) || artifact.routeBindingSha256 !== (authored?draft.script_sha256:combo ? draft.route_binding_sha256 : session!.artifact!.routeAudition?.routeBindingSha256)
       || artifact.url !== `/api/runtime-exports/${encodeURIComponent(artifact.id)}` || artifact.mediaType !== 'application/zip' || !Number.isSafeInteger(artifact.bytes) || artifact.bytes <= 0 || artifact.bytes > 24 * 1024 * 1024
       || !/^[a-f0-9]{64}$/.test(artifact.sha256) || !/^[A-Za-z0-9][A-Za-z0-9._ -]{0,119}\.zip$/.test(artifact.filename)
       || artifact.revision !== session!.revision || artifact.sourceSha256 !== session!.draft.draft_sha256 || artifact.artifactId !== session!.artifact!.id) throw new Error('ZIP 记录与当前项目不一致或超出下载上限。');
