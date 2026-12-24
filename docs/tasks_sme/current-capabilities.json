@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "c8464cf68a417bef2b5c76f59703247e1a38e24d",
-  "source_tree": "3f9eb46332fe07185035e09a788be41f914caac2",
+  "source_commit": "d3b89a73cf258a99f2144e2705556d1d0a06fe9d",
+  "source_tree": "926f42e10ac50327fb0195fbb4ad1726f1278db8",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -156,8 +156,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_authoring/core/graph_project_v3.zig",
       "entry": "sme-authored-scene-author-v1-check",
-      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑",
-      "next_gate": "一般项目、Graph V3 Windows、PE 宿主 Job Object、private DACL/发布及一致的 bank/export"
+      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑；普通 Graph V3 真正 Linux 保存作者项目 gen1/rev2，在 Windows/Linux 实际 read/apply/preview/undo 50/50 进程，原 Graph Linux suite40/40",
+      "next_gate": "一般项目、其他 authored roles Windows、PE 宿主 Job Object、private DACL/发布及一致的 bank/export"
     },
     {
       "id": "TASK-018",
@@ -165,7 +165,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_web_editor/package.json",
       "entry": null,
-      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher",
+      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，Windows 写入明确拒绝",
       "next_gate": "通用编排、浏览器输入、Job Object 真实宿主托管、Windows Web、Live"
     },
     {
@@ -192,7 +192,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme/validate.py",
       "entry": null,
-      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新五 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致",
+      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新五 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致；Graph 真实 saved fixture exact manifest 与27文件四主机核验，额外50/50进程，原 Graph Linux Debug40/40",
       "next_gate": "全部 release gates、Windows 生产 Web launcher/Job Object 及设备；历史 Web timeout 根因未确认"
     },
     {
@@ -933,6 +933,110 @@
       "passed": 2110,
       "total": 2110,
       "limit": "Linux Web build and 2110 tests pass, no fail/skip/cancel. Windows Web not run."
+    },
+    {
+      "id": "hosted-native-graph-read-ubuntu-24.04-debug-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "926f42e10ac50327fb0195fbb4ad1726f1278db8",
+      "environment": "GitHub Actions ubuntu-24.04 x64 Zig 0.16.0 Debug",
+      "entry": "run 51632246772 job 159594166005: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, 1 original conditional skips; 75/75 build steps, old actual Web Draft 8/8 + ordinary Graph 11/11 real preview/read/apply process cases separately. Actual Linux published saved author gen1/rev2, undo projection rev3; 27 exact file hashes, 7 dirs, exact fixture manifest SHA5e4a64a6e4e08a7ddc6cb80749caaca319899aa1fa95cb7b17518fd575df5543. Four positives byte-identical per read/edited snapshot across all four jobs; Windows D: actual drive, three publication ops explicitly reject before write. First hosted 51627329628 behavior passes but strict manifest SHA failed CRLF; corrected pin and -text, rerun independent. No other author roles, Windows browser/host/DACL/output writes, devices/Live/8h or release."
+    },
+    {
+      "id": "hosted-native-graph-read-ubuntu-24.04-releasesafe-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "926f42e10ac50327fb0195fbb4ad1726f1278db8",
+      "environment": "GitHub Actions ubuntu-24.04 x64 Zig 0.16.0 ReleaseSafe",
+      "entry": "run 51632246772 job 159594166165: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, 1 original conditional skips; 75/75 build steps, old actual Web Draft 8/8 + ordinary Graph 11/11 real preview/read/apply process cases separately. Actual Linux published saved author gen1/rev2, undo projection rev3; 27 exact file hashes, 7 dirs, exact fixture manifest SHA5e4a64a6e4e08a7ddc6cb80749caaca319899aa1fa95cb7b17518fd575df5543. Four positives byte-identical per read/edited snapshot across all four jobs; Windows D: actual drive, three publication ops explicitly reject before write. First hosted 51627329628 behavior passes but strict manifest SHA failed CRLF; corrected pin and -text, rerun independent. No other author roles, Windows browser/host/DACL/output writes, devices/Live/8h or release."
+    },
+    {
+      "id": "hosted-native-graph-read-windows-2022-debug-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "926f42e10ac50327fb0195fbb4ad1726f1278db8",
+      "environment": "GitHub Actions windows-2022 x64 Zig 0.16.0 Debug",
+      "entry": "run 51632246772 job 159594166075: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, 2 original conditional skips; 75/75 build steps, old actual Web Draft 8/8 + ordinary Graph 14/14 real preview/read/apply process cases separately. Actual Linux published saved author gen1/rev2, undo projection rev3; 27 exact file hashes, 7 dirs, exact fixture manifest SHA5e4a64a6e4e08a7ddc6cb80749caaca319899aa1fa95cb7b17518fd575df5543. Four positives byte-identical per read/edited snapshot across all four jobs; Windows D: actual drive, three publication ops explicitly reject before write. First hosted 51627329628 behavior passes but strict manifest SHA failed CRLF; corrected pin and -text, rerun independent. No other author roles, Windows browser/host/DACL/output writes, devices/Live/8h or release."
+    },
+    {
+      "id": "hosted-native-graph-read-windows-2022-releasesafe-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "926f42e10ac50327fb0195fbb4ad1726f1278db8",
+      "environment": "GitHub Actions windows-2022 x64 Zig 0.16.0 ReleaseSafe",
+      "entry": "run 51632246772 job 159594166246: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, 2 original conditional skips; 75/75 build steps, old actual Web Draft 8/8 + ordinary Graph 14/14 real preview/read/apply process cases separately. Actual Linux published saved author gen1/rev2, undo projection rev3; 27 exact file hashes, 7 dirs, exact fixture manifest SHA5e4a64a6e4e08a7ddc6cb80749caaca319899aa1fa95cb7b17518fd575df5543. Four positives byte-identical per read/edited snapshot across all four jobs; Windows D: actual drive, three publication ops explicitly reject before write. First hosted 51627329628 behavior passes but strict manifest SHA failed CRLF; corrected pin and -text, rerun independent. No other author roles, Windows browser/host/DACL/output writes, devices/Live/8h or release."
+    },
+    {
+      "id": "graph-v3-linux-regression-20261224",
+      "task_ids": [
+        "TASK-017",
+        "TASK-021"
+      ],
+      "source_tree": "02293f1119c653f45333ee8ccd3f68596a66c297",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug",
+      "entry": "zig build sme-graph-project-v3-check -Doptimize=Debug -j2 --summary all",
+      "result": "PASS",
+      "passed": 40,
+      "total": 40,
+      "limit": "40/40 existing Graph V3 tests, 8/8 build steps, 28min exit0, including exhaustive allocation failure sweeps and Linux compilation/publication/reopen history. Subsequent source candidate differs only .gitattributes and Python manifest SHA preflight, no production changes. Not full Windows write or authored roles."
+    },
+    {
+      "id": "hosted-web-graph-read-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "926f42e10ac50327fb0195fbb4ad1726f1278db8",
+      "environment": "GitHub Actions ubuntu-24.04 Node 24.24.0",
+      "entry": "run 51632246772 job 159594165660: scripts/run_sme_baseline.py --lane web",
+      "result": "PASS",
+      "passed": 2110,
+      "total": 2110,
+      "limit": "Linux Web build + 2110 tests pass, no fail/skip/cancel; Windows Web not run."
     }
   ]
 }

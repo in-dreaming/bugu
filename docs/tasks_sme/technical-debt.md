@@ -44,3 +44,7 @@
 ## 只读 native draft 实际进程 gate（12-24）
 - 关闭前一轮只编译 PE 未启动的验证债：fresh install、独立 CWD、真实 Windows D: Unicode/space argv 和 Linux POSIX，四个 hosted native jobs 共32次实际 CLI（8次成功输出3169字节跨平台严格相同，24次拒绝 exit2/empty stdout），22输入文件 hash/目录/链接 inventory 保留，CI 5/5。
 - 不将 Python 测试宿主等同于 production Web launcher；下一独立 gate 复用已验证的 native path 约束到 Graph V3 等实际入口，随后 real Job Object lifecycle/security/Windows Web；仍需完整 runtime 组合、设备及 release 验收。
+
+## 普通 Graph V3 只读路径与历史回放（12-24）
+- 共用 native 盘符 parser/walker，Graph 自身 acquired directory kind 检查；Linux 真正 init/save 后的 authority/journal/origin/retained 文件 gen1/rev2，Windows D: 真实 read/apply/preview/undo，50个 process 严格通过（16正/34负，6个 Windows 写入拒绝）。第一 CI 行为通过但 manifest CRLF identity 失败，修复 -text+exact SHA 后实际 CI 51632246772 五项全过，27个项目文件及输出跨平台字节完全相同。
+- 现有 Linux Graph V3 全量40/40，保留写路径回归。只关闭普通只读 CLI 路径与实际历史 replay gate；不授予 Windows init/save/build、Job Object/其他 authored role、DACL/private output、Web 及 release gate。
