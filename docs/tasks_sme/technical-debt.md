@@ -48,3 +48,7 @@
 ## 普通 Graph V3 只读路径与历史回放（12-24）
 - 共用 native 盘符 parser/walker，Graph 自身 acquired directory kind 检查；Linux 真正 init/save 后的 authority/journal/origin/retained 文件 gen1/rev2，Windows D: 真实 read/apply/preview/undo，50个 process 严格通过（16正/34负，6个 Windows 写入拒绝）。第一 CI 行为通过但 manifest CRLF identity 失败，修复 -text+exact SHA 后实际 CI 51632246772 五项全过，27个项目文件及输出跨平台字节完全相同。
 - 现有 Linux Graph V3 全量40/40，保留写路径回归。只关闭普通只读 CLI 路径与实际历史 replay gate；不授予 Windows init/save/build、Job Object/其他 authored role、DACL/private output、Web 及 release gate。
+
+### 2026-12-24 Job Object 独立 Windows gate
+- 原生 Windows 2022 O0/O2 实际 28 个生命周期场景及2个 handle balance 通过，最终候选 f2356451、[CI 51646201443](https://github.com/in-dreaming/bugu/actions/runs/51646201443) 7/7；前两次失败保留。真实 last-job-close 终止进程可为 exit0，独立 ready/stop/done 和实际 handle/descendant 证明回收，不能用 exit0 判定任务成功。冷进程46→58（首个 sibling 前一次性12，根因未定），显式 ledger 每轮0，暖轮58→58、逐场景65，仅 sibling 7 个显式 handles；不外推至长期泄漏。
+- 仍需 production PE supervisor 的独立 terminal receipt/control disconnect、partial output quarantine、Windows path/DACL/owner/identity、fresh publication 同卷 no-clobber；不打开 Windows Web/Graph 写入。保留既有 Linux 策略。其后继续 shipping underrun、held Layer、通用 author→game host、Live、设备/8h 及 release gates。

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "d3b89a73cf258a99f2144e2705556d1d0a06fe9d",
-  "source_tree": "926f42e10ac50327fb0195fbb4ad1726f1278db8",
+  "source_commit": "f2356451c2d82904e0aa9eef2734e594f1e5bcff",
+  "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -157,7 +157,7 @@
       "source": "tools/sme_authoring/core/graph_project_v3.zig",
       "entry": "sme-authored-scene-author-v1-check",
       "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑；普通 Graph V3 真正 Linux 保存作者项目 gen1/rev2，在 Windows/Linux 实际 read/apply/preview/undo 50/50 进程，原 Graph Linux suite40/40",
-      "next_gate": "一般项目、其他 authored roles Windows、PE 宿主 Job Object、private DACL/发布及一致的 bank/export"
+      "next_gate": "一般项目、其他 authored roles Windows、生产 PE supervisor/控制断连/终态证据、private DACL/发布及一致的 bank/export"
     },
     {
       "id": "TASK-018",
@@ -165,8 +165,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_web_editor/package.json",
       "entry": null,
-      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，Windows 写入明确拒绝",
-      "next_gate": "通用编排、浏览器输入、Job Object 真实宿主托管、Windows Web、Live"
+      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，Windows 写入明确拒绝；独立真实 Windows Job Object probe 七场景两轮两配置28/28，显式句柄及稳态 OS 句柄计数通过（非生产 launcher）",
+      "next_gate": "通用编排、浏览器输入、实际 supervisor/control EOF/terminal receipt 与 Windows Web 接入、Live"
     },
     {
       "id": "TASK-019",
@@ -192,8 +192,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme/validate.py",
       "entry": null,
-      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新五 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致；Graph 真实 saved fixture exact manifest 与27文件四主机核验，额外50/50进程，原 Graph Linux Debug40/40",
-      "next_gate": "全部 release gates、Windows 生产 Web launcher/Job Object 及设备；历史 Web timeout 根因未确认"
+      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新七 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致；Graph 真实 saved fixture exact manifest 与27文件四主机核验，额外50/50进程，原 Graph Linux Debug40/40；Windows 独立 Job Object 七种生命周期两轮 O0/O2 共28/28 加两次 handle-balance；退过两次候选，保留失败",
+      "next_gate": "全部 release gates、Windows 生产 Web launcher/Job Object control EOF/terminal receipt、文件发布、设备；历史 Web timeout 根因未确认"
     },
     {
       "id": "TASK-022",
@@ -1037,6 +1037,182 @@
       "passed": 2110,
       "total": 2110,
       "limit": "Linux Web build + 2110 tests pass, no fail/skip/cancel; Windows Web not run."
+    },
+    {
+      "id": "windows-job-custody-o0-20261224",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
+      "environment": "GitHub Actions Windows Server 2022 x64 Zig 0.16.0 cc -O0",
+      "entry": "run 51646201443 job 159640644463: scripts/check_sme_windows_job_custody.py --optimize O0",
+      "result": "PASS",
+      "passed": 15,
+      "total": 15,
+      "limit": "7 lifecycle scenarios twice + handle-balance; exact C SHA870926eaecc4f2a81a43f40ab75b59aac23fef97066af081d7e9de49c7ad00d1. Actual Windows D: path with Chinese+space. Job list/suspended/member-before-resume; ready/deadline/last-close/worker-first grandchild/owner normal and abrupt/sibling isolation. Forced last-close exit0 with stop/done unsignaled, deadline2816. Cold OS handles46→58 (12 first initialization delta, precise library cause unknown), every scenario65 while 7 explicit sibling handles alive; second round58→58, explicit0 at both round ends; never equate exit0 with completion. Not production launcher, pre-admission kernel interruption, control EOF, DACL or full release."
+    },
+    {
+      "id": "windows-job-custody-o2-20261224",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
+      "environment": "GitHub Actions Windows Server 2022 x64 Zig 0.16.0 cc -O2",
+      "entry": "run 51646201443 job 159640644791: scripts/check_sme_windows_job_custody.py --optimize O2",
+      "result": "PASS",
+      "passed": 15,
+      "total": 15,
+      "limit": "7 lifecycle scenarios twice + handle-balance; exact C SHA870926eaecc4f2a81a43f40ab75b59aac23fef97066af081d7e9de49c7ad00d1. Actual Windows D: path with Chinese+space. Job list/suspended/member-before-resume; ready/deadline/last-close/worker-first grandchild/owner normal and abrupt/sibling isolation. Forced last-close exit0 with stop/done unsignaled, deadline2816. Cold OS handles46→58 (12 first initialization delta, precise library cause unknown), every scenario65 while 7 explicit sibling handles alive; second round58→58, explicit0 at both round ends; never equate exit0 with completion. Not production launcher, pre-admission kernel interruption, control EOF, DACL or full release."
+    },
+    {
+      "id": "job-custody-regression-159640644700",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
+      "environment": "GitHub Actions Windows 2022 ReleaseSafe Zig 0.16.0 x64",
+      "entry": "run 51646201443 job 159640644700: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, original conditional skips (1 Linux/2 Windows), 75/75 steps; existing draft and ordinary Graph read process gates unchanged. Separate Windows custody probe not included in native unit count."
+    },
+    {
+      "id": "job-custody-regression-159640644706",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
+      "environment": "GitHub Actions Ubuntu 24.04 ReleaseSafe Zig 0.16.0 x64",
+      "entry": "run 51646201443 job 159640644706: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, original conditional skips (1 Linux/2 Windows), 75/75 steps; existing draft and ordinary Graph read process gates unchanged. Separate Windows custody probe not included in native unit count."
+    },
+    {
+      "id": "job-custody-regression-159640644892",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
+      "environment": "GitHub Actions Windows 2022 Debug Zig 0.16.0 x64",
+      "entry": "run 51646201443 job 159640644892: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, original conditional skips (1 Linux/2 Windows), 75/75 steps; existing draft and ordinary Graph read process gates unchanged. Separate Windows custody probe not included in native unit count."
+    },
+    {
+      "id": "job-custody-regression-159640644903",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
+      "environment": "GitHub Actions Ubuntu 24.04 Debug Zig 0.16.0 x64",
+      "entry": "run 51646201443 job 159640644903: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, original conditional skips (1 Linux/2 Windows), 75/75 steps; existing draft and ordinary Graph read process gates unchanged. Separate Windows custody probe not included in native unit count."
+    },
+    {
+      "id": "job-custody-web-regression-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "4be138872b285468986c4f6e034a77bdcc3d5c7c",
+      "environment": "GitHub Actions Ubuntu 24.04 Node 24.24.0",
+      "entry": "run 51646201443 job 159640644752: scripts/run_sme_baseline.py --lane web",
+      "result": "PASS",
+      "passed": 2110,
+      "total": 2110,
+      "limit": "Linux Web tests only, no Windows production launcher."
+    },
+    {
+      "id": "job-custody-first-failure-debug",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "dd180fd6a785557fe1b0c92b71f7d228e7a8ffc2",
+      "environment": "GitHub Actions Windows Server 2022 x64 debug",
+      "entry": "run 51644834938 job 159636109226: native custody probe",
+      "result": "FAIL",
+      "passed": 2,
+      "total": 8,
+      "limit": "Graceful and deadline pass. Actual job close reaped child with exit0; original nonzero exit assumption wrong. Remaining not run; previous test output retained."
+    },
+    {
+      "id": "job-custody-first-failure-optimized",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "dd180fd6a785557fe1b0c92b71f7d228e7a8ffc2",
+      "environment": "GitHub Actions Windows Server 2022 x64 optimized",
+      "entry": "run 51644834938 job 159636109303: native custody probe",
+      "result": "FAIL",
+      "passed": 2,
+      "total": 8,
+      "limit": "Graceful and deadline pass. Actual job close reaped child with exit0; original nonzero exit assumption wrong. Remaining not run; previous test output retained."
+    },
+    {
+      "id": "job-custody-second-failure-o0",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "63909c20611212016900096649f062b837f8a01b",
+      "environment": "GitHub Actions Windows Server 2022 x64 o0",
+      "entry": "run 51645511466 job 159638350806: native custody probe",
+      "result": "FAIL",
+      "passed": 7,
+      "total": 8,
+      "limit": "Seven actual lifecycle witnesses passed; uninstrumented cold process-wide handle equality failed. Added per-stage ownership ledger and repeated strict warm equality, preserving cold delta and failure receipts."
+    },
+    {
+      "id": "job-custody-second-failure-o2",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "63909c20611212016900096649f062b837f8a01b",
+      "environment": "GitHub Actions Windows Server 2022 x64 o2",
+      "entry": "run 51645511466 job 159638351123: native custody probe",
+      "result": "FAIL",
+      "passed": 7,
+      "total": 8,
+      "limit": "Seven actual lifecycle witnesses passed; uninstrumented cold process-wide handle equality failed. Added per-stage ownership ledger and repeated strict warm equality, preserving cold delta and failure receipts."
     }
   ]
 }
