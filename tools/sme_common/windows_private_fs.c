@@ -1,0 +1,127 @@
+/* Scoped native Windows private filesystem primitive. Only local NTFS and
+ * single relative leaf operations; production Graph save/build remains gated.
+ * Microsoft NtCreateFile, FILE_RENAME_INFO, GetSecurityInfo, FILE_ID_INFO.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include "windows_private_fs.h"
+#include <winternl.h>
+#include <wchar.h>
+#include <stddef.h>
+#include <string.h>
+#ifndef FILE_OPEN_REPARSE_POINT
+#define FILE_OPEN_REPARSE_POINT 0x00200000u
+#endif
+#ifndef FILE_SYNCHRONOUS_IO_NONALERT
+#define FILE_SYNCHRONOUS_IO_NONALERT 0x00000020u
+#endif
+#ifndef FILE_DIRECTORY_FILE
+#define FILE_DIRECTORY_FILE 0x00000001u
+#endif
+#ifndef FILE_NON_DIRECTORY_FILE
+#define FILE_NON_DIRECTORY_FILE 0x00000040u
+#endif
+#ifndef FILE_OPEN
+#define FILE_OPEN 1u
+#endif
+#ifndef FILE_CREATE
+#define FILE_CREATE 2u
+#endif
+
+BOOL bugu_private_policy_init(BuguPrivatePolicy *p) {
+    memset(p,0,sizeof(*p));HANDLE token=NULL;DWORD need=0;BOOL ok=FALSE;
+    union { DWORD align; BYTE bytes[4096]; } buffer;
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return FALSE;
+    if(!GetTokenInformation(token,TokenUser,buffer.bytes,sizeof(buffer.bytes),&need))goto done;
+    TOKEN_USER *user=(TOKEN_USER *)buffer.bytes;
+    if(!IsValidSid(user->User.Sid)||!CopySid(sizeof(p->owner.bytes),p->owner.bytes,user->User.Sid))goto done;
+    ACL *acl=(ACL *)p->acl.bytes;
+    ok=InitializeAcl(acl,sizeof(p->acl.bytes),ACL_REVISION)&&
+       AddAccessAllowedAceEx(acl,ACL_REVISION,0,FILE_ALL_ACCESS,p->owner.bytes)&&
+       InitializeSecurityDescriptor(&p->descriptor,SECURITY_DESCRIPTOR_REVISION)&&
+       SetSecurityDescriptorOwner(&p->descriptor,p->owner.bytes,FALSE)&&
+       SetSecurityDescriptorDacl(&p->descriptor,TRUE,acl,FALSE)&&
+       SetSecurityDescriptorControl(&p->descriptor,SE_DACL_PROTECTED,SE_DACL_PROTECTED);
+done: CloseHandle(token);return ok;
+}
+BOOL bugu_private_component(const wchar_t *s) {
+    if(!s)return FALSE;size_t n=wcslen(s);if(!n||n>255||s[n-1]==L'.'||s[n-1]==L' '||s[0]==L' ')return FALSE;
+    for(size_t i=0;i<n;++i)if(s[i]<32||wcschr(L"\\/:*?\"<>|",s[i]))return FALSE;
+    wchar_t base[8]={0};size_t j=0;while(j<n&&s[j]!=L'.'&&j<7){wchar_t c=s[j];base[j]=(c>=L'a'&&c<=L'z')?c-32:c;++j;}
+    if(j<7||j==n||s[j]==L'.'){while(j&&base[j-1]==L' ')base[--j]=0;if(!wcscmp(base,L"CON")||!wcscmp(base,L"PRN")||!wcscmp(base,L"AUX")||!wcscmp(base,L"NUL")||!wcscmp(base,L"CONIN$")||!wcscmp(base,L"CONOUT$"))return FALSE;
+       if(j==4&&(!wcsncmp(base,L"COM",3)||!wcsncmp(base,L"LPT",3))&&((base[3]>=L'0'&&base[3]<=L'9')||base[3]==0xb9||base[3]==0xb2||base[3]==0xb3))return FALSE;}
+    return TRUE;
+}
+BOOL bugu_private_ordinary(HANDLE h,BOOL directory,BuguPrivateIdentity *out) {
+    FILE_ATTRIBUTE_TAG_INFO tag={0}; FILE_STANDARD_INFO standard={0}; FILE_ID_INFO id={0};wchar_t fs[16];
+    if(h==NULL||h==INVALID_HANDLE_VALUE||GetFileType(h)!=FILE_TYPE_DISK||
+       !GetVolumeInformationByHandleW(h,NULL,0,NULL,NULL,NULL,fs,16)||_wcsicmp(fs,L"NTFS")!=0||
+       !GetFileInformationByHandleEx(h,FileAttributeTagInfo,&tag,sizeof(tag))||
+       !GetFileInformationByHandleEx(h,FileStandardInfo,&standard,sizeof(standard))||
+       !GetFileInformationByHandleEx(h,FileIdInfo,&id,sizeof(id))||
+       (tag.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||!!standard.Directory!=!!directory||
+       !!(tag.FileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=!!directory||standard.DeletePending||(!directory&&standard.NumberOfLinks!=1)) {
+        SetLastError(ERROR_ACCESS_DENIED);return FALSE;
+    }
+    if(out){out->id=id;out->attributes=tag.FileAttributes;out->links=standard.NumberOfLinks;}return TRUE;
+}
+BOOL bugu_private_same_id(const BuguPrivateIdentity *a,const BuguPrivateIdentity *b) {
+    return a->id.VolumeSerialNumber==b->id.VolumeSerialNumber&&!memcmp(a->id.FileId.Identifier,b->id.FileId.Identifier,sizeof(a->id.FileId.Identifier));
+}
+BOOL bugu_private_inspect(const BuguPrivatePolicy *p,HANDLE h,BOOL directory,BuguPrivateIdentity *out) {
+    BuguPrivateIdentity id; if(!bugu_private_ordinary(h,directory,&id))return FALSE;
+    PSID owner=NULL;PACL dacl=NULL;PSECURITY_DESCRIPTOR sd=NULL;
+    DWORD error=GetSecurityInfo(h,SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,&owner,NULL,&dacl,NULL,&sd);
+    if(error!=ERROR_SUCCESS){SetLastError(error);return FALSE;}
+    SECURITY_DESCRIPTOR_CONTROL control=0;DWORD revision=0;void *ace=NULL;BOOL present=FALSE,defaulted=FALSE;PACL actual=NULL;
+    BOOL ok=owner&&IsValidSid(owner)&&EqualSid(owner,(PSID)p->owner.bytes)&&dacl&&IsValidAcl(dacl)&&
+       GetSecurityDescriptorControl(sd,&control,&revision)&&(control&SE_DACL_PROTECTED)&&
+       GetSecurityDescriptorDacl(sd,&present,&actual,&defaulted)&&present&&actual==dacl&&!defaulted&&
+       dacl->AceCount==1&&GetAce(dacl,0,&ace);
+    if(ok){ACCESS_ALLOWED_ACE *a=ace;ok=a->Header.AceType==ACCESS_ALLOWED_ACE_TYPE&&a->Header.AceFlags==0&&a->Mask==FILE_ALL_ACCESS&&
+      a->Header.AceSize>=offsetof(ACCESS_ALLOWED_ACE,SidStart)+GetLengthSid((PSID)p->owner.bytes)&&IsValidSid(&a->SidStart)&&EqualSid(&a->SidStart,(PSID)p->owner.bytes);}
+    LocalFree(sd);if(!ok){SetLastError(ERROR_ACCESS_DENIED);return FALSE;}if(out)*out=id;return TRUE;
+}
+static HANDLE relative(HANDLE parent,const wchar_t *leaf,BOOL create,BOOL directory,PSECURITY_DESCRIPTOR sd) {
+    if(!bugu_private_component(leaf)||!bugu_private_ordinary(parent,TRUE,NULL)){SetLastError(ERROR_INVALID_NAME);return INVALID_HANDLE_VALUE;}
+    UNICODE_STRING name;name.Buffer=(PWSTR)leaf;name.Length=(USHORT)(wcslen(leaf)*sizeof(wchar_t));name.MaximumLength=name.Length;
+    OBJECT_ATTRIBUTES oa={.Length=sizeof(oa),.RootDirectory=parent,.ObjectName=&name,.Attributes=OBJ_CASE_INSENSITIVE,.SecurityDescriptor=sd,.SecurityQualityOfService=NULL};IO_STATUS_BLOCK io={0};HANDLE h=NULL;
+    /* Type-neutral no-follow open; inspect actual acquired attributes before use.
+     * Fresh DIRECTORY_FILE/NON_DIRECTORY_FILE create only (no replace). */
+    ULONG opts=FILE_OPEN_REPARSE_POINT|FILE_SYNCHRONOUS_IO_NONALERT|(create?(directory?FILE_DIRECTORY_FILE:FILE_NON_DIRECTORY_FILE):0);
+    ACCESS_MASK access=create?FILE_ALL_ACCESS:(FILE_GENERIC_READ|READ_CONTROL|SYNCHRONIZE);
+    ULONG share=create?(directory?(FILE_SHARE_READ|FILE_SHARE_WRITE):FILE_SHARE_READ):(FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE);
+    NTSTATUS status=NtCreateFile(&h,access,&oa,&io,NULL,FILE_ATTRIBUTE_NORMAL,share,create?FILE_CREATE:FILE_OPEN,opts,NULL,0);
+    if(status<0){SetLastError(RtlNtStatusToDosError(status));return INVALID_HANDLE_VALUE;}
+    return h;
+}
+static HANDLE private_create_unchecked_parent(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory) {
+    HANDLE h=relative(parent,leaf,TRUE,directory,(PSECURITY_DESCRIPTOR)&p->descriptor);
+    if(h!=INVALID_HANDLE_VALUE&&!bugu_private_inspect(p,h,directory,NULL)){CloseHandle(h);SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}return h;
+}
+HANDLE bugu_private_bootstrap(const BuguPrivatePolicy *p,HANDLE trusted_parent,const wchar_t *leaf) {
+    return private_create_unchecked_parent(p,trusted_parent,leaf,TRUE);
+}
+HANDLE bugu_private_create(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory) {
+    if(!bugu_private_inspect(p,parent,TRUE,NULL))return INVALID_HANDLE_VALUE;
+    return private_create_unchecked_parent(p,parent,leaf,directory);
+}
+HANDLE bugu_private_open(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory) {
+    if(!bugu_private_inspect(p,parent,TRUE,NULL))return INVALID_HANDLE_VALUE;
+    HANDLE h=relative(parent,leaf,FALSE,directory,NULL);
+    if(h!=INVALID_HANDLE_VALUE&&!bugu_private_inspect(p,h,directory,NULL)){CloseHandle(h);SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}return h;
+}
+BuguPrivatePublish bugu_private_publish(const BuguPrivatePolicy *p,HANDLE payload,const BuguPrivateIdentity *expected,HANDLE parent,const wchar_t *leaf,BuguPrivateIdentity *published) {
+    BuguPrivateIdentity src,dst,observed;
+    if(!expected||!published||!bugu_private_component(leaf)||!bugu_private_inspect(p,payload,TRUE,&src)||!bugu_private_same_id(&src,expected)||
+       !bugu_private_inspect(p,parent,TRUE,&dst)||src.id.VolumeSerialNumber!=dst.id.VolumeSerialNumber||bugu_private_same_id(&src,&dst)) {
+        SetLastError(ERROR_ACCESS_DENIED);return BUGU_PRIVATE_REJECTED;
+    }
+    union { FILE_RENAME_INFO info; BYTE bytes[offsetof(FILE_RENAME_INFO,FileName)+512*sizeof(wchar_t)]; } data={0};
+    size_t n=wcslen(leaf)*sizeof(wchar_t); data.info.ReplaceIfExists=FALSE;data.info.RootDirectory=parent;data.info.FileNameLength=(DWORD)n;memcpy(data.info.FileName,leaf,n);
+    if(!SetFileInformationByHandle(payload,FileRenameInfo,&data.info,(DWORD)(offsetof(FILE_RENAME_INFO,FileName)+n))){DWORD e=GetLastError();return (e==ERROR_ALREADY_EXISTS||e==ERROR_FILE_EXISTS)?BUGU_PRIVATE_REJECTED:BUGU_PRIVATE_UNKNOWN;}
+    HANDLE final=bugu_private_open(p,parent,leaf,TRUE);
+    if(final==INVALID_HANDLE_VALUE)return BUGU_PRIVATE_UNKNOWN;
+    BOOL match=bugu_private_inspect(p,final,TRUE,&observed)&&bugu_private_same_id(&src,&observed);BOOL closed=CloseHandle(final);
+    if(!match||!closed)return BUGU_PRIVATE_UNKNOWN;
+    *published=observed;return BUGU_PRIVATE_PUBLISHED;
+}

@@ -16,3 +16,8 @@ tests/sme/windows/job_custody_probe.c text eol=lf
 # Exact independently qualified Windows supervisor/worker source.
 tools/sme_common/windows_supervisor.c text eol=lf
 tests/sme/windows/supervisor_worker.c text eol=lf
+
+# Exact native Windows privacy probe source and reusable primitive.
+tools/sme_common/windows_private_fs.c text eol=lf
+tools/sme_common/windows_private_fs.h text eol=lf
+tests/sme/windows/private_fs_probe.c text eol=lf

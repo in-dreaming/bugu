@@ -101,6 +101,8 @@ jobs:
           Split-Path -Parent $zigPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Run Win32 Job Object custody probe
         run: python scripts/check_sme_windows_job_custody.py --optimize ${{ matrix.optimize }} --work-dir "${{ runner.temp }}/sme-job-custody"
+      - name: Run Win32 private filesystem and publication probe
+        run: python scripts/check_sme_windows_private_fs.py --optimize ${{ matrix.optimize }} --work-dir "${{ runner.temp }}/sme-private-fs"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -108,4 +110,6 @@ jobs:
           path: |
             ${{ runner.temp }}/sme-job-custody/*.log
             ${{ runner.temp }}/sme-job-custody/result.json
+            ${{ runner.temp }}/sme-private-fs/*.log
+            ${{ runner.temp }}/sme-private-fs/result.json
           if-no-files-found: warn
