@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "tests/fixtures/sme/media-pipeline/mono.wav"
 MEDIA_SHA = "0395d92e3ee5624d8f230989074fedb7052cd6293d716d70cd27378312677b24"
 FIXTURE = ROOT / "tests/fixtures/sme/graph-v3-read-only.json"
+FIXTURE_SHA = "5e4a64a6e4e08a7ddc6cb80749caaca319899aa1fa95cb7b17518fd575df5543"
 
 
 def hash_bytes(data):
@@ -136,6 +137,7 @@ def prepare(bin_dir, work, manifest):
 
 
 def restore(root, manifest):
+    require(sha(manifest) == FIXTURE_SHA, "saved-project fixture manifest identity mismatch")
     fixture = json.loads(manifest.read_text(encoding="utf-8"))
     require(fixture["schema"]=="bugu.sme.graph-v3-read-fixture/v1" and
             fixture["media_source_sha256"]==MEDIA_SHA and fixture["repeat_count"]==160,"bad fixture manifest")

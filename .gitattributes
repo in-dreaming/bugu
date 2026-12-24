@@ -6,3 +6,6 @@ tests/fixtures/sme/media-pipeline/** -text
 tests/fixtures/sme/audio-import/** -text
 # This source fixture is embedded and edited by exact newline-delimited tokens.
 tests/fixtures/sme/layer-curves/project.toml text eol=lf
+
+# Saved Graph authority inventory is an exact byte-addressed witness.
+tests/fixtures/sme/graph-v3-read-only.json -text
