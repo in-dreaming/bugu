@@ -72,3 +72,35 @@ jobs:
             ${{ runner.temp }}/sme-receipts/*.log
             ${{ runner.temp }}/sme-receipts/result.json
           if-no-files-found: warn
+  # Independent native Windows process custody, not a Windows Web launcher.
+  windows-custody:
+    name: Windows custody ${{ matrix.optimize }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        optimize: [Debug, ReleaseSafe]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Download and verify pinned Zig
+        shell: pwsh
+        run: |
+          $zigPath = python scripts/install_sme_zig.py "${{ runner.temp }}/sme-zig"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Split-Path -Parent $zigPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Run Win32 Job Object custody probe
+        run: python scripts/check_sme_windows_job_custody.py --optimize ${{ matrix.optimize }} --work-dir "${{ runner.temp }}/sme-job-custody"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: custody-windows-${{ matrix.optimize }}
+          path: |
+            ${{ runner.temp }}/sme-job-custody/*.log
+            ${{ runner.temp }}/sme-job-custody/result.json
+          if-no-files-found: warn
