@@ -27,6 +27,10 @@ BOOL bugu_private_same_id(const BuguPrivateIdentity *a, const BuguPrivateIdentit
  * create/open operations require actual private parent policy. */
 HANDLE bugu_private_bootstrap(const BuguPrivatePolicy *policy, HANDLE trusted_parent, const wchar_t *leaf);
 HANDLE bugu_private_create(const BuguPrivatePolicy *policy, HANDLE parent, const wchar_t *leaf, BOOL directory);
+/* Destination/ordinary directory is held with traverse/read-attr/READ_CONTROL,
+ * no DELETE desired and no FILE_SHARE_DELETE. Movable payload alone holds
+ * DELETE. This avoids IopOpenLinkOrRenameTarget sharing conflict. */
+HANDLE bugu_private_create_payload(const BuguPrivatePolicy *policy, HANDLE parent, const wchar_t *leaf);
 /* Open single component no-follow and check acquired ordinary type, exact policy,
  * and one hard link for a regular file. Returns INVALID_HANDLE_VALUE on failure. */
 HANDLE bugu_private_open(const BuguPrivatePolicy *policy, HANDLE parent, const wchar_t *leaf, BOOL directory);

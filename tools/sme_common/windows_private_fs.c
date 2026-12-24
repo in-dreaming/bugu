@@ -81,33 +81,40 @@ BOOL bugu_private_inspect(const BuguPrivatePolicy *p,HANDLE h,BOOL directory,Bug
       a->Header.AceSize>=offsetof(ACCESS_ALLOWED_ACE,SidStart)+GetLengthSid((PSID)p->owner.bytes)&&IsValidSid(&a->SidStart)&&EqualSid(&a->SidStart,(PSID)p->owner.bytes);}
     LocalFree(sd);if(!ok){SetLastError(ERROR_ACCESS_DENIED);return FALSE;}if(out)*out=id;return TRUE;
 }
-static HANDLE relative(HANDLE parent,const wchar_t *leaf,BOOL create,BOOL directory,PSECURITY_DESCRIPTOR sd) {
+static HANDLE relative(HANDLE parent,const wchar_t *leaf,BOOL create,BOOL directory,BOOL movable,PSECURITY_DESCRIPTOR sd) {
     if(!bugu_private_component(leaf)||!bugu_private_ordinary(parent,TRUE,NULL)){SetLastError(ERROR_INVALID_NAME);return INVALID_HANDLE_VALUE;}
     UNICODE_STRING name;name.Buffer=(PWSTR)leaf;name.Length=(USHORT)(wcslen(leaf)*sizeof(wchar_t));name.MaximumLength=name.Length;
     OBJECT_ATTRIBUTES oa={.Length=sizeof(oa),.RootDirectory=parent,.ObjectName=&name,.Attributes=OBJ_CASE_INSENSITIVE,.SecurityDescriptor=sd,.SecurityQualityOfService=NULL};IO_STATUS_BLOCK io={0};HANDLE h=NULL;
     /* Type-neutral no-follow open; inspect actual acquired attributes before use.
      * Fresh DIRECTORY_FILE/NON_DIRECTORY_FILE create only (no replace). */
     ULONG opts=FILE_OPEN_REPARSE_POINT|FILE_SYNCHRONOUS_IO_NONALERT|(create?(directory?FILE_DIRECTORY_FILE:FILE_NON_DIRECTORY_FILE):0);
-    ACCESS_MASK access=create?FILE_ALL_ACCESS:(FILE_GENERIC_READ|READ_CONTROL|SYNCHRONIZE);
+    /* The native rename target opens root relatively for FILE_WRITE_DATA.
+     * Do not hold a generic FILE_ALL_ACCESS/DELETE-capable parent, which
+     * conflicts with that open. Keep denial of delete sharing independent. */
+    ACCESS_MASK access=create?(directory?(FILE_TRAVERSE|FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE|(movable?(DELETE|FILE_LIST_DIRECTORY):0)):(FILE_GENERIC_READ|FILE_GENERIC_WRITE|READ_CONTROL)):(FILE_GENERIC_READ|READ_CONTROL|SYNCHRONIZE);
     ULONG share=create?(directory?(FILE_SHARE_READ|FILE_SHARE_WRITE):FILE_SHARE_READ):(FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE);
     NTSTATUS status=NtCreateFile(&h,access,&oa,&io,NULL,FILE_ATTRIBUTE_NORMAL,share,create?FILE_CREATE:FILE_OPEN,opts,NULL,0);
     if(status<0){SetLastError(RtlNtStatusToDosError(status));return INVALID_HANDLE_VALUE;}
     return h;
 }
-static HANDLE private_create_unchecked_parent(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory) {
-    HANDLE h=relative(parent,leaf,TRUE,directory,(PSECURITY_DESCRIPTOR)&p->descriptor);
+static HANDLE private_create_unchecked_parent(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory,BOOL movable) {
+    HANDLE h=relative(parent,leaf,TRUE,directory,movable,(PSECURITY_DESCRIPTOR)&p->descriptor);
     if(h!=INVALID_HANDLE_VALUE&&!bugu_private_inspect(p,h,directory,NULL)){CloseHandle(h);SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}return h;
 }
 HANDLE bugu_private_bootstrap(const BuguPrivatePolicy *p,HANDLE trusted_parent,const wchar_t *leaf) {
-    return private_create_unchecked_parent(p,trusted_parent,leaf,TRUE);
+    return private_create_unchecked_parent(p,trusted_parent,leaf,TRUE,FALSE);
 }
 HANDLE bugu_private_create(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory) {
     if(!bugu_private_inspect(p,parent,TRUE,NULL))return INVALID_HANDLE_VALUE;
-    return private_create_unchecked_parent(p,parent,leaf,directory);
+    return private_create_unchecked_parent(p,parent,leaf,directory,FALSE);
+}
+HANDLE bugu_private_create_payload(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf) {
+    if(!bugu_private_inspect(p,parent,TRUE,NULL))return INVALID_HANDLE_VALUE;
+    return private_create_unchecked_parent(p,parent,leaf,TRUE,TRUE);
 }
 HANDLE bugu_private_open(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory) {
     if(!bugu_private_inspect(p,parent,TRUE,NULL))return INVALID_HANDLE_VALUE;
-    HANDLE h=relative(parent,leaf,FALSE,directory,NULL);
+    HANDLE h=relative(parent,leaf,FALSE,directory,FALSE,NULL);
     if(h!=INVALID_HANDLE_VALUE&&!bugu_private_inspect(p,h,directory,NULL)){CloseHandle(h);SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}return h;
 }
 BuguPrivatePublish bugu_private_publish(const BuguPrivatePolicy *p,HANDLE payload,const BuguPrivateIdentity *expected,HANDLE parent,const wchar_t *leaf,BuguPrivateIdentity *published) {

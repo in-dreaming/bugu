@@ -13,7 +13,7 @@ import re
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[1]
-EXPECTED=["private-create-owner-dacl","staged-payload-and-nested-policy-bytes","same-volume-payload-identity-private-atomic-visibility","no-clobber-existing-identity-and-bytes","no-clobber-file-destination","wrong-payload-id-rejected-before-rename","invalid-components-traversal-ads-device","wider-dacl-rejected","owner-mismatch-rejected","directory-reparse-rejected","dangling-link-no-create-through","file-reparse-wrong-type-rejected","hardlink-alias-rejected"]
+EXPECTED=["private-create-owner-dacl","held-parent-denies-delete-open","staged-payload-and-nested-policy-bytes","same-volume-payload-identity-private-atomic-visibility","no-clobber-existing-identity-and-bytes","no-clobber-file-destination","wrong-payload-id-rejected-before-rename","invalid-components-traversal-ads-device","wider-dacl-rejected","owner-mismatch-rejected","directory-reparse-rejected","dangling-link-no-create-through","file-reparse-wrong-type-rejected","hardlink-alias-rejected"]
 PAYLOAD=bytes([0,1,2,0xff,0x7f,0x80,0x41,0,0x7a,0x9e,0x5a])
 OLD=bytes([0x51,0,0x52,0xff])
 
