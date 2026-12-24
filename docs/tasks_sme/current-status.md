@@ -194,3 +194,15 @@ zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-stre
 Linux Zig 0.16.0 Debug pinned dependencies，56/56 exit 0（17 + 11 raw gain + 28 V3），fmt / git diff --check 通过。历史 raw accepted-only 原行为、现有 Fill/cancel/overlay/sidechain 均未回归。
 
 **产品边界**：当前 group-local accepted-only，并非 global held-intensity 自动继承。仅发变化的 game host 须在实际 target receipt 后明确重投要保持的值；后续统一 facade/host 应验证无需重投的显式 held carry 策略、多个参数/曲线、Fill+动态 gain、动态编排及实际通用作者导出到独立宿主。本轮仍 offline，非 shipping_game、Windows/Live/device/release 资格；完整 SME v1 **NOT_QUALIFIED**。
+
+## Authored Timing 实际 Runtime ZIP 与独立宿主 A/B（2026-12-24）
+
+生产与测试源码 commit e09d52c1091c5eca3161a397a394399db96df888 / tree db4b5c12b88ccd321ef1f5f13a7e24a6c4d0e674。不是仅复制内部 Build 目录：新增 `authored-runtime-export/v1`、`authored-runtime-handoff/v1`，只开放当前已保存且完成持久 receipt 的 Authored Timing Build。复用 ZIP、下载守卫和 native 完整 inventory、source/policy/script/report/WAV binding；创建、注册及下载验证精确文件与哈希、受限字节/路径、当前 session/artifact/operation，旧可编辑 Portable 和 Live/legacy kit 不扩张。Web 显式能力和新消费者说明，不改变已保存路线。原作者文件不能被导出操作修改；交付原生 TOML、bank、策略、timing、script、provenance、必要 overlay/sidechain，并非无源码元数据的 SDK。
+
+实际 Linux HTTP 同一现有 17-media CC0 源副本：init→Build A→ZIP 下载 A，修改 final region 出口 Cue 9600→10080（+480 tick，loop 268800 frames 不变），旧 A 下载请求 409，Save As→Build B→ZIP 下载 B。独立的同一 native 消费者及相同 script SHA 7952e799f0220f8a6c3b4689331795c006a5ea7eb5f98e9a7bc63f3ef61f9d2f，在 editor server close、原 author 路径迁出后分别从迁移后的 ZIP 目录启动。二者均 702208 rendered frames，独立宿主 WAV 与各自 Build WAV 字节完全一致；实际转移 A/B onset 221440→233440 (+12000 frames)，442240→466240 (+24000 frames)。缺失声明 timing.json 真 native exit 1 (InvalidAuthoredInventory)，不能回退找作者目录。目录隔离/独立进程，非物理跨机或对任意绝对路径的 OS sandbox。
+
+独立既有 timing/PCM Oracle 在两个 host outputs 各比较 1397504 samples，总计 2795008，阈值 0.00006 零 mismatch、max 3.051850947602408e-5；各 12000 fade frames 和 48000 overlay frames，16 个 stem source hash、实际资源收据通过。未到 first loop seam；startup/stop exclusion 遵循 oracle 既有定义。四状态五边 bank 只实际执行两状态/两边；无 shipping_game、Live、设备、任意图或听感资格。
+
+本轮真实构建暴露既有非零 Fill 的 CrossfadeConfig 2→4 字段导致 legacy author CLI 编译失败。保留编译期 ownership guard，明确 scalar optional ?u64 两个 Fill ID 的深拷贝/equal，比对互斥 marker；旧 Preview 入口拒绝该不支持 profile。恢复历史 commit 7453fb2 中六个 CC0 analytic media-pipeline fixture，现有 SHA-256 manifest 逐个精确匹配、非重新生成。Zig 0.16.0 Linux Debug，7 个固定工具 build 通过，`zig build sme-author-preview-config-test sme-author-preview-v1-test sme-scene-author-cli-build -j2 --summary all` 29/29、14/14 steps exit 0。Node 24.24.0 `npm run build`、`node --test --test-concurrency=3 tests/*.test.mjs` 2110/2110、0 fail/skip/cancel；先前失败保留：新增文件未列 kit manifest（修复），两个旧 UI mock 以固定 ticks 等待 digest（改为等真实完成，各 40ms 延迟 digest 测试通过，不改生产超时）。实际首次 HTTP Build 成功但 export 前置角色守卫拒绝，第二次补齐精确 endpoint 后验证上述 A/B。
+
+**后续**：任意受支持的项目创建/import、Fill/Layer 编辑与 shipping game 宿主；Windows native path/media/Job Object、长期设备/Live replay、CI 等仍需闭环。完整 SME v1 **NOT_QUALIFIED**；本轮不是正式 27 epic release qualification。
