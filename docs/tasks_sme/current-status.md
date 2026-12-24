@@ -229,3 +229,17 @@ python scripts/run_sme_baseline.py --lane web --receipt-dir /fresh/web
 本机实际验证：Linux x86_64，Python 3.12.16，Zig 0.16.0 / Node 24.24.0，固定五个 submodule。初次新入口 Bank 53/53、Voice 40/40、Stream 48/49（一项原有条件跳过）、Author 29/29 且 CLI 真实 build，通过；Media 缺原 analytic fixture 导致编译失败，恢复后独立 fresh-cache media lane 34/34 exit0。恢复后完整命名 native Debug 同一次组合 build，**40/40 steps，204/205 tests（204 pass，1 条件 skip），exit0**。原 Web 全量并行争抢资源时 2107/2110（两个 mock operation 未终态和一个 media-update UI pending 不确定状态失败），记录失败，隔离三个原测试不改代码/期望 3/3 PASS；随后完全隔离新 Web lane、真实 build 和全量 Node test 2110/2110，0 fail/skip/cancel，928995.5ms。精确测试 tree 89e5c5d0eadd2004ae59638c69d760842bc08908；发布 tree 与该树仅有 CI YAML 将 Web 入口限定 Linux 的差异，不改变运行时、测试、runner 或 fixture。
 
 新增 GitHub Actions bounded baseline：固定 Ubuntu 24.04 / Windows 2022 x64 的 native Debug/ReleaseSafe 独立矩阵、Linux Web 独立 job、pin actions SHA 和 Node/Zig，contents read，始终留存 logs/result.json；不自动升级 release 状态。当前 Web runner.ts 明确仅支持 Linux ELF 与 POSIX process groups，因此 **Windows Web 不支持**，不能用 Windows 上执行 Linux 测试 harness 假装资格化。CI workflow 已定义，hosted job 运行/结果需另行核实；Windows / ReleaseSafe / 真实设备 / Live / 8h 均未凭此宣布通过。完整 SME v1 NOT_QUALIFIED。
+
+## 2026-12-24 10:52 UTC：Windows 原生读文件与 fixture 可移植性修复
+
+首次 GitHub Actions [51555882170](https://github.com/in-dreaming/bugu/actions/runs/51555882170)，精确 public HEAD 0207571e32453cb13e6bfb8db7e58a1c7f5082b7/tree f1b07db1d6024a3fb5953db83b52830b129ff76d：Linux Debug/ReleaseSafe 各 204 通过、1 条件 skip，Linux Web 2110/2110；Windows Debug/ReleaseSafe 各 190 通过、13 失败（8 optional-owner fixture + 4 author preview crash + 1 media crash）、2 既有条件 skip。真实失败位置：
+- `optional-resident-owner/fixture.zig` replaceOne 找不到精确 LF token `gain_curve="gain-db"\n`。Git checkout CRLF 导致嵌入的 layer-curves/project.toml 字节改变。原对象确有该 token 唯一一次，CRLF 替换后为零；仅添加该 fixture 的 `text eol=lf`，不改变原 source bytes 或测试期望。
+- `project.zig` / `media_pipeline.zig` 实际文件读在 Zig 0.16.0 的 Threaded.readFilePositionalWindows .PENDING unreachable。经官方固定 archive 验证的 std 源码，no-follow NtCreateFile 使用 ASYNCHRONOUS/OPEN_REPARSE_POINT 却返回 File.flags.nonblocking=false；原 app Threaded adapter 仅覆盖 app host，普通 CLI/原始 I/O 调用并未覆盖。新增共享 native_file_compat，只当 pinned Windows raw Threaded dirOpenFile 函数身份匹配且 no-follow 时纠正实际 handle metadata；不重开、不改变 resolve_beneath、不放松 reparse/路径 guard、不修改 custom Io/adapted vtable 行为。Project 从实际打开的 handle 额外检查 regular-file kind。POSIX media native open 原样。
+- 新两项真实 helper regression：原始 Threaded 16 次 32781 bytes 多 block/EOF/positional read、follow open 保持同步，custom I/O metadata 不被覆盖。直接 Linux 2/2、Windows x64 cross-link（仅编译）通过；本机 Linux 命名受影响入口 73/73、23/23 steps、exit0。Windows 不是以 cross-link 当实跑合格。
+
+修复源码 commit **8ed2a4156ec6362410c72c77c72256d79b7131af** / tree **dde2f85fb982079c7414aad1392b59c48e5ffd69**。先在独立 validation/sme-ci-windows-nofollow-20261224 运行完整相同 CI，未提前移动 continuation；[51566313984](https://github.com/in-dreaming/bugu/actions/runs/51566313984) 实际终态 **5/5 jobs success**，所有 job 上传原始日志/receipt：
+- Linux x64 Debug、ReleaseSafe 各 206 pass/207 registered（1 既有条件 skip）。
+- Windows Server 2022 x64 Debug、ReleaseSafe 各 205 pass/207 registered（stream token 条件、POSIX FIFO 条件两个既有 skip）；原 13 失败全部成功，新增两项 helper 在两配置各 2/2。Windows 普通 scoped 文件的拒绝 traversal/absolute/symlink 测试真实通过。
+- Linux Web 2110/2110，无 fail/skip。
+
+通过本轮明确的 bounded native/workspace CI；不是 VYELI-4080 实机或物理设备、长时稳定性、完整 Windows author/Web（仍只 Linux ELF/POSIX）、Windows drive path/Unicode/进程/DACL 的完整资格。路径、host 和实时运行时其他债仍开放。完整 SME v1 **NOT_QUALIFIED**。

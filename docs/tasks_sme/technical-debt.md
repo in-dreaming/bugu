@@ -32,3 +32,7 @@
 ## clean-clone 与 CI 入口（12-24）
 - 20 个漏提交的原始 CC0 Bank/analytic WAV fixtures 已按现有 SHA 恢复；45 个既有路径 hash 校验，native Linux Debug 204/205（1 原条件 skip），Linux Web 隔离 2110/2110。保留初次 Media 编译失败及并行全量 Web 3 个失败；隔离重跑通过不抹除历史。
 - 新增固定工具、submodule、receipt 的可复跑 baseline runner 和 CI 定义。使用实际 hosted job 收据核对 Windows native 和 ReleaseSafe，当前 Web launcher 仍为 Linux ELF/POSIX，Windows Web 属于后续真正平台移植 gate。独立 release CI、完整组合/设备/8h/用户项目仍开放。
+
+## 首次跨平台 CI 实际闭环（12-24）
+- 首次 CI Windows 两种配置各 13 失败；Linux 两配置含 Web 均过。独立验证分支修复 exact LF fixture 和 Zig0.16 Threaded no-follow 异步 handle metadata（保持原路径与 reparse guard、custom Io 不变），新 helper 实际读与 EOF/ReadAt、原 author/media 回归实跑。
+- Hosted run 51566313984 五项独立 jobs 全过：Linux Debug/ReleaseSafe 各206/207（1原有 skip），Windows 各205/207（2原有 skip），Linux Web2110/2110。这关闭当前命名 native baseline 的跨平台失败；Windows drive/Unicode/space 路径、PE/Job Object Web launcher、DACL/文件身份、物理设备/Live/8h 及未覆盖 profile 的独立 gate 仍不得标 PASS。

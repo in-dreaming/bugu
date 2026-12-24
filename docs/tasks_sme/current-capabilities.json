@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "0fb3b5153644835cab7ec257ed5b69b9acc6b1ac",
-  "source_tree": "822995f3b4617a5ab4318d0249917d98297f753e",
+  "source_commit": "8ed2a4156ec6362410c72c77c72256d79b7131af",
+  "source_tree": "dde2f85fb982079c7414aad1392b59c48e5ffd69",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -625,6 +625,134 @@
       "passed": 2110,
       "total": 2110,
       "limit": "Full isolated implementation/test tree exit0, no fail/skip/cancel, 928995.5ms. Only final workflow YAML change after test is Linux-only Web job. Windows native and ReleaseSafe hosted qualification not run; current Web launcher Linux ELF only; not complete release."
+    },
+    {
+      "id": "first-hosted-windows-debug-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "f1b07db1d6024a3fb5953db83b52830b129ff76d",
+      "environment": "GitHub Actions windows-2022 x64 Zig 0.16.0 Debug",
+      "entry": "run 51555882170 job 159338917480: scripts/run_sme_baseline.py --lane native",
+      "result": "FAIL",
+      "passed": 190,
+      "total": 203,
+      "limit": "205 registered, 2 existing conditional skips; 8 fixture CRLF failures, 4 author preview actual Threaded Windows read crashes, 1 media directory resolver read crash. Preserved exact logs; no physical device or complete release."
+    },
+    {
+      "id": "first-hosted-windows-releasesafe-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "f1b07db1d6024a3fb5953db83b52830b129ff76d",
+      "environment": "GitHub Actions windows-2022 x64 Zig 0.16.0 ReleaseSafe",
+      "entry": "run 51555882170 job 159338917529: scripts/run_sme_baseline.py --lane native",
+      "result": "FAIL",
+      "passed": 190,
+      "total": 203,
+      "limit": "205 registered, 2 existing conditional skips; 8 fixture CRLF failures, 4 author preview actual Threaded Windows read crashes, 1 media directory resolver read crash. Preserved exact logs; no physical device or complete release."
+    },
+    {
+      "id": "hosted-native-fix-ubuntu-24.04-debug-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "dde2f85fb982079c7414aad1392b59c48e5ffd69",
+      "environment": "GitHub Actions ubuntu-24.04 x64 Zig 0.16.0 Debug",
+      "entry": "run 51566313984 job 159373716218: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 206,
+      "total": 206,
+      "limit": "207 registered, 1 preexisting conditional skips, zero failure, 5 native lanes and 63 build steps (10+20+8+14+11), new helper 2/2. Fixed LF fixture and no-follow Threaded async flag without changing path/security options; not complete platform/device/Live/8h or full SME."
+    },
+    {
+      "id": "hosted-native-fix-ubuntu-24.04-releasesafe-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "dde2f85fb982079c7414aad1392b59c48e5ffd69",
+      "environment": "GitHub Actions ubuntu-24.04 x64 Zig 0.16.0 ReleaseSafe",
+      "entry": "run 51566313984 job 159373716178: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 206,
+      "total": 206,
+      "limit": "207 registered, 1 preexisting conditional skips, zero failure, 5 native lanes and 63 build steps (10+20+8+14+11), new helper 2/2. Fixed LF fixture and no-follow Threaded async flag without changing path/security options; not complete platform/device/Live/8h or full SME."
+    },
+    {
+      "id": "hosted-native-fix-windows-2022-debug-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "dde2f85fb982079c7414aad1392b59c48e5ffd69",
+      "environment": "GitHub Actions windows-2022 x64 Zig 0.16.0 Debug",
+      "entry": "run 51566313984 job 159373715763: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 205,
+      "total": 205,
+      "limit": "207 registered, 2 preexisting conditional skips, zero failure, 5 native lanes and 63 build steps (10+20+8+14+11), new helper 2/2. Fixed LF fixture and no-follow Threaded async flag without changing path/security options; not complete platform/device/Live/8h or full SME."
+    },
+    {
+      "id": "hosted-native-fix-windows-2022-releasesafe-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "dde2f85fb982079c7414aad1392b59c48e5ffd69",
+      "environment": "GitHub Actions windows-2022 x64 Zig 0.16.0 ReleaseSafe",
+      "entry": "run 51566313984 job 159373716380: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 205,
+      "total": 205,
+      "limit": "207 registered, 2 preexisting conditional skips, zero failure, 5 native lanes and 63 build steps (10+20+8+14+11), new helper 2/2. Fixed LF fixture and no-follow Threaded async flag without changing path/security options; not complete platform/device/Live/8h or full SME."
+    },
+    {
+      "id": "hosted-web-fix-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "dde2f85fb982079c7414aad1392b59c48e5ffd69",
+      "environment": "GitHub Actions ubuntu-24.04 Node 24.24.0",
+      "entry": "run 51566313984 job 159373716325: scripts/run_sme_baseline.py --lane web",
+      "result": "PASS",
+      "passed": 2110,
+      "total": 2110,
+      "limit": "Actual full Linux Web build and 2110 tests pass without failure or skip. Current Web launcher Linux-only; Windows Web not claimed."
     }
   ]
 }
