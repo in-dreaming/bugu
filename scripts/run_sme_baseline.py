@@ -30,7 +30,7 @@ LANES = {
     "stream": ["sme-stream-test"],
     "author": ["sme-author-preview-config-test", "sme-author-preview-v1-test",
                "sme-scene-author-cli-build", "sme-web-draft-check", "sme-web-draft-preview-build",
-               "sme-web-draft-process-fixture-build"],
+               "sme-web-draft-process-fixture-build", "sme-author-graph-project-v3-build"],
     "media": ["sme-native-file-compat-test", "sme-media-pipeline-test"],
 }
 
@@ -166,6 +166,10 @@ def main():
                                  str(ROOT / "scripts/check_sme_web_draft_process.py"),
                                  "--bin-dir", str(prefix / "bin"),
                                  "--work-dir", str(out / "author-process-inputs")]) and ok
+                        ok = run("graph-read-process", [sys.executable,
+                                 str(ROOT / "scripts/check_sme_graph_read_process.py"),
+                                 "--bin-dir", str(prefix / "bin"),
+                                 "--work-dir", str(out / "graph-read-process-inputs")]) and ok
                 else:
                     ok = run(name, command) and ok
         receipt["status"] = "passed" if ok else "failed"

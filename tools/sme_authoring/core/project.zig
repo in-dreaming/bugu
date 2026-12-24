@@ -16,6 +16,7 @@
 //! positional ranges. Canonical serialization drops comments; originalSource()
 //! and writeOriginal() retain the exact input for text-editor round trips.
 const std = @import("std");
+const builtin = @import("builtin");
 const file_compat = @import("sme-native-file-compat");
 const compiler = @import("sme-compiler");
 
@@ -570,6 +571,75 @@ pub fn validateRelativePath(path: []const u8, directory: AssetDirectory) Error!v
         count += 1;
     }
     if (count < 2 or !std.mem.eql(u8, first, @tagName(directory))) return error.NonCanonicalAssetPath;
+}
+
+pub const native_max_path_bytes = 4096;
+
+// Only native drive-rooted paths on Windows: no drive-relative, rooted-relative,
+// UNC, device namespace, alternate streams, or dot/empty components. Accept
+// both native separators so CLI callers need not rewrite path.join output.
+fn separator(c: u8) bool {
+    return c == '/' or (builtin.os.tag == .windows and c == '\\');
+}
+fn rootLength(path: []const u8) !usize {
+    if (path.len == 0 or path.len > native_max_path_bytes) return error.AbsolutePathRequired;
+    if (builtin.os.tag == .windows) {
+        if (path.len < 3 or !std.ascii.isAlphabetic(path[0]) or path[1] != ':' or !separator(path[2])) return error.AbsolutePathRequired;
+        return 3;
+    }
+    if (path[0] != '/') return error.AbsolutePathRequired;
+    return 1;
+}
+pub fn validateNativeAbsolutePath(path: []const u8) !void {
+    const root = try rootLength(path);
+    if (path.len == root) return error.AbsolutePathRequired;
+    var begin = root;
+    for (root..path.len) |i| {
+        if (separator(path[i])) {
+            try validateComponent(path[begin..i]);
+            begin = i + 1;
+        }
+    }
+    try validateComponent(path[begin..]);
+}
+pub fn splitNativeAbsoluteFile(path: []const u8) !struct { parent: []const u8, leaf: []const u8 } {
+    try validateNativeAbsolutePath(path);
+    const root = try rootLength(path);
+    var i = path.len;
+    while (i > root and !separator(path[i - 1])) i -= 1;
+    return .{ .parent = path[0..if (i == root) root else i - 1], .leaf = path[i..] };
+}
+/// Walk and hold every actual directory; no symlink component or cwd-relative
+/// fallback is accepted. The caller owns the final capability.
+pub fn openNativeAbsoluteDirectory(io: std.Io, path: []const u8) !std.Io.Dir {
+    const root = try rootLength(path);
+    if (path.len != root) try validateNativeAbsolutePath(path);
+    // Normalize the drive separator only, not user-controlled components.
+    const root_path = if (builtin.os.tag == .windows) &[_]u8{ path[0], ':', '\\' } else "/";
+    var current = try std.Io.Dir.cwd().openDir(io, root_path, .{ .follow_symlinks = false });
+    errdefer current.close(io);
+    if ((try current.stat(io)).kind != .directory) return error.UnsafeProjectEntry;
+    var begin = root;
+    while (begin < path.len) {
+        var end = begin;
+        while (end < path.len and !separator(path[end])) end += 1;
+        const child = try current.openDir(io, path[begin..end], .{ .follow_symlinks = false });
+        // Windows OPEN_REPARSE_POINT can return a handle to the reparse
+        // directory itself. Inspect the acquired handle before descending;
+        // all symlinks/junctions/unknown reparse types must fail closed.
+        const stat = child.stat(io) catch |err| {
+            child.close(io);
+            return err;
+        };
+        if (stat.kind != .directory) {
+            child.close(io);
+            return error.UnsafeProjectEntry;
+        }
+        current.close(io);
+        current = child;
+        begin = end + 1;
+    }
+    return current;
 }
 
 pub fn validateComponent(part: []const u8) Error!void {

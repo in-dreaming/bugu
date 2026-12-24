@@ -885,6 +885,7 @@ const Capture = struct {
         if (depth > 8) return error.ResourceLimitExceeded;
         var iterable = try dir.openDir(self.io, ".", .{ .iterate = true, .follow_symlinks = false });
         defer iterable.close(self.io);
+        if ((try iterable.stat(self.io)).kind != .directory) return error.UnsafeProjectEntry;
         var it = iterable.iterate();
         while (try it.next(self.io)) |entry| {
             try project.validateComponent(entry.name);
@@ -906,6 +907,8 @@ const Capture = struct {
                     try self.directories.append(self.a, path);
                     const child = try dir.openDir(self.io, entry.name, .{ .follow_symlinks = false });
                     defer child.close(self.io);
+                    // Check the acquired no-follow capability before descent.
+                    if ((try child.stat(self.io)).kind != .directory) return error.UnsafeProjectEntry;
                     try self.walk(child, path, depth + 1);
                 },
                 else => return error.UnsafeProjectEntry,
@@ -914,6 +917,7 @@ const Capture = struct {
     }
 };
 fn capture(a: std.mem.Allocator, io: std.Io, root: std.Io.Dir) !Inventory {
+    if ((try root.stat(io)).kind != .directory) return error.UnsafeProjectEntry;
     var c: Capture = .{ .a = a, .io = io, .root = root };
     try c.walk(root, "", 0);
     // Generic authored raw projects need not contain an empty metadata directory.

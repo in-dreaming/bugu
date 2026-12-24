@@ -1,5 +1,6 @@
 //! Strict opt-in editable V3 bridge. No legacy command dispatch is changed.
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("sme-author-graph-project-v3");
 const Operation = enum { init, read, apply, preview, save, build };
 const Arguments = struct { operation: Operation, project: []const u8, plan: ?[]const u8, policy: ?[]const u8, output: ?[]const u8 };
@@ -71,8 +72,15 @@ fn run(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, fai
     defer iterator.deinit();
     const args = try parseArguments(&iterator);
     if (core.constant_tempo_stinger_v1 and args.operation == .build) return error.OverlayRequiresExplicitBundle;
+    const read_only = switch (args.operation) {
+        .read, .apply, .preview => true,
+        else => false,
+    };
+    // Windows read-only support must not grant publication. The existing
+    // outside/ownership/private-directory mechanisms have not been ported.
+    if (builtin.os.tag == .windows and !read_only) return error.UnsupportedWindowsPublication;
     failure.stage = .input;
-    const root = try core.openAbsoluteDirectory(init.io, args.project);
+    const root = if (read_only) try core.project.openNativeAbsoluteDirectory(init.io, args.project) else try core.openAbsoluteDirectory(init.io, args.project);
     defer root.close(init.io);
     var state = if (args.operation == .init) try core.initialize(a, init.io, root, args.policy.?) else try core.open(a, init.io, root);
     defer state.deinit();
@@ -83,11 +91,17 @@ fn run(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, fai
     var plan_leaf: ?[]const u8 = null;
     if (args.plan) |path| {
         failure.stage = .plan;
-        if (path.len < 2 or path.len > 4096 or path[0] != '/') return error.AbsolutePathRequired;
-        const split = std.mem.lastIndexOfScalar(u8, path, '/').?;
-        plan_parent = try core.openAbsoluteDirectory(init.io, if (split == 0) "/" else path[0..split]);
-        plan_leaf = path[split + 1 ..];
-        try core.project.validateComponent(plan_leaf.?);
+        if (read_only) {
+            const split = try core.project.splitNativeAbsoluteFile(path);
+            plan_parent = try core.project.openNativeAbsoluteDirectory(init.io, split.parent);
+            plan_leaf = split.leaf;
+        } else {
+            if (path.len < 2 or path.len > 4096 or path[0] != '/') return error.AbsolutePathRequired;
+            const split = std.mem.lastIndexOfScalar(u8, path, '/').?;
+            plan_parent = try core.openAbsoluteDirectory(init.io, if (split == 0) "/" else path[0..split]);
+            plan_leaf = path[split + 1 ..];
+            try core.project.validateComponent(plan_leaf.?);
+        }
         plan_bytes = try core.producer.readFile(a, init.io, plan_parent.?, plan_leaf.?, core.max_plan_bytes);
         try state.apply(init.io, plan_bytes.?);
         state.plan_guard = .{ .root = plan_parent.?, .path = plan_leaf.?, .bytes = plan_bytes.? };

@@ -1,51 +1,19 @@
 //! Read-only web projection of the genuine Workspace/Document edit path.
 //! This adapter owns no second TOML parser or mutable authoring model.
 const std = @import("std");
-const builtin = @import("builtin");
 const core = @import("sme-author-edit-scene");
 const project = @import("sme-author-project");
 const reader = @import("sme-author-scene-bundle");
 
 pub const allocator_budget = 64 * 1024 * 1024;
 pub const max_output_bytes = 128 * 1024;
-pub const max_path_bytes = 4096;
+pub const max_path_bytes = project.native_max_path_bytes;
 pub const schema = "bugu.sme.web-draft/v1";
 pub const Arguments = struct { project_path: []const u8, plan_path: []const u8 };
 
-// Only native drive-rooted paths on Windows: no drive-relative, rooted-relative,
-// UNC, device namespace, alternate streams, or dot/empty components. Accept
-// both native separators so CLI callers need not rewrite path.join output.
-fn separator(c: u8) bool {
-    return c == '/' or (builtin.os.tag == .windows and c == '\\');
-}
-fn rootLength(path: []const u8) !usize {
-    if (path.len == 0 or path.len > max_path_bytes) return error.AbsolutePathRequired;
-    if (builtin.os.tag == .windows) {
-        if (path.len < 3 or !std.ascii.isAlphabetic(path[0]) or path[1] != ':' or !separator(path[2])) return error.AbsolutePathRequired;
-        return 3;
-    }
-    if (path[0] != '/') return error.AbsolutePathRequired;
-    return 1;
-}
-pub fn validateAbsolutePath(path: []const u8) !void {
-    const root = try rootLength(path);
-    if (path.len == root) return error.AbsolutePathRequired;
-    var begin = root;
-    for (root..path.len) |i| {
-        if (separator(path[i])) {
-            try project.validateComponent(path[begin..i]);
-            begin = i + 1;
-        }
-    }
-    try project.validateComponent(path[begin..]);
-}
-fn splitAbsoluteFile(path: []const u8) !struct { parent: []const u8, leaf: []const u8 } {
-    try validateAbsolutePath(path);
-    const root = try rootLength(path);
-    var i = path.len;
-    while (i > root and !separator(path[i - 1])) i -= 1;
-    return .{ .parent = path[0..if (i == root) root else i - 1], .leaf = path[i..] };
-}
+pub const validateAbsolutePath = project.validateNativeAbsolutePath;
+const splitAbsoluteFile = project.splitNativeAbsoluteFile;
+
 pub fn parseArguments(args: []const []const u8) !Arguments {
     if (args.len != 4) return error.InvalidArguments;
     var project_path: ?[]const u8 = null;
@@ -63,38 +31,7 @@ pub fn parseArguments(args: []const []const u8) !Arguments {
     return .{ .project_path = project_path orelse return error.InvalidArguments, .plan_path = plan_path orelse return error.InvalidArguments };
 }
 
-/// Walk and hold every actual directory; no symlink component or cwd-relative
-/// fallback is accepted. The caller owns the final capability.
-pub fn openAbsoluteDirectory(io: std.Io, path: []const u8) !std.Io.Dir {
-    const root = try rootLength(path);
-    if (path.len != root) try validateAbsolutePath(path);
-    // Normalize the drive separator only, not user-controlled components.
-    const root_path = if (builtin.os.tag == .windows) &[_]u8{ path[0], ':', '\\' } else "/";
-    var current = try std.Io.Dir.cwd().openDir(io, root_path, .{ .follow_symlinks = false });
-    errdefer current.close(io);
-    if ((try current.stat(io)).kind != .directory) return error.UnsafeProjectEntry;
-    var begin = root;
-    while (begin < path.len) {
-        var end = begin;
-        while (end < path.len and !separator(path[end])) end += 1;
-        const child = try current.openDir(io, path[begin..end], .{ .follow_symlinks = false });
-        // Windows OPEN_REPARSE_POINT can return a handle to the reparse
-        // directory itself. Inspect the acquired handle before descending;
-        // all symlinks/junctions/unknown reparse types must fail closed.
-        const stat = child.stat(io) catch |err| {
-            child.close(io);
-            return err;
-        };
-        if (stat.kind != .directory) {
-            child.close(io);
-            return error.UnsafeProjectEntry;
-        }
-        current.close(io);
-        current = child;
-        begin = end + 1;
-    }
-    return current;
-}
+pub const openAbsoluteDirectory = project.openNativeAbsoluteDirectory;
 
 pub const Layer = struct { id: []const u8, name: []const u8, sound_id: []const u8, sound_name: []const u8, path: []const u8, gain_db: f32 };
 pub const Scene = struct { id: []const u8, name: []const u8, layers: []const Layer };
