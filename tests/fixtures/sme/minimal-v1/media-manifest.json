@@ -1,0 +1,83 @@
+{
+  "artifacts": [
+    {
+      "byte_length": 3840,
+      "file": "silence-mono-48k.f32le",
+      "sha256": "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576"
+    },
+    {
+      "byte_length": 476,
+      "file": "silence-mono-48k.opus",
+      "sha256": "871e0dab619e4740420c60cac672a369522019a441e282e70b98936cd6ebad14"
+    },
+    {
+      "byte_length": 10221,
+      "file": "media-report.json",
+      "sha256": "f2534311ce8bef245f0a8595acd608eea01696433d6242e4136a0c0f710c8bee"
+    }
+  ],
+  "generation": {
+    "command": "python3 generate_media.py --regenerate",
+    "decode_command": [
+      "ffmpeg",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-i",
+      "silence-mono-48k.opus",
+      "-f",
+      "f32le",
+      "-acodec",
+      "pcm_f32le",
+      "-y",
+      "decoded.f32le"
+    ],
+    "deterministic_serial": 1397572865,
+    "deterministic_serial_hex": "0x534d4501",
+    "encode_command": [
+      "ffmpeg",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-fflags",
+      "+bitexact",
+      "-f",
+      "f32le",
+      "-ar",
+      "48000",
+      "-ac",
+      "1",
+      "-i",
+      "silence-mono-48k.f32le",
+      "-map_metadata",
+      "-1",
+      "-c:a",
+      "libopus",
+      "-application",
+      "audio",
+      "-frame_duration",
+      "20",
+      "-b:a",
+      "64000",
+      "-vbr",
+      "off",
+      "-compression_level",
+      "10",
+      "-flags:a",
+      "+bitexact",
+      "-f",
+      "ogg",
+      "-y",
+      "silence-mono-48k.opus"
+    ],
+    "ffmpeg_version": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+    "libopus_version": "libopus 1.5.2",
+    "script": "generate_media.py",
+    "serial_normalization": "Replace stream serial in every page; zero and recompute each Ogg CRC."
+  },
+  "license": "CC0-1.0",
+  "manifest_version": 1,
+  "purpose": "TASK-003 fixture-only media provenance and immutable bindings",
+  "report_binding": "The report binds source/normalized/encoded bytes. Its own SHA-256 is recorded here, outside the report.",
+  "source": "Generated from 960 exact zero float32 samples; no third-party recording."
+}

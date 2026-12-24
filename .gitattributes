@@ -1,0 +1,6 @@
+# These checked-in oracles are byte-addressed, including text metadata and hex.
+# Preserve their Git bytes even with core.autocrlf enabled on Windows.
+tests/fixtures/sme/minimal-v1/** -text
+tests/fixtures/sme/opus/** -text
+tests/fixtures/sme/media-pipeline/** -text
+tests/fixtures/sme/audio-import/** -text

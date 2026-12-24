@@ -1,0 +1,350 @@
+{
+  "binding": {
+    "continuous_decode_pcm_sha256": "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576",
+    "encoded_file": "silence-mono-48k.opus",
+    "encoded_sha256": "871e0dab619e4740420c60cac672a369522019a441e282e70b98936cd6ebad14",
+    "normalized_pcm_file": "silence-mono-48k.f32le",
+    "normalized_pcm_sha256": "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576",
+    "source_pcm_file": "silence-mono-48k.f32le",
+    "source_pcm_sha256": "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576"
+  },
+  "chunks": [
+    {
+      "byte_length": 476,
+      "byte_offset": 0,
+      "first_logical_pcm_frame": 0,
+      "includes_opus_headers": true,
+      "link_id": 0,
+      "logical_pcm_frame_count": 960,
+      "sha256": "871e0dab619e4740420c60cac672a369522019a441e282e70b98936cd6ebad14",
+      "stream_serial": 1397572865
+    }
+  ],
+  "container_inspection": {
+    "audible_frames": 960,
+    "channels": 1,
+    "codec_mapping_family": 0,
+    "container": "Ogg Opus",
+    "decoded_sample_rate_hz": 48000,
+    "end_trim_frames": 648,
+    "final_granule_position": 1272,
+    "input_sample_rate_hint_hz": 48000,
+    "link_id": 0,
+    "output_gain_q8_db": 0,
+    "packets": [
+      {
+        "byte_length": 19,
+        "byte_offset": 28,
+        "packet_index": 0,
+        "page_byte_offset": 0
+      },
+      {
+        "byte_length": 52,
+        "byte_offset": 75,
+        "packet_index": 1,
+        "page_byte_offset": 47
+      },
+      {
+        "byte_length": 160,
+        "byte_offset": 156,
+        "decoded_frame_count_48khz": 960,
+        "decoded_start_before_pre_skip": 0,
+        "packet_index": 2,
+        "page_byte_offset": 127,
+        "toc_byte": 248
+      },
+      {
+        "byte_length": 160,
+        "byte_offset": 316,
+        "decoded_frame_count_48khz": 960,
+        "decoded_start_before_pre_skip": 960,
+        "packet_index": 3,
+        "page_byte_offset": 127,
+        "toc_byte": 248
+      }
+    ],
+    "pages": [
+      {
+        "body_byte_offset": 28,
+        "byte_length": 47,
+        "byte_offset": 0,
+        "crc32": "91dfbdca",
+        "granule_position": 0,
+        "header_flags": 2,
+        "lacing_values": [
+          19
+        ],
+        "sequence_number": 0,
+        "stream_serial": 1397572865
+      },
+      {
+        "body_byte_offset": 75,
+        "byte_length": 80,
+        "byte_offset": 47,
+        "crc32": "02f13c95",
+        "granule_position": 0,
+        "header_flags": 0,
+        "lacing_values": [
+          52
+        ],
+        "sequence_number": 1,
+        "stream_serial": 1397572865
+      },
+      {
+        "body_byte_offset": 156,
+        "byte_length": 349,
+        "byte_offset": 127,
+        "crc32": "89012f30",
+        "granule_position": 1272,
+        "header_flags": 4,
+        "lacing_values": [
+          160,
+          160
+        ],
+        "sequence_number": 2,
+        "stream_serial": 1397572865
+      }
+    ],
+    "pre_skip_frames": 312,
+    "stream_serial": 1397572865,
+    "untrimmed_decoded_frames": 1920,
+    "zero_origin_seek_entry": {
+      "discard_frames": 312,
+      "discard_includes_pre_skip": true,
+      "granule_position": 1272,
+      "link_id": 0,
+      "logical_decoded_pcm_frame": 0,
+      "ogg_page_byte_offset": 127,
+      "packet_byte_length": 160,
+      "packet_byte_offset": 156,
+      "preroll_frames": 0,
+      "recovery_packet_byte_offset": 156,
+      "recovery_packet_index": 0,
+      "recovery_page_byte_offset": 127,
+      "stream_serial": 1397572865,
+      "target_granule_position": 312
+    }
+  },
+  "continuous_decode_oracle": {
+    "all_float32_samples_positive_zero": true,
+    "command": [
+      "ffmpeg",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-i",
+      "silence-mono-48k.opus",
+      "-f",
+      "f32le",
+      "-acodec",
+      "pcm_f32le",
+      "-y",
+      "decoded.f32le"
+    ],
+    "frame_count": 960,
+    "scope": "one fixture generation check; not the future TASK-010 pinned decoder oracle",
+    "tool": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers"
+  },
+  "encoded_continuous_decode_quality": {
+    "algorithm_version": "exact-all-zero-sequence-v1",
+    "dc": {
+      "aggregate_fs": 0.0,
+      "definition": "arithmetic mean over the full window",
+      "per_channel_fs": [
+        0.0
+      ]
+    },
+    "errors": [],
+    "evidence_kind": "analytic_exact_zero_sequence",
+    "integrated_loudness": {
+      "channel_weights": [
+        1.0
+      ],
+      "lufs": null,
+      "state": "undefined_silence"
+    },
+    "limitations": [
+      "Zero input has zero linear sample/true peak, RMS and DC analytically; no general quality scanner is implemented here.",
+      "Logarithms of zero are represented by null plus an explicit state, never JSON Infinity or NaN.",
+      "Integrated LUFS is explicitly undefined for silence, never replaced by RMS.",
+      "No BS.1770 filter, oversampling, gate, window or non-silent oracle is claimed to have been exercised."
+    ],
+    "loop_seam": {
+      "end_frame_exclusive": 960,
+      "first_difference_change_fs": 0.0,
+      "local_dc_difference_fs": 0.0,
+      "sample_delta_fs": 0.0,
+      "start_frame": 0,
+      "window_frames": 256
+    },
+    "nonfinite_sample_count": 0,
+    "pcm_sha256": "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576",
+    "profile_sha256": "7c862c8b3426001de138d734c21222278b8e47503cb6e3d7e187df4fc9639d24",
+    "rms": {
+      "aggregate_fs": 0.0,
+      "definition": "sqrt(mean(sample*sample)) over the full window",
+      "per_channel_fs": [
+        0.0
+      ]
+    },
+    "sample_peak": {
+      "dbfs": null,
+      "dbfs_state": "negative_infinity_silence",
+      "linear_fs": 0.0
+    },
+    "status": "pass",
+    "true_peak": {
+      "dbtp": null,
+      "dbtp_state": "negative_infinity_silence",
+      "linear_fs": 0.0
+    },
+    "warnings": [],
+    "window_frame_count": 960,
+    "window_start_frame": 0
+  },
+  "fixture_report_version": 1,
+  "import": {
+    "channel_count": 1,
+    "cue_remap": [
+      {
+        "source_frame": 0,
+        "target_frame": 0
+      }
+    ],
+    "decoded_float32_bytes": 3840,
+    "loop_remap": [
+      {
+        "source_end_frame_exclusive": 960,
+        "source_start_frame": 0,
+        "target_end_frame_exclusive": 960,
+        "target_start_frame": 0
+      }
+    ],
+    "normalized_frames": 960,
+    "source_channel_layout": "mono",
+    "source_frames": 960,
+    "source_sample_rate_hz": 48000,
+    "src_algorithm": "identity-48khz-bypass",
+    "src_algorithm_sha256": "0909fa4f620d527943f4883d4428c6ab8bfa9a23b1d2b7dde12f537d24d16f18",
+    "src_algorithm_version": 1,
+    "target_channel_layout": "mono",
+    "target_sample_rate_hz": 48000,
+    "time_mapping_denominator": 1,
+    "time_mapping_numerator": 1
+  },
+  "normalized_pcm_quality": {
+    "algorithm_version": "exact-all-zero-sequence-v1",
+    "dc": {
+      "aggregate_fs": 0.0,
+      "definition": "arithmetic mean over the full window",
+      "per_channel_fs": [
+        0.0
+      ]
+    },
+    "errors": [],
+    "evidence_kind": "analytic_exact_zero_sequence",
+    "integrated_loudness": {
+      "channel_weights": [
+        1.0
+      ],
+      "lufs": null,
+      "state": "undefined_silence"
+    },
+    "limitations": [
+      "Zero input has zero linear sample/true peak, RMS and DC analytically; no general quality scanner is implemented here.",
+      "Logarithms of zero are represented by null plus an explicit state, never JSON Infinity or NaN.",
+      "Integrated LUFS is explicitly undefined for silence, never replaced by RMS.",
+      "No BS.1770 filter, oversampling, gate, window or non-silent oracle is claimed to have been exercised."
+    ],
+    "loop_seam": {
+      "end_frame_exclusive": 960,
+      "first_difference_change_fs": 0.0,
+      "local_dc_difference_fs": 0.0,
+      "sample_delta_fs": 0.0,
+      "start_frame": 0,
+      "window_frames": 256
+    },
+    "nonfinite_sample_count": 0,
+    "profile_sha256": "7c862c8b3426001de138d734c21222278b8e47503cb6e3d7e187df4fc9639d24",
+    "rms": {
+      "aggregate_fs": 0.0,
+      "definition": "sqrt(mean(sample*sample)) over the full window",
+      "per_channel_fs": [
+        0.0
+      ]
+    },
+    "sample_peak": {
+      "dbfs": null,
+      "dbfs_state": "negative_infinity_silence",
+      "linear_fs": 0.0
+    },
+    "status": "pass",
+    "true_peak": {
+      "dbtp": null,
+      "dbtp_state": "negative_infinity_silence",
+      "linear_fs": 0.0
+    },
+    "warnings": [],
+    "window_frame_count": 960,
+    "window_start_frame": 0
+  },
+  "production_media_producer": "not_implemented_by_this_fixture; owned_by_TASK-010",
+  "purpose": "TASK-003 checked-in prevalidated IR/media report golden",
+  "quality_policy": {
+    "algorithm": "exact-all-zero-sequence-v1",
+    "id": "task003-analytic-silence-fixture-v1",
+    "loop_window_frames": 256,
+    "measurement_window": {
+      "frame_count": 960,
+      "start_frame": 0
+    },
+    "sample_rate_hz": 48000,
+    "scope": "prevalidated schema fixture only; not TASK-010 quality acceptance",
+    "thresholds": {
+      "dc_absolute_fs": {
+        "maximum": 0.001,
+        "severity": "warn"
+      },
+      "integrated_loudness_lufs": {
+        "maximum": null,
+        "minimum": null,
+        "severity": "report_only"
+      },
+      "loop_seam_first_difference_change_fs": {
+        "maximum": 0.0,
+        "severity": "fail"
+      },
+      "loop_seam_local_dc_difference_fs": {
+        "maximum": 0.0,
+        "severity": "fail"
+      },
+      "loop_seam_sample_delta_fs": {
+        "maximum": 0.0,
+        "severity": "fail"
+      },
+      "nonfinite_samples": {
+        "maximum": 0,
+        "severity": "fail"
+      },
+      "sample_peak_fs": {
+        "maximum": 1.0,
+        "severity": "fail"
+      },
+      "true_peak_dbtp": {
+        "maximum": 0.0,
+        "severity": "fail"
+      }
+    }
+  },
+  "quality_policy_sha256": "7c862c8b3426001de138d734c21222278b8e47503cb6e3d7e187df4fc9639d24",
+  "storage": {
+    "decision": "streaming",
+    "emergency": false,
+    "forced_streaming": false,
+    "reason": "author_requested_fixture_stream",
+    "requested": "streaming",
+    "resident_limit_bytes": 16777216,
+    "segment_decoded_float32_bytes": 3840,
+    "segment_stem_count": 1
+  }
+}

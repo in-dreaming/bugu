@@ -1,0 +1,74 @@
+name: SME bounded baseline
+on:
+  push:
+    branches: [continuation/sme-v1-baseline-20261223, main]
+  pull_request:
+    branches: [continuation/sme-v1-baseline-20261223, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: "1"
+jobs:
+  native:
+    name: Native ${{ matrix.os }} ${{ matrix.optimize }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        optimize: [Debug, ReleaseSafe]
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Initialize only baseline pinned dependencies
+        run: git submodule update --init --depth 1 --jobs 5 third_party/freetype third_party/miniaudio third_party/ogg third_party/opus third_party/unicodetools
+      - name: Download and verify pinned Zig
+        shell: pwsh
+        run: |
+          $zigPath = python scripts/install_sme_zig.py "${{ runner.temp }}/sme-zig"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Split-Path -Parent $zigPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Run independent bounded native regression
+        run: python scripts/run_sme_baseline.py --lane native --optimize ${{ matrix.optimize }} --receipt-dir "${{ runner.temp }}/sme-receipts"
+      - name: Preserve logs and result (including failures)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.optimize }}
+          path: |
+            ${{ runner.temp }}/sme-receipts/*.log
+            ${{ runner.temp }}/sme-receipts/result.json
+          if-no-files-found: warn
+  # Current Web native launcher admits only Linux ELF and POSIX process groups.
+  # A separate Windows Web job requires the real PE/Job Object implementation.
+  web:
+    name: Web Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.24.0"
+      - run: python scripts/run_sme_baseline.py --lane web --receipt-dir "${{ runner.temp }}/sme-receipts"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-ubuntu-24.04
+          path: |
+            ${{ runner.temp }}/sme-receipts/*.log
+            ${{ runner.temp }}/sme-receipts/result.json
+          if-no-files-found: warn
