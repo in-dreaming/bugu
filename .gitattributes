@@ -12,3 +12,7 @@ tests/fixtures/sme/graph-v3-read-only.json -text
 
 # Native custody probe source is hashed by the acceptance runner.
 tests/sme/windows/job_custody_probe.c text eol=lf
+
+# Exact independently qualified Windows supervisor/worker source.
+tools/sme_common/windows_supervisor.c text eol=lf
+tests/sme/windows/supervisor_worker.c text eol=lf

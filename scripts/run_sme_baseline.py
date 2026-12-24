@@ -170,6 +170,16 @@ def main():
                                  str(ROOT / "scripts/check_sme_graph_read_process.py"),
                                  "--bin-dir", str(prefix / "bin"),
                                  "--work-dir", str(out / "graph-read-process-inputs")]) and ok
+                        if os.name == "nt":
+                            node = shutil.which(args.node)
+                            if node is None or capture([node, "--version"]) != NODE_VERSION:
+                                raise RuntimeError("pinned Node required for Windows supervisor gate")
+                            ok = run("windows-supervisor", [sys.executable,
+                                     str(ROOT / "scripts/check_sme_windows_supervisor.py"),
+                                     "--zig", zig, "--node", node, "--optimize", args.optimize,
+                                     "--bin-dir", str(prefix / "bin"),
+                                     "--fixture-dir", str(out / "graph-read-process-inputs"),
+                                     "--work-dir", str(out / "windows-supervisor-inputs")]) and ok
                 else:
                     ok = run(name, command) and ok
         receipt["status"] = "passed" if ok else "failed"

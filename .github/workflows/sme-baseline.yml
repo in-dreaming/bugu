@@ -36,6 +36,11 @@ jobs:
           $zigPath = python scripts/install_sme_zig.py "${{ runner.temp }}/sme-zig"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Split-Path -Parent $zigPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Pinned Node for Windows supervisor transport
+        if: matrix.os == 'windows-2022'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.24.0"
       - name: Run independent bounded native regression
         run: python scripts/run_sme_baseline.py --lane native --optimize ${{ matrix.optimize }} --receipt-dir "${{ runner.temp }}/sme-receipts"
       - name: Preserve logs and result (including failures)
