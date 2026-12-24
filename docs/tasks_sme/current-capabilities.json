@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "4eb8489584ea76d88b5a3d53e026ace1776afd35",
-  "source_tree": "1298380c4642f2c8f3795a424e3c07d8c03273a4",
+  "source_commit": "0fb3b5153644835cab7ec257ed5b69b9acc6b1ac",
+  "source_tree": "822995f3b4617a5ab4318d0249917d98297f753e",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -578,6 +578,53 @@
       "passed": 48,
       "total": 48,
       "limit": "All 48 executed tests passed exit0; 49 registered, pre-existing unsupported token backend case skipped on x86_64. 8/8 build steps. 13 archived original fixture blobs exact LICENSES and 12 manifest hashes/sizes; fixture-only change, old runtime unchanged. Long fixture 699051 frames 6 channels, actual ReadAt 83 calls max9049 bytes, Render I/O and allocation zero. Native null selected-edge underrun independently reproduced on exact public parent; experimental shipping graph remained unstable, not published. Neither new shipping path, physical device, Windows nor 8h qualification."
+    },
+    {
+      "id": "clean-baseline-native-debug-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "89e5c5d0eadd2004ae59638c69d760842bc08908",
+      "environment": "Linux x86_64 Python 3.12.16 Zig 0.16.0 Debug, exact five submodule pins",
+      "entry": "zig build sme-bank-check sme-virtual-voice-check sme-virtual-voice-occupancy-check sme-voice-budget-trace-check sme-runtime-optional-layer-lowlevel-check sme-runtime-optional-layer-owner-check sme-stream-test sme-author-preview-config-test sme-author-preview-v1-test sme-scene-author-cli-build sme-media-pipeline-test -Doptimize=Debug -j2 --summary all",
+      "result": "PASS",
+      "passed": 204,
+      "total": 204,
+      "limit": "204 executed pass, 205 registered (1 original conditional skip), 40/40 steps, exit 0. Restored original 8 Bank and 12 analytic import WAV CC0 fixture bytes, 45 hash checks. Media initial compile failed missing fixture; separate fresh-cache media 34/34 after restoration. Final published source differs only in CI YAML Linux-only Web job; no runtime change. Not ReleaseSafe/Windows/device/Live/8h or complete release."
+    },
+    {
+      "id": "clean-baseline-web-resource-fail-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "7194020d94c29210ebe087a2de4430ff69914243",
+      "environment": "Linux x86_64 Node 24.24.0 concurrent native compile",
+      "entry": "python scripts/run_sme_baseline.py --lane web",
+      "result": "FAIL",
+      "passed": 2107,
+      "total": 2110,
+      "limit": "Three failures under concurrent native compile, 1481703.5ms: two mock terminal waits and one UI pending uncertain assertion. No production timeout or expected result changed. Isolated selected three 3/3 pass; separate isolated whole run recorded below, not proof of root cause."
+    },
+    {
+      "id": "clean-baseline-web-isolated-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "89e5c5d0eadd2004ae59638c69d760842bc08908",
+      "environment": "Linux x86_64 Node 24.24.0, no competing native compile",
+      "entry": "python scripts/run_sme_baseline.py --lane web (actual node build-web.mjs; node --test --test-concurrency=3 all *.test.mjs)",
+      "result": "PASS",
+      "passed": 2110,
+      "total": 2110,
+      "limit": "Full isolated implementation/test tree exit0, no fail/skip/cancel, 928995.5ms. Only final workflow YAML change after test is Linux-only Web job. Windows native and ReleaseSafe hosted qualification not run; current Web launcher Linux ELF only; not complete release."
     }
   ]
 }

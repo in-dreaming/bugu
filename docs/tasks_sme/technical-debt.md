@@ -28,3 +28,7 @@
 ## native null-device 稳定性（12-24 新证据）
 
 - 发布仅恢复 Opus 原始许可 fixture，未发布 shipping graph 实验。旧公开树及实验候选都出现实际 stream_underrun；一次 3-edge 实际 PCM/收据/close 通过不能证明可重复。优先测量真实 active layer 的最早耗尽帧、排队/Worker开始完成、Control接纳、Render可见时间点；验证 upcoming source 与 active source 的优先级、避免已完成的紧迫 job 等待下一次无关 decode，保留真实失败和准确设备账目。不得扩大 ring 或放松 cue/PCM oracle 来伪造稳定。独立实际生产 non-test 路径、Debug/ReleaseSafe/Linux、Windows 和系统音频仍需区分。
+
+## clean-clone 与 CI 入口（12-24）
+- 20 个漏提交的原始 CC0 Bank/analytic WAV fixtures 已按现有 SHA 恢复；45 个既有路径 hash 校验，native Linux Debug 204/205（1 原条件 skip），Linux Web 隔离 2110/2110。保留初次 Media 编译失败及并行全量 Web 3 个失败；隔离重跑通过不抹除历史。
+- 新增固定工具、submodule、receipt 的可复跑 baseline runner 和 CI 定义。使用实际 hosted job 收据核对 Windows native 和 ReleaseSafe，当前 Web launcher 仍为 Linux ELF/POSIX，Windows Web 属于后续真正平台移植 gate。独立 release CI、完整组合/设备/8h/用户项目仍开放。

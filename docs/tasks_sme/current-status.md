@@ -212,3 +212,20 @@ Linux Zig 0.16.0 Debug pinned dependencies，56/56 exit 0（17 + 11 raw gain + 2
 已发布的 source 树只恢复缺失的原始合成测试资产，不包含未通过的游戏宿主实验。生产/测试资产 commit 128443f71f6590a3e1fbdb2373f6bad8ae1b4493 / tree 316e59a5e6fcb943b325581ed4d0135b82f28c31。原始历史备份 7453fb2 的 13 个 CC0 analytic Opus fixture（四种声道配置的 source/encoded/decoded 以及独立 bank-silence）按当前 LICENSES.toml 与 12 项 manifest SHA256/size byte-for-byte 恢复；不重新生成 golden，不导入历史提交、私有素材、日志。Zig 0.16.0 Linux x86_64 Debug，精确 pin，`zig build sme-stream-test -j1 --summary all` exit0，8/8 steps，48 executed pass / 49 registered（1 个原有非 token 后端测试在 x86_64 跳过）。实际长 fixture 699051 帧、6 声道、ReadAt 83 次/最大9049 bytes、Render I/O 与 allocation 均0；保留原有回归的独立 race/PCM/watermark 证据，不以此宣称完整 device verification。
 
 真实设备路径实验未发布：复用现有 Miniaudio native null backend 和原始 Bank，游戏状态请求执行 0→2→0→1 并曾完整验证 643584 独立 PCM samples、Stop/Worker join/provider retirement/账目；随后 Debug/ReleaseSafe 的真实复跑出现 stream_underrun。对照未修改的 3380bb6 精确父树，旧 selected-edge 测试也真实 stream_underrun（31488 帧），当前实验对应旧入口在 25344 帧失败；异步 timing/lifecycle 组合不能宣称全通过。已保留实际 failure receipts、原始日志和未发布的实验 patch。初步真实供给证据显示 active layer 可在旧入场 deadline/FIFO 下等待其他层；即便按真实剩余 PCM 紧迫度排序，Worker 完成到 Control 接纳之间仍可能错过消费边界。通知唤醒、固定 ring 内整块补给、deadline 优先以及 concurrent Control/Worker 单独实验未闭合稳定性 gate。未确定所有 underrun 的同一根因；不扩大 ring、不放宽测试、不掩盖失败，也不把新游戏路线或物理设备/Windows 标为已交付。下一步基于实际 job queue/Worker decode/Control accept/Render visibility 的时间线隔离供给延迟；并行的其他产品债（任意项目作者工具、held parameter、Windows/CI 等）仍开放。完整 SME v1 **NOT_QUALIFIED**。
+
+## 2026-12-24 09:30 UTC：clean-clone 资产完整性与自动回归基线
+
+源码/测试/CI commit 0fb3b5153644835cab7ec257ed5b69b9acc6b1ac / tree 822995f3b4617a5ab4318d0249917d98297f753e。旧公开 7801f43 的 `restore_sme_test_fixtures.py --verify-only` 实际失败：8 个 Bank current inventory 原始文件没有被提交；更完整的 native Media 入口又实际编译失败，缺 audio-import 12 个 analytic WAV。两类均从历史精确 Git 对象 7453fb2 恢复，按原 CC0 清单、SHA256/size（有记录时）核实，共 20 个原文件，不重建 golden 或改变生产代码、测试期望。27 个 Bank/Opus、6 个 media-pipeline、12 个 audio-import 合计 45 个原始路径的 hash 校验；独立 core.autocrlf=true 检出验证原先 33 个字节绑定文件，追加音频二进制 -text。故意暂缺原 Bank fixture，verify-only 拒绝后原字节归还。
+
+新增 `scripts/install_sme_zig.py` 固定 Zig 0.16.0 官方 Linux/Windows x64 archive SHA/size、实际 Linux 安装通过；`scripts/run_sme_baseline.py` 校验 commit/tree、未修改 tracked 源、native submodule gitlink、工具版本和原始 fixture，执行命名测试组，fresh receipt dir 保存各步骤完整原始输出、命令及退出码，绝不标 releaseQualified=true。错误 Zig 版本真拒绝、没有运行 native test。运行 native / web 分离（避免本轮资源争抢），例：
+
+```sh
+git submodule update --init --depth 1 --jobs 5 third_party/freetype third_party/miniaudio third_party/ogg third_party/opus third_party/unicodetools
+python scripts/install_sme_zig.py /fresh/toolchain
+python scripts/run_sme_baseline.py --lane native --optimize Debug --zig <verified-zig> --receipt-dir /fresh/native-debug
+python scripts/run_sme_baseline.py --lane web --receipt-dir /fresh/web
+```
+
+本机实际验证：Linux x86_64，Python 3.12.16，Zig 0.16.0 / Node 24.24.0，固定五个 submodule。初次新入口 Bank 53/53、Voice 40/40、Stream 48/49（一项原有条件跳过）、Author 29/29 且 CLI 真实 build，通过；Media 缺原 analytic fixture 导致编译失败，恢复后独立 fresh-cache media lane 34/34 exit0。恢复后完整命名 native Debug 同一次组合 build，**40/40 steps，204/205 tests（204 pass，1 条件 skip），exit0**。原 Web 全量并行争抢资源时 2107/2110（两个 mock operation 未终态和一个 media-update UI pending 不确定状态失败），记录失败，隔离三个原测试不改代码/期望 3/3 PASS；随后完全隔离新 Web lane、真实 build 和全量 Node test 2110/2110，0 fail/skip/cancel，928995.5ms。精确测试 tree 89e5c5d0eadd2004ae59638c69d760842bc08908；发布 tree 与该树仅有 CI YAML 将 Web 入口限定 Linux 的差异，不改变运行时、测试、runner 或 fixture。
+
+新增 GitHub Actions bounded baseline：固定 Ubuntu 24.04 / Windows 2022 x64 的 native Debug/ReleaseSafe 独立矩阵、Linux Web 独立 job、pin actions SHA 和 Node/Zig，contents read，始终留存 logs/result.json；不自动升级 release 状态。当前 Web runner.ts 明确仅支持 Linux ELF 与 POSIX process groups，因此 **Windows Web 不支持**，不能用 Windows 上执行 Linux 测试 harness 假装资格化。CI workflow 已定义，hosted job 运行/结果需另行核实；Windows / ReleaseSafe / 真实设备 / Live / 8h 均未凭此宣布通过。完整 SME v1 NOT_QUALIFIED。
