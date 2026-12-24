@@ -3369,6 +3369,32 @@ pub const MusicRuntime = struct {
     }
     // One explicit offline overlay lane. It shares the owner's real clock,
     // scheduler, group manager and renderer; no PCM is mixed by this facade.
+    // Only an actual terminal of this overlay's exact sibling can request
+    // cancellation. This is NOT host Stop: if Render already executed the
+    // accent, preserve its start receipt and natural tail.
+    fn noteSceneSiblingFailure(self: *MusicRuntime, ticket: v1.RequestTicketV1, reason: v1.FailureV1) void {
+        const overlay = if (self.scene_overlay) |*value| value else return;
+        const slot = if (overlay.slot) |*value| value else return;
+        const scene = slot.scene_ticket orelse return;
+        if (!std.meta.eql(scene, ticket)) return;
+        if (slot.result.paired_scene_failure == null) slot.result.paired_scene_failure = reason;
+    }
+    fn cancelFailedSceneAccent(self: *MusicRuntime) !void {
+        const overlay = if (self.scene_overlay) |*value| value else return;
+        const slot = if (overlay.slot) |*value| value else return;
+        if (slot.result.paired_scene_failure == null or slot.result.physical_drained or slot.result.start_phase != null) return;
+        if (slot.begin) |*plan| {
+            // Reuse the real scheduler race. A successful issue (including a
+            // local prepared cancellation) is not proof of cancellation.
+            if (!slot.scene_cancel_issued) {
+                if (plan.cancellation == null) plan.cancellation = try self.cancelSchedule(.{ .target = plan.block, .requested_frame = self.control_frame });
+                plan.submitted = true;
+                slot.scene_cancel_issued = true;
+            }
+        } else if (slot.group == null) {
+            if (slot.result.preparation_failure == null) slot.result.preparation_failure = .cancelled;
+        }
+    }
     fn prepareSceneOverlay(self: *MusicRuntime) !void {
         const overlay = if (self.scene_overlay) |*value| value else return;
         const slot = if (overlay.slot) |*value| value else return;
@@ -3378,6 +3404,10 @@ pub const MusicRuntime = struct {
             generation.transport.transport_epoch != slot.result.ticket.transport_epoch or
             generation.transport.device_epoch != slot.result.ticket.device_epoch)
             slot.stop_requested = true;
+        if (!slot.stop_requested and slot.result.paired_scene_failure != null and slot.result.start_phase == null) {
+            try self.cancelFailedSceneAccent();
+            return;
+        }
         if (slot.begin) |*plan| {
             if (slot.stop_requested and slot.result.start_phase == null) {
                 if (plan.cancellation == null) plan.cancellation = try self.cancelSchedule(.{ .target = plan.block, .requested_frame = self.control_frame });
@@ -7943,6 +7973,11 @@ pub const MusicRuntime = struct {
         const policy_slot = if (self.policy_storage) |storage| storage.action(ticket) else null;
         if (!primary and !interrupt and !layer and policy_slot == null) return;
         if (terminal == .rejected) self.last_error = terminal.rejected;
+        switch (terminal) {
+            .rejected => |reason| self.noteSceneSiblingFailure(ticket, reason),
+            .cancelled_before_entry => self.noteSceneSiblingFailure(ticket, .cancelled),
+            else => {},
+        }
         self.ingress.emit(.{ .ticket = ticket, .event = .{ .terminal = terminal } });
         if (primary) self.in_flight = null;
         if (layer) self.layer_in_flight = null;
@@ -8359,6 +8394,7 @@ pub const MusicRuntime = struct {
     }
     fn rejectItemV1(self: *MusicRuntime, item: ingress.Item, reason: v1.FailureV1) void {
         self.clearOwnedSceneTicket(item.ticket);
+        self.noteSceneSiblingFailure(item.ticket, reason);
         // Older profiles have no rejected-ingress host proof. Profile 7 permits
         // only known, journal-bound no-tick-error Busy/state rejection paths.
         if (self.public_recording.phase == .active and !self.recordedContextRejectionV1(item, reason)) self.failRecordingV1();
@@ -8372,6 +8408,7 @@ pub const MusicRuntime = struct {
         for (0..512) |_| {
             const item = self.ingress.pop() orelse break;
             self.clearOwnedSceneTicket(item.ticket);
+            self.noteSceneSiblingFailure(item.ticket, if (self.unloading) .stale_bank else .runtime_stopped);
             self.ingress.emit(.{ .ticket = item.ticket, .event = .{ .accepted = .{ .control_tick = self.tick, .render_frame = self.control.scheduled.render_frame.load(.acquire) } } });
             self.ingress.emit(.{ .ticket = item.ticket, .event = .{ .terminal = .{ .rejected = if (self.unloading) .stale_bank else .runtime_stopped } } });
             if (item.command == .reload) if (self.live_reload) |state| {
@@ -9895,7 +9932,13 @@ pub const MusicRuntime = struct {
                 self.last_error = failureV1(err);
             };
             try self.preparePolicies();
-            try self.stepResidentV1(true, live);
+            self.stepResidentV1(true, live) catch |err| {
+                // Preserve the root failure; try the exact sibling invalidation
+                // before publishing this failing tick. A failed issue can retry.
+                self.cancelFailedSceneAccent() catch {};
+                return err;
+            };
+            try self.cancelFailedSceneAccent();
             if (scene_supply_error) |err| return err;
         }
         try self.prepareLayerDrivers();
@@ -15176,6 +15219,9 @@ pub const OwnedStreamStageSessionV1 = opaque {
             last_sample_frame: ?u64,
         } = null,
         preparation_failure: ?v1.FailureV1 = null,
+        /// Actual terminal of a paired scene request, not an inferred overlay
+        /// failure. A successful Render start remains successful if it won.
+        paired_scene_failure: ?v1.FailureV1 = null,
         physical_drained: bool = false,
     };
     pub const CloseReport = struct { shutdown: ShutdownReport, host_completion_loss: rt.HostCompletionLossV1 };
@@ -15527,7 +15573,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         // This is the last fallible operation. Control consumption cannot
         // interleave with these writes on the same claimed Control owner.
         const scene = try owner.enqueueOwnedSceneEdge(reference, target);
-        overlay.slot = .{ .lease = lease, .sync = sync, .result = .{ .ticket = accent, .event_id = id } };
+        overlay.slot = .{ .lease = lease, .sync = sync, .scene_ticket = scene, .result = .{ .ticket = accent, .event_id = id } };
         overlay.next_serial = next;
         const ticket: SceneEventTicket = .{ .occurrence = occurrence, .scene = scene, .overlay = accent };
         overlay.last_scene_event = .{ .ticket = ticket, .target = target, .id = id, .sync = sync };
@@ -16250,6 +16296,8 @@ const SceneOverlay = struct {
         sync: OwnedStreamStageSessionV1.OverlaySync,
         result: OwnedStreamStageSessionV1.OverlayLifetime,
         first_prepare: ?OwnedStreamStageSessionV1.OverlayFirstPrepare = null,
+        scene_ticket: ?v1.RequestTicketV1 = null,
+        scene_cancel_issued: bool = false,
         stop_requested: bool = false,
         group: ?rt.GroupHandle = null,
         begin: ?policy.Plan = null,

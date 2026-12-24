@@ -489,6 +489,115 @@ test "gameplay clear absent early late and bypass drive real PCM and scene recei
     }
 }
 
+test "paired scene target preparation failure cancels unplayed accent but preserves executed accent" {
+    try f.beginBudget();
+    defer f.endBudget();
+    const shape = spec(120);
+    const bytes = try f.buildGraph(shape);
+    defer f.a.free(bytes);
+    var oracle = try f.Oracle.initConstantTempo(bytes, 120);
+    defer oracle.deinit();
+    const accent: [48000]f32 = @splat(0.4);
+    const target_sound = try @import("sme-bank").schema.music.hashName("scene-sound-3");
+    for ([_]bool{ false, true }) |late| {
+        const host = try Host.createGraphConstantSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{});
+        var done = false;
+        defer if (!done) host.cleanup();
+        try host.load();
+        const reference = host.bank.?;
+        const start = (try host.start()).effective_frame;
+        _ = try host.settled();
+        try host.renderTo(start + 16000);
+        const battle = try host.wait(try host.session.requestSceneState(reference, f.graphState(1)));
+        try t.expect(battle == .executed);
+        const combat = battle.executed.effective_frame;
+        _ = try host.settled();
+        const onset = combat + 72000;
+        const old_target = combat + 96000;
+        try host.renderTo(combat + 66000);
+        const submitted = host.frames;
+        if (!late) host.provider.fail_sound_once = target_sound;
+        const event = try host.session.requestSceneEvent(reference, 1, f.graphState(0), f.h.event_id, .next_beat);
+        host.overlay_ticket = event.overlay;
+        if (late) {
+            // Delay actual target Worker preparation, not the Render clock or
+            // accent. Source has its existing high-water window; no fake ready.
+            const calls = host.worker.calls;
+            try host.tick();
+            while (host.frames < onset + 256) {
+                try host.session.renderInto(host.pcm[host.frames * 2 ..][0..512], 256);
+                host.frames += 256;
+                host.quanta += 1;
+                try host.tick();
+            }
+            try t.expectEqual(calls, host.worker.calls);
+            const played = try host.session.overlayLifetime(event.overlay);
+            try t.expectEqual(onset, played.start_phase.?.effective_frame);
+            try t.expect((try host.pair(event.scene)) == null);
+            host.provider.fail_sound_once = target_sound;
+        }
+        // A real provider read must fail and the ordinary request must receive
+        // its source_io terminal, not a test-authored receipt.
+        var failure_frame: ?u64 = null;
+        for (0..80) |_| {
+            host.step() catch |err| {
+                try t.expectEqual(error.SourceReadFailed, err);
+                failure_frame = host.frames;
+                try host.collect();
+            };
+            if (failure_frame != null and (try host.pair(event.scene)) != null) break;
+        } else return error.MissingPairedTargetFailure;
+        const failed = (try host.pair(event.scene)) orelse return error.MissingPairedSceneTerminal;
+        try t.expect(failed == .rejected and failed.rejected == .source_io);
+        try t.expectEqual(@as(usize, 1), host.provider.failures);
+        try t.expect(failure_frame.? < old_target);
+        try t.expectEqual(late, failure_frame.? >= onset);
+        const life = try waitOverlay(host, event.overlay);
+        try t.expectEqual(.source_io, life.paired_scene_failure.?);
+        if (late) {
+            try t.expectEqual(.executed, life.start_phase.?.outcome);
+            try t.expectEqual(onset, life.start_phase.?.effective_frame);
+            try t.expectEqual(.natural, life.terminal.?.reason);
+            try t.expectEqual(onset + accent.len, life.terminal.?.boundary_frame);
+            try t.expect(life.preparation_failure == null and life.cancellation_receipt == null);
+        } else {
+            try t.expect(life.start_phase == null and life.terminal == null);
+            try t.expectEqual(.cancelled, life.preparation_failure.?);
+            try t.expectEqual(.cancelled, life.scheduler_terminal.?);
+            try t.expectEqual(@as(u32, 0), life.block_cancellation.?.executed_prefix_count);
+            try t.expectEqual(@as(u32, 1), life.block_cancellation.?.cancelled_suffix_count);
+        }
+        try ack(host, event.overlay);
+        try host.renderTo(onset + accent.len + 1024);
+        const stable = try host.settled();
+        try t.expectEqual(f.graphState(1), stable.state);
+        try t.expectEqual(@as(u32, 4), stable.window_count);
+        try t.expectEqual(@as(u64, 0), (try host.session.snapshot()).stream_fault_count);
+        // Actual battle PCM must be uninterrupted, with no returned scene.
+        // In the late failure the already audible accent/duck is preserved;
+        // the early failure must have neither.
+        var compared: usize = 0;
+        var max_error: f64 = 0;
+        var frame = combat + 6000;
+        while (frame < host.frames) : (frame += 1) {
+            const music = try oracle.sum(1, frame - combat);
+            const active = late and frame >= onset and frame < onset + accent.len;
+            const add: f64 = if (active) @as(f64, accent[0]) * @sqrt(@as(f64, 0.5)) else 0;
+            const reduction = if (active) @min(@as(f64, 12), @max(@as(f64, 0), (20 * @log10(@abs(add)) + 18) * 0.75)) else 0;
+            const expected = @min(@as(f64, 1), @max(@as(f64, -1), music * std.math.pow(f64, 10, -reduction / 20) + add));
+            for (0..2) |channel| {
+                const actual: f64 = host.pcm[frame * 2 + channel];
+                max_error = @max(max_error, @abs(expected - actual));
+                try t.expectApproxEqAbs(expected, actual, 0.00006);
+                compared += 1;
+            }
+        }
+        std.debug.print("paired target failure late={} submitted={d} failure={d} accent={d} old_target={d} PCM={d} max_error={d} windows={d}\n", .{ late, submitted, failure_frame.?, onset, old_target, compared, max_error, stable.window_count });
+        try stopUnload(host);
+        try finish(host, &done);
+    }
+}
+
 test "explicit mixed rolling return Fill, direct fade and audible Stinger sidechain" {
     try mixedFill(false);
 }
