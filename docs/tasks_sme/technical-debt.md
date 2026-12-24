@@ -56,3 +56,7 @@
 ### 2026-12-24 Windows supervisor transport
 - 已实跑实际 pinned PE + Node transport（Graph read/stale/retry、argv、native wrong pin、取消/EOF/deadline、combined cap、worker-first、supervisor lost），22 场景/6 watcher，候选 6a1f7d2 [CI 51665557417](https://github.com/in-dreaming/bugu/actions/runs/51665557417) 7/7；失去 supervisor terminal 的真实 worker exit0 + valid-looking stdout 仍 custody_unknown，禁止 publication。正常 exit1 保留正常已知拒绝语义，可重试。首次两个 Windows job 9/11 因 test-only descendant stdout witness 不正确，改独立 ready event 回执，保留原失败。
 - 仍开放 production server/workspace/runner integration、workRoot monitor、Windows private ancestor DACL/owner/reparse/identity/same-volume no-clobber publication，Live 路径另有 POSIX 配置，不得一起开启。独立 native supervisor 对可信路径执行，不宣称对 hostile worker 安全或完整 v1 通过。优先实际 private filesystem 与发布契约，然后 production 路由、shipping underrun、动态 Layer、通用 author→game host、设备/8h。
+
+### 2026-12-24 Windows 私有文件系统 independent gate
+- 实际 Windows NTFS 两配置各14场景，28/28，[CI 51680379056](https://github.com/in-dreaming/bugu/actions/runs/51680379056) 7/7，source 78714be6；真实 owner/DACL 从创建即设置、持有 parent 不允许 DELETE open、native relative no-clobber 同卷 rename 后 payload/子目录/文件身份及私有权限/字节保持，已有目录及文件目标不被覆盖，软/硬/悬空链接和错误身份/宽 DACL 负例通过。前两次真实 rename error87、32 保留，改 native call + least-required destination desired access，未放宽权限/share 拒绝。
+- 待将 actual Zig writer/Graph 保存出口通过此 primitive 和全部 tree custody 真实集成，Windows 祖先路径、private workspace policy、full inventory、未知 publication quarantine 与生产 Web route integration，保持现有 Linux 及 Windows write deny 直到真实验收；再推进 runtime shipping underrun、Layer、通用 author→host、Live/device/8h/完整 release。
