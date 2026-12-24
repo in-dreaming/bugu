@@ -93,7 +93,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_compiler/media_pipeline.zig",
       "entry": "sme-media-pipeline-test",
-      "scope": "Opus/quality/media pipeline；历史媒体测试",
+      "scope": "Opus/quality/media pipeline；历史媒体测试；12-24 精确恢复原始13个CC0 Opus fixture，stream-test 48 executed pass/49 registered（1 x86_64条件skip），无重新生成golden",
       "next_gate": "全 bank、源/字节身份、原生 Windows"
     },
     {
@@ -102,7 +102,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/runtime_assets.zig",
       "entry": "sme-stream-test",
-      "scope": "stream/worker/readiness/seek；明确有限 profiles",
+      "scope": "stream/worker/readiness/seek；明确有限 profiles；12-24 精确恢复原始13个CC0 Opus fixture，stream-test 48 executed pass/49 registered（1 x86_64条件skip），无重新生成golden",
       "next_gate": "通用 streaming 与 emergency、Fill、生命周期"
     },
     {
@@ -201,8 +201,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_stress",
       "entry": null,
-      "scope": "metrics/fault/device harness；有限历史证据",
-      "next_gate": "实际设备、恢复、切换、8 小时"
+      "scope": "metrics/fault/device harness；有限历史证据；12-24 原公开父树 native null selected-edge 实际复现 stream_underrun，新的 shipping 实验也不稳定，未发布",
+      "next_gate": "原始 native null 供给链实际排查与稳定回归；物理设备、Windows、8h、pause/resume/loss/close"
     },
     {
       "id": "TASK-023",
@@ -563,6 +563,21 @@
       "passed": 2110,
       "total": 2110,
       "limit": "Full Web regression 2110/2110 with concurrency 3; native preview 29/29; seven native tools built. Real same-project two saved Build/export downloads and independent fresh process with original author paths detached, identical script and loop length, exit Cue +480 ticks. Actual onset A/B 221440->233440 and 442240->466240; 702208 frames per WAV, byte exact Build/host, different A/B. Missing declared timing.json exit1 InvalidAuthoredInventory; stale A GET after edit rejected 409. Independent existing PCM oracle 2795008 samples zero over 0.00006, max 3.051850947602408e-5; both source17 media identities preserved (16 stems plus overlay), no seam exercised. Prior full tests failed missing kit module and two synthetic fixed-tick async waits; fixed and delayed digest witnesses. Preview explicit ownership and legacy rejection fixed CLI compile regression; restore six existing analytic CC0 media fixtures exact manifest SHA. Bounded server cooperating writers, same Linux host relocated directories/new processes only. Not generic product, physical output, Live, shipping or complete release."
+    },
+    {
+      "id": "opus-fixture-clean-clone-20261224",
+      "task_ids": [
+        "TASK-010",
+        "TASK-011",
+        "TASK-021"
+      ],
+      "source_tree": "316e59a5e6fcb943b325581ed4d0135b82f28c31",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug, exact pinned submodules, verified original CC0 fixture SHA256",
+      "entry": "zig build sme-stream-test -j1 --summary all",
+      "result": "PASS",
+      "passed": 48,
+      "total": 48,
+      "limit": "All 48 executed tests passed exit0; 49 registered, pre-existing unsupported token backend case skipped on x86_64. 8/8 build steps. 13 archived original fixture blobs exact LICENSES and 12 manifest hashes/sizes; fixture-only change, old runtime unchanged. Long fixture 699051 frames 6 channels, actual ReadAt 83 calls max9049 bytes, Render I/O and allocation zero. Native null selected-edge underrun independently reproduced on exact public parent; experimental shipping graph remained unstable, not published. Neither new shipping path, physical device, Windows nor 8h qualification."
     }
   ]
 }

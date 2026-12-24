@@ -24,3 +24,7 @@
 - 首先让 **显式 mixed hard-cut Fill** 与其他 direct fade 共享现有 Control/Worker/Render 及请求-owned PCM。长桥必须实际滚动补给，不扩大环形缓存掩盖供给问题。主状态只在 target-entry 的 acquired receipt 提交，不在第一个 Fill 进入时提交。
 - 后续 continuous Fill 要对每个 hop 的 overlap / source-tail 及 target head 单独证明，以及明确已执行 phase 前缀、当前物理组、未来 suffix 的取消/回滚。未来尚未播放的 Fill 尾部不能被当前 live-source 的 readiness 冒充；需要独立 window ownership 和 deadline/fault 处理。Render 仍只执行已准备的无锁无分配命令；计划或预计 PCM 不算执行。
 - 每个能力切片都对比旧 profile 的拒绝行为、资源归还以及真实数据。独立 authored bridge（而非仅重播 source bar）已在一个 real compiler + PCM + phase receipt 的 bounded hard-cut profile 验证；短 full-span 连续 per-hop（不重叠两线性淡化、独立源/Fill/target proof）也已通过；仍需长 rolling continuous、通用图、通用 authoring 与 shipping host。
+
+## native null-device 稳定性（12-24 新证据）
+
+- 发布仅恢复 Opus 原始许可 fixture，未发布 shipping graph 实验。旧公开树及实验候选都出现实际 stream_underrun；一次 3-edge 实际 PCM/收据/close 通过不能证明可重复。优先测量真实 active layer 的最早耗尽帧、排队/Worker开始完成、Control接纳、Render可见时间点；验证 upcoming source 与 active source 的优先级、避免已完成的紧迫 job 等待下一次无关 decode，保留真实失败和准确设备账目。不得扩大 ring 或放松 cue/PCM oracle 来伪造稳定。独立实际生产 non-test 路径、Debug/ReleaseSafe/Linux、Windows 和系统音频仍需区分。
