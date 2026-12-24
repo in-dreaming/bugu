@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | P0 | 组合 runtime，Cue + 非零 Fill + streaming + overlay / sidechain | 同 Bank 的 absent/A/B；独立按源游标对比每 hop PCM；长 Fill 的 rolling 供给和实际执行/取消收据；正常 direct edge 不回归；连续 overlap 按 hop 独立验证，而非放宽 direct gate。 |
 | P0 | 游戏事件事务 | 同步联合 ingress、明确 occurrence 去重、冲突/过时拒绝及跨 boundary 重试已实测；真实 target prepare failure 的早/晚可见切点已实测：未执行 accent 取消、已执行 accent 自然退役，旧 return 不执行；反向 overlay async failure、实际 ingress credit 耗尽 rollback 和精确同帧取消竞争仍开放。不能将同步成功视为两个 Render 结果全有/全无。 |
-| P0 | 动态 vertical layer 与 graph | 运行时参数驱动独立 stems；图切换、Fill 和增益曲线组合；source/target 归属、实际干湿 PCM、上限和窗口所有权。 |
+| P0 | 动态 vertical layer 与 graph | 显式 accepted-only 单参数 + direct fade + Stinger/Sidechain 独立 stems、源冻结/同值目标重投、实际 PCM/关闭通过；仍需 held carry、多参数、Fill+gain、通用 graph authoring 与宿主，不将新 bounded profile 当完整 vertical layer。 |
 | P0 | 通用作者到宿主路径 | 新建任意受支持形态项目，import、编辑 Cue/Fill/layers、preview、undo/redo、Save As、Build、导出后由独立游戏宿主加载。明确 supported shape，不能通过切换 demo 专属硬编码 profile 假装通用。 |
 | P1 | Runtime profile 统一 | 从每个既有真实实现中提取可执行契约，决定哪些组合可共用，旧 API 兼容或明确迁移，运行时按实际 Bank 能力选择；统一 debug/诊断，减少 duplicated admission；不先改 full_runtime flag。 |
 | P1 | Windows 原生路径/媒体 | E: 路径、Unicode/空格、异步读取正常及失败收据；Windows x64 实机 native author/media/runtime 回归，不以 Linux 或 cross-link 代替。 |

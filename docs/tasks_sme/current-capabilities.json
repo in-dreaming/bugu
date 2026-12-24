@@ -75,7 +75,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/director.zig",
       "entry": "sme-logic-director-test",
-      "scope": "logic/director/selector；resident 路径；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过",
+      "scope": "logic/director/selector；resident 路径；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；显式 accepted-only dynamic scene layer + direct/Stinger/Sidechain，稳定/跨淡化重投独立 PCM 与物理关闭通过",
       "next_gate": "stream/Fill/layer composition"
     },
     {
@@ -111,8 +111,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/layers.zig",
       "entry": null,
-      "scope": "有限四层真实 stream/clear Stinger/Sidechain 组合离线 PCM 验证；未证明动态纵向层变化",
-      "next_gate": "动态 layer/curve/controller 与组合 Fill、shipping game"
+      "scope": "有限四层真实 stream/clear Stinger/Sidechain 组合离线 PCM 验证；未证明动态纵向层变化；显式 accepted-only dynamic scene layer + direct/Stinger/Sidechain，稳定/跨淡化重投独立 PCM 与物理关闭通过",
+      "next_gate": "game host held carry contract、多参数与 Fill + 动态 gain 组合，通用编辑/导出/宿主"
     },
     {
       "id": "TASK-013",
@@ -129,7 +129,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/resident_runtime.zig",
       "entry": null,
-      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过；混合离线 hard-cut Fill + direct fade + overlay/sidechain 正例通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过",
+      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过；混合离线 hard-cut Fill + direct fade + overlay/sidechain 正例通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过；显式 accepted-only dynamic scene layer + direct/Stinger/Sidechain，稳定/跨淡化重投独立 PCM 与物理关闭通过",
       "next_gate": "统一公共契约、反向 overlay async failure 协调、精确同帧竞争、ingress credits 耗尽 rollback、动态 Layer、shipping game"
     },
     {
@@ -138,7 +138,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/stinger_policy.zig",
       "entry": null,
-      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证；长 rolling hard-cut Fill 与 enabled/bypass 的 PCM 并行组合通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过",
+      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证；长 rolling hard-cut Fill 与 enabled/bypass 的 PCM 并行组合通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过；显式 accepted-only dynamic scene layer + direct/Stinger/Sidechain，稳定/跨淡化重投独立 PCM 与物理关闭通过",
       "next_gate": "通用 authoring/game host、连续 Fill、取消及设备"
     },
     {
@@ -183,7 +183,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "examples/sme/owned_scene_cycle_demo.zig",
       "entry": "sme-owned-scene-cycle-demo-build",
-      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过",
+      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过；显式 accepted-only dynamic scene layer + direct/Stinger/Sidechain，稳定/跨淡化重投独立 PCM 与物理关闭通过",
       "next_gate": "同一实际音乐项目通用 authoring→Bank→game host；独立/连续 Fill、动态层、Live/replay、设备"
     },
     {
@@ -529,6 +529,23 @@
       "passed": 54,
       "total": 54,
       "limit": "Exact same final tree 16/16 plus 38/38 across two successful runs. Actual scene-sound-3 Worker provider read fails once on target preparation. Early failure host frontier163072 before accent168640, actual zero executed/one cancelled scheduler block, no overlay/duck PCM; late failure168960 after accent already physically executed at168640, before return192640, preserves accent natural tail216640 and true receipt. Both scene source_io, combat preserved, four source windows, stream fault count0, no stale return; 460864 independent stereo PCM samples zero above 0.00006, max 2.7624074361298767e-8, retained0 after actual closure. Same normal retry/Fill/Stop/bridge fault regressions; standalone Stinger V3, owned scene cycle, authored timing, crossfade contract passed. Cancel-if-unstarted only scene->overlay, reverse overlay async failure, exact same-frame race, actual receipt-credit exhaustion, arbitrary layers/authoring, shipping, Windows, Live, device not qualified."
+    },
+    {
+      "id": "owned-scene-dynamic-layer-sidechain-20261224",
+      "task_ids": [
+        "TASK-008",
+        "TASK-012",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "83424d241ffef2346f8e7c3d11bf6e0a3afdac7e",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug, pinned submodules, official Zig SHA verified",
+      "entry": "zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-stream-crossfade-gain-check sme-runtime-owned-scene-graph-v3-check -j2 --summary all",
+      "result": "PASS",
+      "passed": 56,
+      "total": 56,
+      "limit": "Final exact tree single 56/56 exit0 (17 sidechain,11 raw gain,28 owned V3). Explicit bounded 120 BPM 4/4 direct layer+resident accent+Sidechain, one accepted-only [0,1] parameter, two-point linear gains, copied per-layer bindings, no Fill. Same bank two four-stem scenes, stable install112768 value0.75, target already prepared; outgoing install192384 value0.5 freezes after256/512 at actual return192640. No resend retains authored target gain; same-value resend after acquired target install192896, enabled/bypass four runs 921728 independent stereo PCM samples zero above 0.00006 max2.832175e-6, authored visible228/25115 and changed24758/0 frames. Old facade rejects before provider, unknown/invalid parameter rejected; controller counts2->1->0, subsequent scene and actual close retained0 after fix exact empty layer-manager finalization gate. Earlier profile admission failure corrected to actual compiler push_bool+return_bool stack1; first focused successful PCM but close DrainPending retained42739540 bytes, corrected gate without reclaiming nonfree slots. No automatic global parameter carry, multi-parameter, Fill+, generic authoring, shipping/Windows/Live/device final qualification."
     }
   ]
 }

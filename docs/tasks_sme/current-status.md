@@ -178,3 +178,19 @@ zig build sme-runtime-constant-tempo-stinger-v3-check sme-runtime-owned-scene-cy
 第一轮 16/16，第二轮 38/38（6 constant Stinger V3、15 owned scene cycle、3 authored timing、14 crossfade contract），同一最终 source tree 两轮 distinct 54/54，均 exit 0；不是一次 54/54。原始日志私存。
 
 **剩余**：反向 overlay 异步失败→尚未执行 scene 的协调、精确同帧并发竞争、实际 ingress credits 枯竭 rollback、跨进程去重及通用 shipping_game 仍未资格化。为优先完成真实产品路径，下一切片重用已经存在的 owned layer controller + accepted-only parameter/crossfade 原语，完成显式 bounded scene profile 的动态 vertical Layer；Fill + 动态 Layer、任意项目作者工具及 Windows/Live/device/CI 仍需后续验证。SME v1 **NOT_QUALIFIED**。
+
+## 动态 vertical Layer + direct scene + Stinger/Sidechain（2026-12-24）
+
+生产/测试源码 commit d1a3e8febac4a14d40c71bd9718aaffac0724621 / tree 83424d241ffef2346f8e7c3d11bf6e0a3afdac7e。新增显式 createSceneLayerStingerSidechainV1 和 setSceneParameter，复用已有 accepted-only Director/M2 per-group LayerController、实际 prepared group、scheduler 安装/冻结/retirement，不重写 Render。当前 120 BPM/4/4、非跨 loop 的 direct linear 6000-frame fade，V3 原 bounded scene topology（2–8 state、16 library sources、总 16 stems 且每段 1–4、最多 8 edge），9 voices/3 groups/1 resident accent；不启用 Fill。一个明确的 [0,1] parameter（initial 1、Director 无 smoothing），每个 layer 明确复制绑定，2-point 线性幅度曲线 [0,1]，帧域 attack/release ≤48000，明确 .accepted_only；真实 compiler 产生 curves + logic 表，未用的 true predicate 按精确编译输出验证。旧 profile 和未知/越界参数拒绝。原 Bank/prepared source/window 身份校验保留，新增 exact controller identity 与归属检查。
+
+- Bank 由真实 TOML＋compiler＋16 个既有 source fixture 编译；两个四-stem state，4 个不同 gain curve。旧 constant sidechain profile 加载同一 Bank 实际拒绝，provider binds/opens=0。
+- 实际战斗稳定参数 0.75 在 112768 安装。room-clear event 162816、accent 168640、return 192640，target 已准备、源参数 0.5 实际在 192384 安装，512-frame ramp 在旧 group 停止时只推进 256 frames，随后旧源音量冻结而淡化继续。新 target 按 authored gain 入场；同 Director 参数值并不是新 group 的重复事件。
+- 四组同 Bank 实际 enabled/bypass × 无重投/相同参数重投：无重投时新 target 保持 authored gain；已 acquire target receipt 后同值 0.5 实际在 192896 安装新 target program。对比 228 个可区分的已进入但尚未调制 target 帧、24758 个调制后区别于 authored contribution 的帧（无重投为 0）；不在 onset 权重为零时伪证。每组 230432 stereo samples，合计 921728 独立逐 stem decode、scalar envelope 与真实 Sidechain 对照零超差（tol 0.00006，最大 2.8321752484350426e-6）。实际二个 group controller、退役后一个、停止后零；新 target 无重投/已调制两种均能继续下一条 scene edge；stream_fault_count=0，所有 provider/window/lease 实际释放，retained=0。
+- 本轮发现并修复真实生命周期债：原 facade 的 finalization gate 一律拒绝 lazy layer manager，即使 controller/程序都已退役，首次实际 Close 返回 DrainPending 并保留 42739540 请求分配字节。现在仅新 profile 的 exact manager publication、全部 slot free、tracks/spans/stop credits 为零且其余原 drain gates 通过才进入既有 quiescent Control.destroy；不删除未完成的 program，不伪造状态，不绕过所有者检查。最终四组 actual close retained=0。
+- 诊断过程保存原始 16/17（新 profile 对 compiler true predicate 的输出假设错误），修正实际 compiler 产生 push_bool+return_bool、stack_limit=1；临时 filter/诊断编译一次错误和 Worker trace timeout，均未发布；随后 focused 首次播放通过但 close 失败；修复上述真实 manager gate 后 focused 1/1；恢复原 build 入口并在 **最终完整 source tree** 一次通过：
+```sh
+zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-stream-crossfade-gain-check sme-runtime-owned-scene-graph-v3-check -j2 --summary all
+```
+Linux Zig 0.16.0 Debug pinned dependencies，56/56 exit 0（17 + 11 raw gain + 28 V3），fmt / git diff --check 通过。历史 raw accepted-only 原行为、现有 Fill/cancel/overlay/sidechain 均未回归。
+
+**产品边界**：当前 group-local accepted-only，并非 global held-intensity 自动继承。仅发变化的 game host 须在实际 target receipt 后明确重投要保持的值；后续统一 facade/host 应验证无需重投的显式 held carry 策略、多个参数/曲线、Fill+动态 gain、动态编排及实际通用作者导出到独立宿主。本轮仍 offline，非 shipping_game、Windows/Live/device/release 资格；完整 SME v1 **NOT_QUALIFIED**。
