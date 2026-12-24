@@ -21,7 +21,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/scheduler.zig",
       "entry": "sme-scheduler-check",
-      "scope": "schedule、invalidation/receipt 已有；mixed hard-cut Fill 的实际两阶段执行及取消前缀/后缀通过",
+      "scope": "schedule、invalidation/receipt 已有；mixed hard-cut Fill 的实际两阶段执行及取消前缀/后缀通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过",
       "next_gate": "真实 render-ahead、取消、组合和设备"
     },
     {
@@ -129,8 +129,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/resident_runtime.zig",
       "entry": null,
-      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过；混合离线 hard-cut Fill + direct fade + overlay/sidechain 正例通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过",
-      "next_gate": "统一公共契约、异步准备/调度失败的双计划协调、真实 ingress credits 耗尽 rollback、shipping game"
+      "scope": "公开 load/start/submit/stop、integrated tick、bounded snapshot；full_runtime=false；resident owner 40/40；离线 clear-event host 对照通过；混合离线 hard-cut Fill + direct fade + overlay/sidechain 正例通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过",
+      "next_gate": "统一公共契约、反向 overlay async failure 协调、精确同帧竞争、ingress credits 耗尽 rollback、动态 Layer、shipping game"
     },
     {
       "id": "TASK-015",
@@ -138,7 +138,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "src/music/stinger_policy.zig",
       "entry": null,
-      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证；长 rolling hard-cut Fill 与 enabled/bypass 的 PCM 并行组合通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过",
+      "scope": "真实 Stinger、duck；离线 clear 事件 absent/early/late/bypass 四组因果对照通过，独立 decoded PCM 验证；长 rolling hard-cut Fill 与 enabled/bypass 的 PCM 并行组合通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过",
       "next_gate": "通用 authoring/game host、连续 Fill、取消及设备"
     },
     {
@@ -183,7 +183,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "examples/sme/owned_scene_cycle_demo.zig",
       "entry": "sme-owned-scene-cycle-demo-build",
-      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过",
+      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过",
       "next_gate": "同一实际音乐项目通用 authoring→Bank→game host；独立/连续 Fill、动态层、Live/replay、设备"
     },
     {
@@ -513,6 +513,22 @@
       "passed": 57,
       "total": 57,
       "limit": "57/57 exit0 pre-format tree d9ce8ded7b737e0a4067f081fe776d9d7e4760a1; final test-only Zig fmt whitespace and 15/15 sidechain rerun exit0, other production/tests unchanged. Single public atomic ingress admission of scene+resident overlay; wrong target/id/busy sibling leaves no unintended queue/overlay. Last accepted nonzero increasing session occurrence retains value tickets, conflicting intent and stale occurrence rejected, same identity returns tickets after crossing musical boundary and after ack. 5 real fixed 120 BPM cases absent/early/late/late retry/bypass: 2389760 independent PCM zero over tol 0.00006, max 3.11946e-6. Single vs delayed retry identical tickets/start receipt/481280 PCM bytes-by-sample (SHA-256 of 481280 f32 samples). Late event 162816, actual accent 168640, return 192640, overlay terminal 216640. New encounter serial2/scene5 accent312640 return384640. Rolling/independent/continuous Fill and fault/Stop tests now use paired ingress, preserved PCM and physical retirement. Later async scheduling/failure of siblings independent; actual ingress credit exhaustion rollback not exercised; not shipping, arbitrary layers, devices, Live, Windows or full runtime."
+    },
+    {
+      "id": "paired-scene-target-prepare-failure-20261224",
+      "task_ids": [
+        "TASK-002",
+        "TASK-014",
+        "TASK-015",
+        "TASK-020"
+      ],
+      "source_tree": "211783a599681b14f0641b54086a4045999f6623",
+      "environment": "Linux x86_64 Zig 0.16.0 Debug, pinned submodules, official Zig SHA verified",
+      "entry": "zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check; zig build sme-runtime-constant-tempo-stinger-v3-check sme-runtime-owned-scene-cycle-check sme-runtime-authored-scene-timing-v1-check sme-runtime-crossfade-contract-check -j2 --summary all",
+      "result": "PASS",
+      "passed": 54,
+      "total": 54,
+      "limit": "Exact same final tree 16/16 plus 38/38 across two successful runs. Actual scene-sound-3 Worker provider read fails once on target preparation. Early failure host frontier163072 before accent168640, actual zero executed/one cancelled scheduler block, no overlay/duck PCM; late failure168960 after accent already physically executed at168640, before return192640, preserves accent natural tail216640 and true receipt. Both scene source_io, combat preserved, four source windows, stream fault count0, no stale return; 460864 independent stereo PCM samples zero above 0.00006, max 2.7624074361298767e-8, retained0 after actual closure. Same normal retry/Fill/Stop/bridge fault regressions; standalone Stinger V3, owned scene cycle, authored timing, crossfade contract passed. Cancel-if-unstarted only scene->overlay, reverse overlay async failure, exact same-frame race, actual receipt-credit exhaustion, arbitrary layers/authoring, shipping, Windows, Live, device not qualified."
     }
   ]
 }

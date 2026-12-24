@@ -156,3 +156,25 @@ Linux Zig 0.16.0 Debug：第一轮 `zig build sme-runtime-constant-tempo-stinger
 - Linux Debug Zig 0.16.0：`zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check sme-runtime-owned-scene-graph-v3-check sme-runtime-crossfade-contract-check -j2 --summary all` 独立 57/57 exit 0（15/28/14，pre-format tree d9ce8ded7b737e0a4067f081fe776d9d7e4760a1）；仅 test 的 slice 空格经 Zig fmt 规范化（production 及另外两 suite 输入不变），最终树 `zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check -j2 --summary all` 15/15 exit 0，fmt 和 git diff --check 通过。保留两次原始日志，distinct 57。
 
 **边界**：本轮仅同步接纳全有/全无和重复投递；不是异步两计划共同执行承诺。后续媒体/准备/调度失败仍由两个真实 ticket 各自报告；不能对已听到的声音伪造回滚。实际 ingress credits 耗尽的 lease rollback 及两计划未来发布/取消协调仍需独立故障验证；精确同帧 contention、跨进程事件幂等、通用 shipping game、动态 Layer、作者入口、Windows/Live/device 未资格化。完整 SME v1 **NOT_QUALIFIED**。
+
+## 联合事件实际目标准备失败：未播放取消与已播放保留（2026-12-24）
+
+生产源码 commit c719f458eab526d81f6546d178e9fbe2c18ce760 / tree 211783a599681b14f0641b54086a4045999f6623。联合事件的 resident accent slot 记录 exact scene ticket；真实 scene terminal rejection/cancel 记录 `paired_scene_failure`，并仅在没有 acquired start receipt 时向真实 Scheduler 请求取消（同次 prepare error 出口尝试，失败后可重试）。这是 cancel-if-unstarted，不是 host Stop；若 Render 已先执行 start，不虚构取消，也不停止自然尾音。物理 group/plan/lease 仍由原 collect/receipt 路径退役。独立 overlay API 语义不变，不改变 Render/时钟、预定音乐边界或缓存。
+
+真实同一 120 BPM authored Bank、相同 event=162816，原正常 accent=168640、return=192640、natural end=216640；实际 Worker 的 return 第四 stem provider read 返回一次 SourceReadFailed，而非注入假 terminal：
+
+| 实际故障可见 frontier | Scene | Accent | 独立 PCM 对照 |
+| --- | --- | --- | --- |
+| 163072，accent boundary 之前 | source_io；旧 return 不执行，combat 保留 | scheduler cancelled，0 executed + 1 cancelled；没有 start/terminal 样本 | 230432 stereo samples，最大误差 7.207e-9 |
+| 168960，accent 已开始 320 frames、return 之前 | source_io；旧 return 不执行，combat 保留 | 原 168640 执行收据及自然终点 216640 保留，无虚构取消/提前停止 | 230432 stereo samples，最大误差 2.763e-8 |
+
+晚 case 只延迟真实 Worker（仍真实 Control/Render 推进，实际 source 已供给窗口足以覆盖），在观察到 accent start 之后再指定失败 target read。两 case 合计 460864 samples 零超差（tol 0.00006），独立 battle PCM + 实际 accent/ducking 首尾比对到旧 return 及 accent natural end 之后；没有 stale target 样本、active source underrun，均回到 4 个原 source windows，最终 Stop/unload/Worker join 字节 retained=0。正常 clear、跨 beat 重试、独立/连续 Fill、原 late bridge fault 及 Stop 原测试通过。没有声称“所有异步操作全有/全无”，实际已发声的前缀不能回滚。
+
+Linux x86_64 Zig 0.16.0 Debug / exact pinned deps，fmt 与 diff --check 通过：
+```sh
+zig build sme-runtime-constant-tempo-stinger-sidechain-v1-check -j2 --summary all
+zig build sme-runtime-constant-tempo-stinger-v3-check sme-runtime-owned-scene-cycle-check sme-runtime-authored-scene-timing-v1-check sme-runtime-crossfade-contract-check -j2 --summary all
+```
+第一轮 16/16，第二轮 38/38（6 constant Stinger V3、15 owned scene cycle、3 authored timing、14 crossfade contract），同一最终 source tree 两轮 distinct 54/54，均 exit 0；不是一次 54/54。原始日志私存。
+
+**剩余**：反向 overlay 异步失败→尚未执行 scene 的协调、精确同帧并发竞争、实际 ingress credits 枯竭 rollback、跨进程去重及通用 shipping_game 仍未资格化。为优先完成真实产品路径，下一切片重用已经存在的 owned layer controller + accepted-only parameter/crossfade 原语，完成显式 bounded scene profile 的动态 vertical Layer；Fill + 动态 Layer、任意项目作者工具及 Windows/Live/device/CI 仍需后续验证。SME v1 **NOT_QUALIFIED**。
