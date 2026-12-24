@@ -1,6 +1,6 @@
 /* Scoped native Windows private filesystem primitive. Only local NTFS and
  * single relative leaf operations; production Graph save/build remains gated.
- * Microsoft NtCreateFile, FILE_RENAME_INFO, GetSecurityInfo, FILE_ID_INFO.
+ * Microsoft NtCreateFile, NtSetInformationFile/FileRenameInformation, GetSecurityInfo, FILE_ID_INFO.
  */
 #define WIN32_LEAN_AND_MEAN
 #include "windows_private_fs.h"
@@ -116,9 +116,13 @@ BuguPrivatePublish bugu_private_publish(const BuguPrivatePolicy *p,HANDLE payloa
        !bugu_private_inspect(p,parent,TRUE,&dst)||src.id.VolumeSerialNumber!=dst.id.VolumeSerialNumber||bugu_private_same_id(&src,&dst)) {
         SetLastError(ERROR_ACCESS_DENIED);return BUGU_PRIVATE_REJECTED;
     }
-    union { FILE_RENAME_INFO info; BYTE bytes[offsetof(FILE_RENAME_INFO,FileName)+512*sizeof(wchar_t)]; } data={0};
-    size_t n=wcslen(leaf)*sizeof(wchar_t); data.info.ReplaceIfExists=FALSE;data.info.RootDirectory=parent;data.info.FileNameLength=(DWORD)n;memcpy(data.info.FileName,leaf,n);
-    if(!SetFileInformationByHandle(payload,FileRenameInfo,&data.info,(DWORD)(offsetof(FILE_RENAME_INFO,FileName)+n))){DWORD e=GetLastError();return (e==ERROR_ALREADY_EXISTS||e==ERROR_FILE_EXISTS)?BUGU_PRIVATE_REJECTED:BUGU_PRIVATE_UNKNOWN;}
+    /* Native RootDirectory contract, rather than Win32 wrapper validation
+     * of FILE_RENAME_INFO on this Windows build. Include the full struct
+     * plus filename bytes per FILE_RENAME_INFORMATION documentation. */
+    union { FILE_RENAME_INFORMATION info; BYTE bytes[sizeof(FILE_RENAME_INFORMATION)+512*sizeof(wchar_t)]; } data={0};
+    size_t n=wcslen(leaf)*sizeof(wchar_t); data.info.ReplaceIfExists=FALSE;data.info.RootDirectory=parent;data.info.FileNameLength=(ULONG)n;memcpy(data.info.FileName,leaf,n);
+    IO_STATUS_BLOCK io={0};NTSTATUS status=NtSetInformationFile(payload,&io,&data.info,(ULONG)(sizeof(FILE_RENAME_INFORMATION)+n),FileRenameInformation);
+    if(status<0){DWORD e=RtlNtStatusToDosError(status);SetLastError(e);return (e==ERROR_ALREADY_EXISTS||e==ERROR_FILE_EXISTS)?BUGU_PRIVATE_REJECTED:BUGU_PRIVATE_UNKNOWN;}
     HANDLE final=bugu_private_open(p,parent,leaf,TRUE);
     if(final==INVALID_HANDLE_VALUE)return BUGU_PRIVATE_UNKNOWN;
     BOOL match=bugu_private_inspect(p,final,TRUE,&observed)&&bugu_private_same_id(&src,&observed);BOOL closed=CloseHandle(final);
