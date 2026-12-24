@@ -36,3 +36,7 @@
 ## 首次跨平台 CI 实际闭环（12-24）
 - 首次 CI Windows 两种配置各 13 失败；Linux 两配置含 Web 均过。独立验证分支修复 exact LF fixture 和 Zig0.16 Threaded no-follow 异步 handle metadata（保持原路径与 reparse guard、custom Io 不变），新 helper 实际读与 EOF/ReadAt、原 author/media 回归实跑。
 - Hosted run 51566313984 五项独立 jobs 全过：Linux Debug/ReleaseSafe 各206/207（1原有 skip），Windows 各205/207（2原有 skip），Linux Web2110/2110。这关闭当前命名 native baseline 的跨平台失败；Windows drive/Unicode/space 路径、PE/Job Object Web launcher、DACL/文件身份、物理设备/Live/8h 及未覆盖 profile 的独立 gate 仍不得标 PASS。
+
+## Windows 只读 author draft 路径（12-24）
+- Native drive-rooted parser / no-follow acquired-directory check、中文/空格路径和独立 plan、实际 revision2/stale/链接拒绝及中间目录 media 回归在 Windows 和 Linux Debug/ReleaseSafe 通过。新增 13 条只读 draft suite 进常规 native baseline；实际 hosted 51586067997 五 jobs 全过，Linux 219/220、Windows 218/220（原条件 skip），Web2110/2110。
+- Windows 测试调用 `web.execute` 而非 PE 子进程，E: 是解析测试，实际 hosted filesystem 在 D:；下一 gate 用独立 CWD、真实 Unicode/space argv 启动 exact PE，验证 stdout bytes/exit/输入身份。Graph V3 与其他 native 绝对 path、PE/Job Object、private DACL/owner/同卷 fresh publication 仍开放。不得因只读 adapter 通过而打开 native write 或 Windows Web 支持。

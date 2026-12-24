@@ -243,3 +243,14 @@ python scripts/run_sme_baseline.py --lane web --receipt-dir /fresh/web
 - Linux Web 2110/2110，无 fail/skip。
 
 通过本轮明确的 bounded native/workspace CI；不是 VYELI-4080 实机或物理设备、长时稳定性、完整 Windows author/Web（仍只 Linux ELF/POSIX）、Windows drive path/Unicode/进程/DACL 的完整资格。路径、host 和实时运行时其他债仍开放。完整 SME v1 **NOT_QUALIFIED**。
+
+## 2026-12-24：只读 native draft 的 Windows 路径兼容
+
+上一正式分支 e71dcdabb622e44e18d917c62fe14290dcb2df80 的独立复跑 [51569902040](https://github.com/in-dreaming/bugu/actions/runs/51569902040) 同样五 jobs 全过。继续解决旧 `sme-web-draft-preview` 原只接受 '/' 的真实入口缺口，**不扩大写权限或声称完整 Windows Web**。
+
+- 原生 Windows 接受 drive-rooted（如 `E:/目录 空格`、`E:\\目录 空格`），支持两种分隔符及 Unicode，正确拆分盘符根下的 plan parent/leaf；UNC、设备 namespace、drive-relative、rooted-relative、ADS、空/点/保留名及尾部非法字符仍拒绝。POSIX 路径合同保留。
+- 外部目录逐组件 no-follow，并在打开后以实际 handle 检查 kind，Windows 可取得 reparse directory handle 时不得继续下钻；共享 Media DirectoryResolver 同样检查中间目录取得的 handle，不以预先 path stat 或重开替代。实际目录 symlink 拒绝、常规 nested 原文件读取成功；非所有 Windows reparse 类型的单独资格。
+- 真正的 source-only、故意不可解码测试素材：中文/空格项目和独立 plan，swap 后真实 revision 2 / sound-10-motif、原 project 和 provenance 字节保留；stale revision 无输出、预算归零；symlink project 和 plan leaf 拒绝。此测试在 Zig test 进程内调用同一个 web.execute，不是 PE 子进程。实际 Windows hosted checkout 在 D:，E: 属 lexical path 测试；尚未在真实 E: 设备上执行。Linux Debug 本机命名检查 47/47 (draft13 + media34)，14/14 steps，native executable build 成功；另实际启动 Linux CLI 的五个非法输入，全部 exit2 / stdout 空。Windows PE 实际编译但没有启动；Windows 命令行/UTF-8/无关 CWD 真实进程须下一独立 gate。
+- 源码 commit **72f0dd67fbbf5e5927f1a2a420d1980d0626162e** / tree **6a3a60c84ffcf50aa953662dde8d51c52e1d1ce8**，仅先放 validation/sme-ci-web-draft-path-20261224，实际 hosted [51586067997](https://github.com/in-dreaming/bugu/actions/runs/51586067997) 5/5 success 后晋级。Linux Debug / ReleaseSafe 各219 pass/220 registered（1 原条件 skip），Windows 两配置各218 pass/220 registered（2 原条件 skip），新增 draft suite 两平台两配置均13/13。Native 69/69 steps；Linux Web 2110/2110。新增 CI author lane 命名入口 `sme-web-draft-check sme-web-draft-preview-build`，保持原门槛。
+
+此切片仅覆盖只读 draft adapter、共用媒体 resolver 与命名 CI。Graph V3/其他输出路径、Windows 真实 PE 子进程及 Job Object、DACL/owner/reparse 底层 custody、同卷 atomic fresh publication、Windows 浏览器、VYELI-4080 验收、Live/设备/8h 均未完成。完整 SME v1 **NOT_QUALIFIED**。
