@@ -598,6 +598,152 @@ test "paired scene target preparation failure cancels unplayed accent but preser
     }
 }
 
+fn gainRamp(initial: f64, target: f64, install: u64, frame: u64) f64 {
+    const fraction = @as(f64, @floatFromInt(@min(frame -| install, 512))) / 512.0;
+    return initial + (target - initial) * fraction;
+}
+fn layerSum(oracle: *const f.Oracle, scene: usize, cursor: u64, gains: [4]f64) f64 {
+    var sum: f64 = 0;
+    for (0..oracle.active_counts[scene]) |i| sum += @as(f64, oracle.samples[oracle.active_sounds[scene][i]][@intCast(cursor)]) * gains[i];
+    return sum * @sqrt(@as(f64, 0.5));
+}
+test "owned scene accepted-only dynamic layer handoff with actual accent and sidechain" {
+    try f.beginBudget();
+    defer f.endBudget();
+    var shape = spec(120);
+    shape.dynamic_gain = true;
+    const bytes = try f.buildGraph(shape);
+    defer f.a.free(bytes);
+    var oracle = try f.Oracle.initConstantTempo(bytes, 120);
+    defer oracle.deinit();
+    const accent: [48000]f32 = @splat(0.4);
+    // The old profile has no gain opt-in. The identical compiled bank must
+    // fail before provider binding/opens, rather than play unmodulated stems.
+    {
+        const host = try Host.createGraphConstantSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{});
+        var done = false;
+        defer if (!done) host.cleanup();
+        const ticket = try host.session.loadDirectStreamCrossfade(host.bytes, host.provider.api());
+        host.load_ticket = ticket;
+        for (0..64) |_| {
+            _ = try host.worker.one();
+            const result = try host.session.pollLoad(ticket);
+            if (result == .pending) continue;
+            try t.expect(result == .failed);
+            try t.expectEqual(.unsupported_capability, result.failed);
+            try host.session.acknowledgeLoad(ticket);
+            host.load_ticket = null;
+            break;
+        } else return error.OldProfileAdmittedGainBank;
+        try t.expectEqual(@as(usize, 0), host.actual.counts.binds);
+        try t.expectEqual(@as(usize, 0), host.actual.counts.opened);
+        try finish(host, &done);
+    }
+    for ([_]bool{ true, false }) |enabled| {
+        for ([_]bool{ false, true }) |resend| {
+            const host = try Host.createGraphLayerSidechainBytes(try f.a.dupe(u8, bytes), shape, .{ .event_id = f.h.event_id, .mono_48k_samples = &accent }, .{ .sidechain_enabled = enabled });
+            var done = false;
+            defer if (!done) host.cleanup();
+            try host.load();
+            const bank_ref = host.bank.?;
+            const start = (try host.start()).effective_frame;
+            _ = try host.settled();
+            try host.renderTo(start + 16000);
+            const battle = try host.wait(try host.session.requestSceneState(bank_ref, f.graphState(1)));
+            try t.expect(battle == .executed);
+            const combat = battle.executed.effective_frame;
+            _ = try host.settled();
+            try t.expectEqual(@as(u32, 1), (try host.session.shutdownStatus()).layer_controller_lifetimes);
+            try host.renderTo(combat + 16000);
+            try t.expectError(error.InvalidArgument, host.session.setSceneParameter(bank_ref, .invalid, 0.5));
+            try t.expectError(error.InvalidArgument, host.session.setSceneParameter(bank_ref, f.graph_gain_parameter, 1.01));
+            const stable = try host.wait(try host.session.setSceneParameter(bank_ref, f.graph_gain_parameter, 0.75));
+            try t.expect(stable == .executed);
+            const stable_install = stable.executed.effective_frame;
+            try host.renderTo(combat + 66000);
+            const event = try host.session.requestSceneEvent(bank_ref, 1, f.graphState(0), f.h.event_id, .next_beat);
+            host.overlay_ticket = event.overlay;
+            const target = combat + 96000;
+            const accent_onset = combat + 72000;
+            try host.renderTo(target - 384);
+            try t.expectEqual(@as(u32, 2), (try host.session.shutdownStatus()).layer_controller_lifetimes);
+            try t.expect((try host.session.shutdownStatus()).pending_plans != 0);
+            try t.expect((try host.pair(event.scene)) == null);
+            const changed = try host.wait(try host.session.setSceneParameter(bank_ref, f.graph_gain_parameter, 0.5));
+            try t.expect(changed == .executed);
+            const outgoing_install = changed.executed.effective_frame;
+            try t.expect(outgoing_install < target and target - outgoing_install < 512);
+            const returned = try host.wait(event.scene);
+            try t.expect(returned == .executed);
+            try t.expectEqual(target, returned.executed.effective_frame);
+            var incoming_install: ?u64 = null;
+            if (resend) {
+                const incoming = try host.wait(try host.session.setSceneParameter(bank_ref, f.graph_gain_parameter, 0.5));
+                try t.expect(incoming == .executed);
+                incoming_install = incoming.executed.effective_frame;
+                try t.expect(incoming_install.? > target and incoming_install.? < target + 6000);
+            }
+            _ = try host.settled();
+            try t.expectEqual(@as(u32, 1), (try host.session.shutdownStatus()).layer_controller_lifetimes);
+            const life = try waitOverlay(host, event.overlay);
+            try t.expectEqual(accent_onset, life.start_phase.?.effective_frame);
+            try t.expectEqual(accent_onset + accent.len, life.terminal.?.boundary_frame);
+            try t.expect(life.paired_scene_failure == null and life.preparation_failure == null);
+            try ack(host, event.overlay);
+            try host.renderTo(accent_onset + accent.len + 1024);
+            // Independent per-stem decoded Opus, actual gain installation and
+            // scalar 512-frame ramps. Stop the source gain clock at target
+            // onset, not the crossfade end. Same-value target resend installs a
+            // separate program; absent resend retains target authored gain.
+            var compared: usize = 0;
+            var authored_visible: usize = 0;
+            var target_changed: usize = 0;
+            var max_error: f64 = 0;
+            var frame = combat + 6000;
+            while (frame < host.frames) : (frame += 1) {
+                var source_gains: [4]f64 = undefined;
+                var target_gains: [4]f64 = @splat(1);
+                for (f.gain_curve_max, 0..) |maximum, i| {
+                    const prior = gainRamp(1, 0.75 * maximum, stable_install, frame);
+                    source_gains[i] = if (frame < outgoing_install) prior else gainRamp(0.75 * maximum, 0.5 * maximum, outgoing_install, @min(frame, target));
+                    if (incoming_install) |install| target_gains[i] = gainRamp(1, 0.5 * maximum, install, frame);
+                }
+                const mix = @as(f64, @floatFromInt(@min(frame -| target, 6000))) / 6000.0;
+                var music = (1 - mix) * layerSum(&oracle, 1, frame - combat, source_gains);
+                if (frame >= target) {
+                    const authored = layerSum(&oracle, 0, frame - target, @splat(1));
+                    const modulated = layerSum(&oracle, 0, frame - target, target_gains);
+                    music += mix * modulated;
+                    if (mix > 0 and (incoming_install == null or frame < incoming_install.?)) authored_visible += @intFromBool(@abs(authored * mix) > 0.00006);
+                    if (mix > 0 and @abs((authored - modulated) * mix) > 0.00006) target_changed += 1;
+                }
+                const active = frame >= accent_onset and frame < life.terminal.?.boundary_frame;
+                const add: f64 = if (active) @as(f64, accent[0]) * @sqrt(@as(f64, 0.5)) else 0;
+                const reduction = if (enabled and active) @min(@as(f64, 12), @max(@as(f64, 0), (20 * @log10(@abs(add)) + 18) * 0.75)) else 0;
+                const expected = @min(@as(f64, 1), @max(@as(f64, -1), music * std.math.pow(f64, 10, -reduction / 20) + add));
+                for (0..2) |channel| {
+                    const actual: f64 = host.pcm[frame * 2 + channel];
+                    max_error = @max(max_error, @abs(expected - actual));
+                    try t.expectApproxEqAbs(expected, actual, 0.00006);
+                    compared += 1;
+                }
+            }
+            try t.expect(authored_visible > 0);
+            if (resend) try t.expect(target_changed > 100) else try t.expectEqual(@as(usize, 0), target_changed);
+            try t.expectEqual(@as(u64, 0), (try host.session.snapshot()).stream_fault_count);
+            // Re-enter another scene after a modulated target: the next
+            // stable-source proof must still authenticate its own live group.
+            const next = try host.wait(try host.session.requestSceneState(bank_ref, f.graphState(1)));
+            try t.expect(next == .executed);
+            _ = try host.settled();
+            try stopUnload(host);
+            try t.expectEqual(@as(u32, 0), (try host.session.shutdownStatus()).layer_controller_lifetimes);
+            std.debug.print("dynamic layer sidechain={} resend={} stable={d} source_install={d} target={d} target_install={any} accent={d} PCM={d} authored_visible={d} target_changed={d} max_error={d}\n", .{ enabled, resend, stable_install, outgoing_install, target, incoming_install, accent_onset, compared, authored_visible, target_changed, max_error });
+            try finish(host, &done);
+        }
+    }
+}
+
 test "explicit mixed rolling return Fill, direct fade and audible Stinger sidechain" {
     try mixedFill(false);
 }

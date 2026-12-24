@@ -303,6 +303,7 @@ pub const GraphSpec = struct {
     rolling_fill_edge: ?usize = null,
     independent_bridge: bool = false,
     continuous_fill_ticks: ?u64 = null,
+    dynamic_gain: bool = false,
 };
 pub fn graphState(index: usize) music.MusicStateId {
     var name: [48]u8 = undefined;
@@ -311,6 +312,17 @@ pub fn graphState(index: usize) music.MusicStateId {
 pub fn graphSegment(index: usize) music.SegmentId {
     var name: [48]u8 = undefined;
     return music.SegmentId.fromName(std.fmt.bufPrint(&name, "graph-segment-{d}", .{index}) catch unreachable) catch unreachable;
+}
+pub const graph_gain_parameter = music.MusicParameterId.fromName("graph-intensity") catch unreachable;
+pub const gain_curve_max = [_]f64{ 0.25, 0.5, 0.75, 1 };
+pub fn graphLayer(index: usize) music.LayerId {
+    var name: [48]u8 = undefined;
+    return music.LayerId.fromName(std.fmt.bufPrint(&name, "graph-layer-{d}", .{index}) catch unreachable) catch unreachable;
+}
+pub fn graphGainBindings() [16]music.MusicLayerGainBindingV1 {
+    var bindings: [16]music.MusicLayerGainBindingV1 = undefined;
+    for (&bindings, 0..) |*binding, i| binding.* = .{ .layer = graphLayer(i), .parameter = graph_gain_parameter, .ramps = .{ .attack = .{ .frames = 512 }, .release = .{ .frames = 512 } } };
+    return bindings;
 }
 pub fn graphTransition(index: usize) u64 {
     var name: [48]u8 = undefined;
@@ -346,7 +358,11 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
     defer a.free(header);
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(a);
-    try out.appendSlice(a, header);
+    if (spec.dynamic_gain) {
+        const declared = try std.mem.replaceOwned(u8, a, header, "\"bus\",\"streaming\"", "\"bus\",\"streaming\",\"curves\",\"logic\"");
+        defer a.free(declared);
+        try out.appendSlice(a, declared);
+    } else try out.appendSlice(a, header);
     for (spec.counts[0..state_count], 0..) |_, i| try graphPrint(&out, "[[states]]\nid=\"graph-state-{d}\"\nselector=\"graph-selector-{d}\"\n\n", .{ i, i });
     for (spec.counts[0..state_count], 0..) |_, i| try graphPrint(&out, "[[selectors]]\nid=\"graph-selector-{d}\"\ncandidates={{first={d},count=1}}\n\n", .{ i, i });
     for (spec.counts[0..state_count], 0..) |_, i| try graphPrint(&out, "[[candidates]]\nid=\"graph-choice-{d}\"\nsegment=\"graph-segment-{d}\"\n\n", .{ i, i });
@@ -358,7 +374,9 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
     first = 0;
     for (spec.counts, 0..) |count, i| {
         for (0..count) |_| {
-            try graphPrint(&out, "[[layers]]\nid=\"graph-layer-{d}\"\nsegment=\"graph-segment-{d}\"\nsound=\"scene-sound-{d}\"\n\n", .{ first, i, first });
+            if (spec.dynamic_gain) {
+                try graphPrint(&out, "[[layers]]\nid=\"graph-layer-{d}\"\nsegment=\"graph-segment-{d}\"\nsound=\"scene-sound-{d}\"\ngain_curve=\"graph-gain-{d}\"\n\n", .{ first, i, first, first % gain_curve_max.len });
+            } else try graphPrint(&out, "[[layers]]\nid=\"graph-layer-{d}\"\nsegment=\"graph-segment-{d}\"\nsound=\"scene-sound-{d}\"\n\n", .{ first, i, first });
             first += 1;
         }
     }
@@ -379,6 +397,11 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
         const i = if (spec.reverse_edges) spec.edges.len - 1 - position else position;
         const edge = spec.edges[i];
         try graphPrint(&out, "[[transition_paths]]\nid=\"graph-path-{d}\"\ntransition=\"graph-edge-{d}\"\nsource_exit=\"graph-exit-{d}\"\ntarget_entry=\"graph-entry-{d}\"\n{s}\n", .{ i, i, edge.from, edge.to, if (spec.rolling_fill_edge == i) (if (spec.continuous_fill_ticks != null) "fill=\"return-bridge\"\nhandoff=\"continuous\"\n" else "fill=\"return-bridge\"\nhandoff=\"hard_cut\"\n") else "" });
+    }
+    if (spec.dynamic_gain) {
+        try out.appendSlice(a, "\n[[parameters]]\nid=\"graph-intensity\"\nminimum=0\nmaximum=1\ninitial=1\nattack_frames=0\nrelease_frames=0\n");
+        try out.appendSlice(a, "\n[[contexts]]\nid=\"gain-context\"\nkind=\"boolean\"\n[[logic]]\nid=\"gain-true\"\ninstructions={first=0,count=1}\nstack_limit=64\n[[instructions]]\nid=\"gain-push-true\"\nop=\"push_bool\"\ninteger=1\n");
+        for (gain_curve_max, 0..) |maximum, i| try graphPrint(&out, "\n[[curves]]\nid=\"graph-gain-{d}\"\npoints={{first={d},count=2}}\n[[curve_points]]\nid=\"graph-gain-{d}-zero\"\nposition=0\nvalue=0\n[[curve_points]]\nid=\"graph-gain-{d}-maximum\"\nposition=1\nvalue={d}\n", .{ i, i * 2, i, i, maximum });
     }
     const bpm = spec.constant_bpm orelse 120;
     var loop_frames: usize = if (spec.fixed_meter_6_8) 288000 else switch (bpm) {
@@ -450,6 +473,7 @@ pub fn buildGraph(spec: GraphSpec) ![]u8 {
     try @import("sme-selection-compiler").install(&registry);
     try @import("sme-logic-compiler").install(&registry);
     try @import("sme-transition-compiler").install(&registry);
+    if (spec.dynamic_gain) try @import("sme-curve-compiler").install(&registry);
     try @import("sme-bus-compiler").install(&registry);
     var produced = try registry.compileAST(a, &ast);
     defer produced.deinit();

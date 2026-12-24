@@ -1547,7 +1547,7 @@ pub const MusicRuntime = struct {
     }
     // Private to the startup-owned opaque aggregate. No raw MusicRuntime for
     // this profile is returned by a public constructor.
-    const OwnedStreamProfile = struct { admission: rt.virtual_voice.Admission, direct_transition: ?u64 = null, selector_transition: ?u64 = null, scene_graph: bool = false, bounded_scene_layers: bool = false, scene_graph_v3: bool = false, cue_exit_timing: bool = false, fixed_meter_6_8: bool = false, constant_bpm: ?u32 = null };
+    const OwnedStreamProfile = struct { admission: rt.virtual_voice.Admission, direct_transition: ?u64 = null, selector_transition: ?u64 = null, scene_graph: bool = false, bounded_scene_layers: bool = false, scene_graph_v3: bool = false, cue_exit_timing: bool = false, fixed_meter_6_8: bool = false, constant_bpm: ?u32 = null, scene_layer_gain: bool = false };
     const OwnedStreamStages = struct {
         const Phase = enum(u8) { idle, sources_queued, sources_preparing, sources_completed, retiring, retired };
         const QueuedScene = struct {
@@ -1567,6 +1567,7 @@ pub const MusicRuntime = struct {
         cue_exit_timing: bool = false,
         fixed_meter_6_8: bool = false,
         constant_bpm: ?u32 = null,
+        scene_layer_gain: bool = false,
         authored_timing_config: ?authored_timing.ConfigV1 = null,
         queued_scene: ?QueuedScene = null,
         phase: std.atomic.Value(Phase) = .init(.idle),
@@ -1591,7 +1592,7 @@ pub const MusicRuntime = struct {
             try rt.streaming.Service.capacityBytes(profile) != try rt.streaming.Service.capacityBytes(rt.streaming.release_profile)) return error.UnsupportedCapability;
         return profile;
     }
-    fn createOwnedStreamStage(allocator: std.mem.Allocator, control: *rt.ControlRuntime, session: *audio.BoundOfflineSession, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, direct_transition: ?u64, selector_transition: ?u64, scene_graph: bool, bounded_scene_layers: bool, scene_graph_v3: bool, cue_exit_timing: bool, constant_bpm: ?u32, fixed_meter_6_8: bool) !*MusicRuntime {
+    fn createOwnedStreamStage(allocator: std.mem.Allocator, control: *rt.ControlRuntime, session: *audio.BoundOfflineSession, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, direct_transition: ?u64, selector_transition: ?u64, scene_graph: bool, bounded_scene_layers: bool, scene_graph_v3: bool, cue_exit_timing: bool, constant_bpm: ?u32, fixed_meter_6_8: bool, scene_layer_gain: bool) !*MusicRuntime {
         if (fixed_meter_6_8 and (!scene_graph_v3 or cue_exit_timing or constant_bpm != null or config.kind != .offline)) return error.UnsupportedCapability;
         if (constant_bpm) |bpm| {
             _ = try constantTempoBarFrames(bpm);
@@ -1614,12 +1615,24 @@ pub const MusicRuntime = struct {
         } else if (config.crossfade.bindings.len != 0) return error.UnsupportedCapability;
         if (config.crossfade.continuous_fill_transition != null and (!scene_graph_v3 or constant_bpm != 120 or config.streamed_fill_mode != .full_span or admission.voice.max_real_voices < 13 or admission.voice.max_groups < 4)) return error.UnsupportedCapability;
         if (config.crossfade.hard_cut_fill_transition != null and (!scene_graph_v3 or constant_bpm != 120 or config.streamed_fill_mode != .rolling_high_watermark or admission.voice.max_real_voices < 13 or admission.voice.max_groups < 4)) return error.UnsupportedCapability;
-        if (config.kind != .offline or config.control_driver != .integrated or config.streaming_reservation != .release_profile or config.snapshot_profile != .resident_v1 or config.policy_support != .disabled or (config.streamed_fill_mode != .full_span and config.crossfade.hard_cut_fill_transition == null) or config.layer_gain.bindings.len != 0 or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
+        if (scene_layer_gain) {
+            if (!scene_graph_v3 or constant_bpm != 120 or cue_exit_timing or fixed_meter_6_8 or config.crossfade.fillTransition() != null or
+                config.layer_gain.parameter_sampling != .accepted_only or config.layer_gain.bindings.len == 0 or config.layer_gain.bindings.len > 16) return error.UnsupportedCapability;
+            const parameter = config.layer_gain.bindings[0].parameter;
+            for (config.layer_gain.bindings) |binding| {
+                if (binding.parameter != parameter or binding.output_policy != .reject) return error.UnsupportedCapability;
+                inline for (.{ binding.ramps.attack, binding.ramps.release }) |duration| switch (duration) {
+                    .frames => |frames| if (frames > 48000) return error.UnsupportedCapability,
+                    .quarter_beats => return error.UnsupportedCapability,
+                };
+            }
+        }
+        if (config.kind != .offline or config.control_driver != .integrated or config.streaming_reservation != .release_profile or config.snapshot_profile != .resident_v1 or config.policy_support != .disabled or (config.streamed_fill_mode != .full_span and config.crossfade.hard_cut_fill_transition == null) or (config.layer_gain.bindings.len != 0 and !scene_layer_gain) or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
         if (control.voice_admission == null or !std.meta.eql(control.voice_admission.?, admission) or control.voice_context_id != config.context) return error.ProfileMismatch;
         if (!std.meta.eql(try rt.virtual_voice.admitWithPlatform(admission.platform, admission.voice), admission)) return error.ProfileMismatch;
         if (session.renderer().runtime != control or !control.hasBoundOfflineRoute()) return error.InvalidState;
         const profile = if (direct_transition != null) try ownedDirectStreamCapacity(config.quantum_frames) else rt.streaming.release_profile;
-        return createV1Profile(allocator, control, session.renderer(), config, profile, null, session, null, null, null, .{ .admission = admission, .direct_transition = direct_transition, .selector_transition = selector_transition, .scene_graph = scene_graph, .bounded_scene_layers = bounded_scene_layers, .scene_graph_v3 = scene_graph_v3, .cue_exit_timing = cue_exit_timing, .constant_bpm = constant_bpm, .fixed_meter_6_8 = fixed_meter_6_8 });
+        return createV1Profile(allocator, control, session.renderer(), config, profile, null, session, null, null, null, .{ .admission = admission, .direct_transition = direct_transition, .selector_transition = selector_transition, .scene_graph = scene_graph, .bounded_scene_layers = bounded_scene_layers, .scene_graph_v3 = scene_graph_v3, .cue_exit_timing = cue_exit_timing, .constant_bpm = constant_bpm, .fixed_meter_6_8 = fixed_meter_6_8, .scene_layer_gain = scene_layer_gain });
     }
     fn validateOwnedStreamContent(self: *const MusicRuntime, value: *const Generation, stream: bool) !void {
         const stages = self.owned_stream_stages orelse return error.UnsupportedCapability;
@@ -1633,7 +1646,7 @@ pub const MusicRuntime = struct {
             resident_bytes = try std.math.add(u64, resident_bytes, try std.math.mul(u64, owner.samples.len, @sizeOf(f32)));
         };
         if (resident_bytes > stages.admission.voice.resident_budget_bytes) return error.ResourceLimitExceeded;
-        if (value.loaded.bus_graph != null or value.policies != null or value.layer_owner != null or value.resident_optional_layers) return error.UnsupportedCapability;
+        if (value.loaded.bus_graph != null or value.policies != null or (value.layer_owner != null) != stages.scene_layer_gain or value.resident_optional_layers) return error.UnsupportedCapability;
         if (stages.direct_transition != null) {
             if (!stream) return error.UnsupportedCapability;
             return self.validateOwnedDirectCrossfadeContent(value);
@@ -1900,16 +1913,33 @@ pub const MusicRuntime = struct {
             t.transition_paths.len != edges or self.config_v1.crossfade.bindings.len + @intFromBool(fill_id != null) != edges or
             t.layers.len < segment_count or t.layers.len > 16 or t.themes.len != 1 or t.buses.len != 1 or
             t.platforms.len != 1 or t.tempos.len != 1 or (authored == null and t.tempo_spans.len != 1) or t.fills.len != 1) return error.UnsupportedCapability;
+        if (stages.scene_layer_gain) {
+            if (self.scene_overlay == null or self.scene_sidechain == null or fill_id != null or authored != null or fixed_meter or bpm != 120 or
+                self.config_v1.layer_gain.bindings.len != t.layers.len or t.parameters.len != 1 or t.contexts.len != 1 or t.logic.len != 1 or
+                t.instructions.len != 2 or t.curves.len == 0 or t.curves.len > 16 or t.curve_points.len != t.curves.len * 2) return error.UnsupportedCapability;
+            const parameter = t.parameters[0];
+            if (!std.meta.eql(parameter, s.Parameter{ .key = parameter.key, .initial = 1 }) or
+                !std.meta.eql(t.contexts[0], s.Context{ .key = t.contexts[0].key }) or
+                !std.meta.eql(t.logic[0], s.Logic{ .key = t.logic[0].key, .instructions = .{ .count = 2 }, .stack_limit = 1 }) or
+                !std.meta.eql(t.instructions[0], s.Instruction{}) or !std.meta.eql(t.instructions[1], s.Instruction{ .op = .return_bool })) return error.UnsupportedCapability;
+            for (t.curves, 0..) |curve, i| {
+                if (!std.meta.eql(curve.points, s.Range{ .first = @intCast(i * 2), .count = 2 })) return error.UnsupportedCapability;
+                const points = t.curve_points[curve.points.first..][0..2];
+                if (points[0].position != 0 or points[1].position != 1 or
+                    points[0].value < 0 or points[0].value > 1 or points[1].value < 0 or points[1].value > 1) return error.UnsupportedCapability;
+            }
+        }
         inline for (std.meta.fields(s.Tables)) |field| {
             const table: s.Table = @field(s.Table, field.name);
             switch (table) {
                 .strings, .string_data, .sounds, .states, .themes, .segments, .selectors, .candidates, .layers, .transitions, .transition_paths, .tempos, .tempo_spans, .beats, .bars, .anchors, .beat_groups, .tempo_meters, .tempo_queries, .tempo_tick_frames, .cues, .fills, .buses, .platforms, .codecs, .chunks, .seeks, .import_policies, .import_reports, .quality_reports, .remaps, .blob => {},
+                .parameters, .contexts, .logic, .instructions, .curves, .curve_points => if (!stages.scene_layer_gain and @field(t, field.name).len != 0) return error.UnsupportedCapability,
                 .fill_steps => if (fill_id == null and t.fill_steps.len != 0) return error.UnsupportedCapability,
                 else => if (@field(t, field.name).len != 0) return error.UnsupportedCapability,
             }
         }
         const initial = value.loaded.metadata.initial_state;
-        const capabilities = s.bit(.core) | s.bit(.tempo) | s.bit(.selection) | s.bit(.transitions) | s.bit(.bus) | s.bit(.streaming);
+        const capabilities = s.bit(.core) | s.bit(.tempo) | s.bit(.selection) | s.bit(.transitions) | s.bit(.bus) | s.bit(.streaming) | (if (stages.scene_layer_gain) s.bit(.curves) | s.bit(.logic) else 0);
         if (initial >= n or value.loaded.metadata.profile != 0 or value.loaded.metadata.required_capabilities != capabilities or
             value.loaded.metadata.optional_capabilities != 0) return error.UnsupportedCapability;
         if (!std.meta.eql(t.buses[0], s.Bus{ .key = t.buses[0].key, .layout = .mono, .channel_mask = 4 })) return error.UnsupportedCapability;
@@ -1987,7 +2017,8 @@ pub const MusicRuntime = struct {
                 const layer = t.layers[li];
                 if (layers[li] or layer.sound >= 16 or sounds[layer.sound] or !std.math.isFinite(layer.gain_db) or
                     layer.gain_db < -60 or layer.gain_db > 0 or @floor(layer.gain_db) != layer.gain_db or
-                    !std.meta.eql(layer, s.Layer{ .key = layer.key, .segment = si, .sound = layer.sound, .gain_db = layer.gain_db })) return error.UnsupportedCapability;
+                    (stages.scene_layer_gain and layer.gain_curve >= t.curves.len) or
+                    !std.meta.eql(layer, s.Layer{ .key = layer.key, .segment = si, .sound = layer.sound, .gain_db = layer.gain_db, .gain_curve = if (stages.scene_layer_gain) layer.gain_curve else s.none })) return error.UnsupportedCapability;
                 layers[li] = true;
                 sounds[layer.sound] = true;
             }
@@ -2104,6 +2135,12 @@ pub const MusicRuntime = struct {
         const authored_segment = t.segments[segment];
         const group = self.active_group.?;
         if (!generation.exclusivelyOwnsGroupWindows(group, authored_segment.layers.count)) return error.RequestInProgress;
+        if (stages.scene_layer_gain) {
+            const layer_runtime = generation.layer_owner orelse return error.InvalidState;
+            const instance = (try layer_runtime.get(group)) orelse return error.InvalidState;
+            if (instance.segment != segment or instance.retiring or instance.controller_closed or instance.pending_request != null or
+                instance.controller.bindings.len != authored_segment.layers.count) return error.RequestInProgress;
+        }
         if (stages.bounded_scene_layers) {
             // Count alone cannot prove the selected subset. Authenticate every
             // prepared layer against its authored row and exact live window.
@@ -2897,7 +2934,7 @@ pub const MusicRuntime = struct {
         try renderer.validateCanonicalRoute();
         if (config.crossfade.fillTransition() != null and (stream_admission == null or !stream_admission.?.scene_graph_v3 or stream_admission.?.constant_bpm != 120)) return error.UnsupportedCapability;
         if (control.hasBoundOfflineRoute()) {
-            if (control.bound_music_history != .never_attached or envelope != null or config.kind != .offline or config.control_driver != .integrated or config.policy_support != .disabled or (if (stream_admission != null) config.streaming_reservation != .release_profile else config.streaming_reservation != .initial_bank_only) or (config.streamed_fill_mode != .full_span and config.crossfade.hard_cut_fill_transition == null) or config.layer_gain.bindings.len != 0 or (config.crossfade.bindings.len != 0 and (stream_admission == null or stream_admission.?.direct_transition == null)) or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
+            if (control.bound_music_history != .never_attached or envelope != null or config.kind != .offline or config.control_driver != .integrated or config.policy_support != .disabled or (if (stream_admission != null) config.streaming_reservation != .release_profile else config.streaming_reservation != .initial_bank_only) or (config.streamed_fill_mode != .full_span and config.crossfade.hard_cut_fill_transition == null) or (config.layer_gain.bindings.len != 0 and (stream_admission == null or !stream_admission.?.scene_layer_gain)) or (config.crossfade.bindings.len != 0 and (stream_admission == null or stream_admission.?.direct_transition == null)) or config.boundary_stop != null or config.preview_seek != null) return error.UnsupportedCapability;
         }
         if (control.music_runtime != null or control.scheduled.context_id != 0 or renderer.runtime != control or renderer.music_trace != null or renderer.callObservation().sequence != 0 or !control.accepting.load(.acquire)) return error.InvalidState;
         if (renderer.mixer.sample_rate != s.sample_rate or renderer.mixer.output_layout.kind != .stereo) return error.UnsupportedCapability;
@@ -2912,7 +2949,7 @@ pub const MusicRuntime = struct {
         if (stream_admission) |admission| {
             if (rebind_session == null or stage_envelope != null or graph_envelope != null or optional_admission != null or envelope != null) return error.UnsupportedCapability;
             self.owned_stream_stages = try allocator.create(OwnedStreamStages);
-            self.owned_stream_stages.?.* = .{ .admission = admission.admission, .direct_transition = admission.direct_transition, .selector_transition = admission.selector_transition, .scene_graph = admission.scene_graph, .bounded_scene_layers = admission.bounded_scene_layers, .scene_graph_v3 = admission.scene_graph_v3, .cue_exit_timing = admission.cue_exit_timing, .constant_bpm = admission.constant_bpm, .fixed_meter_6_8 = admission.fixed_meter_6_8 };
+            self.owned_stream_stages.?.* = .{ .admission = admission.admission, .direct_transition = admission.direct_transition, .selector_transition = admission.selector_transition, .scene_graph = admission.scene_graph, .bounded_scene_layers = admission.bounded_scene_layers, .scene_graph_v3 = admission.scene_graph_v3, .cue_exit_timing = admission.cue_exit_timing, .constant_bpm = admission.constant_bpm, .fixed_meter_6_8 = admission.fixed_meter_6_8, .scene_layer_gain = admission.scene_layer_gain };
         }
         errdefer if (self.owned_stream_stages) |stages| allocator.destroy(stages);
         if (stage_envelope) |capacity| {
@@ -15319,7 +15356,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         }
         var selected = config;
         selected.crossfade = .{ .bindings = bindings[0..transition_ids.len] };
-        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, false, bpm, false);
+        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, false, bpm, false, false);
     }
     /// Explicit offline 6/8 [3,3], quarter-note 120 BPM; never inferred by legacy constructors.
     pub fn createSceneFixedMeterStreamCrossfadeV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: []const u64) !*OwnedStreamStageSessionV1 {
@@ -15335,7 +15372,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         }
         var selected = config;
         selected.crossfade = .{ .bindings = bindings[0..transition_ids.len] };
-        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, false, null, true);
+        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, false, null, true, false);
     }
     /// Fixed-timing V3 plus one bounded, resident mono 48 kHz one-shot.
     /// This does not enable the old graph policy, Cue timing or postEvent.
@@ -15394,6 +15431,31 @@ pub const OwnedStreamStageSessionV1 = opaque {
         result.storage().music.?.scene_sidechain = .{ .config = sidechain, .buffer = buffer, .arena = std.heap.FixedBufferAllocator.init(buffer) };
         return result;
     }
+    /// Explicit accepted-only per-group dynamic gain on a constant 120 BPM
+    /// direct scene graph with resident accent and fixed sidechain. No Fill;
+    /// a newly acquired target uses authored gain until a new parameter input.
+    pub fn createSceneLayerStingerSidechainV1(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, overlay: OverlayInput, transition_ids: []const u64, sidechain: FixedSidechainConfig) !*OwnedStreamStageSessionV1 {
+        if (config.crossfade.fillTransition() != null or config.crossfade.bindings.len != 0 or transition_ids.len == 0 or transition_ids.len > 8) return error.UnsupportedCapability;
+        if (admission.voice.max_real_voices < 9 or admission.voice.max_groups < 3 or admission.voice.max_stingers < 1 or
+            overlay.mono_48k_samples.len > admission.voice.segment_resident_limit_bytes / @sizeOf(f32)) return error.VoiceBudgetExceeded;
+        try sidechain.validate();
+        const bytes = fixed_scene_sidechain.reservation_bytes;
+        const reserved = try std.math.add(u64, bytes, 48_000 * @sizeOf(f32));
+        if (reserved > admission.voice.resident_budget_bytes or reserved > admission.platform.resident_limit_bytes) return error.VoiceBudgetExceeded;
+        const buffer = try allocator.alignedAlloc(u8, .@"16", bytes);
+        errdefer allocator.free(buffer);
+        var bindings: [8]@import("sme-runtime-crossfade-contract").BindingV1 = undefined;
+        for (transition_ids, 0..) |id, i| bindings[i] = .{ .transition_id = id, .curve = .linear };
+        var selected = config;
+        selected.crossfade = .{ .bindings = bindings[0..transition_ids.len] };
+        const result = try createProfileWithTiming(allocator, selected, admission, .{ .event_id = overlay.event_id, .mono_48k_samples = overlay.mono_48k_samples }, transition_ids[0], null, true, true, true, false, 120, false, true);
+        const owned = result.storage();
+        owned.music.?.scene_overlay = .{ .owner = owned.sample_owner, .id = overlay.event_id, .frames = @intCast(owned.samples.len) };
+        owned.music.?.scene_sidechain = .{ .config = sidechain, .buffer = buffer, .arena = std.heap.FixedBufferAllocator.init(buffer) };
+        owned.music.?.replay_unsupported = true;
+        owned.music.?.invalidateSemanticOutputV1();
+        return result;
+    }
     /// Mixed offline graph: one explicit rolling one-bar hard-cut fill edge,
     /// with an optional independent non-state segment; other edges retain
     /// direct linear fades. At most eight total segments; no Live/replay qualification.
@@ -15419,7 +15481,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         var selected = config;
         selected.crossfade = .{ .bindings = bindings[0..direct_ids.len], .hard_cut_fill_transition = if (continuous) null else fill_id, .continuous_fill_transition = if (continuous) fill_id else null };
         selected.streamed_fill_mode = if (continuous) .full_span else .rolling_high_watermark;
-        const result = try createProfileWithTiming(allocator, selected, admission, .{ .event_id = overlay.event_id, .mono_48k_samples = overlay.mono_48k_samples }, direct_ids[0], null, true, true, true, false, 120, false);
+        const result = try createProfileWithTiming(allocator, selected, admission, .{ .event_id = overlay.event_id, .mono_48k_samples = overlay.mono_48k_samples }, direct_ids[0], null, true, true, true, false, 120, false, false);
         const owned = result.storage();
         owned.music.?.scene_overlay = .{ .owner = owned.sample_owner, .id = overlay.event_id, .frames = @intCast(owned.samples.len) };
         owned.music.?.scene_sidechain = .{ .config = sidechain, .buffer = buffer, .arena = std.heap.FixedBufferAllocator.init(buffer) };
@@ -15638,7 +15700,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         }
         var selected = config;
         selected.crossfade = .{ .bindings = bindings[0..transition_ids.len] };
-        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, true, null, false);
+        return createProfileWithTiming(allocator, selected, admission, sfx, transition_ids[0], null, true, true, true, true, null, false, false);
     }
     fn createSceneProfile(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, transition_ids: [4]u64, bounded_scene_layers: bool) !*OwnedStreamStageSessionV1 {
         try config.crossfade.validate();
@@ -15655,9 +15717,9 @@ pub const OwnedStreamStageSessionV1 = opaque {
         return createProfile(allocator, selected, admission, sfx, transition_ids[0], null, true, bounded_scene_layers, false);
     }
     fn createProfile(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, direct_transition: ?u64, selector_transition: ?u64, scene_graph: bool, bounded_scene_layers: bool, scene_graph_v3: bool) !*OwnedStreamStageSessionV1 {
-        return createProfileWithTiming(allocator, config, admission, sfx, direct_transition, selector_transition, scene_graph, bounded_scene_layers, scene_graph_v3, false, null, false);
+        return createProfileWithTiming(allocator, config, admission, sfx, direct_transition, selector_transition, scene_graph, bounded_scene_layers, scene_graph_v3, false, null, false, false);
     }
-    fn createProfileWithTiming(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, direct_transition: ?u64, selector_transition: ?u64, scene_graph: bool, bounded_scene_layers: bool, scene_graph_v3: bool, cue_exit_timing: bool, constant_bpm: ?u32, fixed_meter_6_8: bool) !*OwnedStreamStageSessionV1 {
+    fn createProfileWithTiming(allocator: std.mem.Allocator, config: v1.ConfigV1, admission: rt.virtual_voice.Admission, sfx: SfxInput, direct_transition: ?u64, selector_transition: ?u64, scene_graph: bool, bounded_scene_layers: bool, scene_graph_v3: bool, cue_exit_timing: bool, constant_bpm: ?u32, fixed_meter_6_8: bool, scene_layer_gain: bool) !*OwnedStreamStageSessionV1 {
         if (sfx.event_id == 0 or sfx.mono_48k_samples.len == 0 or sfx.mono_48k_samples.len > 48_000) return error.InvalidArgument;
         for (sfx.mono_48k_samples) |sample| if (!std.math.isFinite(sample)) return error.InvalidArgument;
         const verified = try rt.virtual_voice.admitWithPlatform(admission.platform, admission.voice);
@@ -15678,7 +15740,7 @@ pub const OwnedStreamStageSessionV1 = opaque {
         // the private Music constructor fails. Unexpected reverse cleanup failure
         // is fatal, not a silently freed live route or synthetic success.
         errdefer session.close() catch @panic("unpublished stream aggregate route cleanup failed");
-        const music = try MusicRuntime.createOwnedStreamStage(allocator, control, session, config, admission, direct_transition, selector_transition, scene_graph, bounded_scene_layers, scene_graph_v3, cue_exit_timing, constant_bpm, fixed_meter_6_8);
+        const music = try MusicRuntime.createOwnedStreamStage(allocator, control, session, config, admission, direct_transition, selector_transition, scene_graph, bounded_scene_layers, scene_graph_v3, cue_exit_timing, constant_bpm, fixed_meter_6_8, scene_layer_gain);
         owned.* = .{
             .allocator = allocator,
             .control = control,
@@ -15925,6 +15987,21 @@ pub const OwnedStreamStageSessionV1 = opaque {
         try owner.requireOwnedSceneStable(reference, false);
         try owner.sceneEdgeTarget(state);
         return owner.enqueueOwnedSceneEdge(reference, state);
+    }
+    /// Target the actual acquired active group. Same value on a new group is
+    /// not a duplicate occurrence. Raw pending crossfade acceptance rules own
+    /// exact source/target selection, program installation and receipts.
+    pub fn setSceneParameter(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1, parameter: api.MusicParameterId, value: f32) !v1.RequestTicketV1 {
+        const entry = try self.storage().enter(.control);
+        defer entry.leave();
+        const owner = try entry.owned.liveMusic();
+        try owner.claimControlV1();
+        defer owner.control_guard.store(false, .release);
+        try owner.checkBank(reference);
+        if (!owner.owned_stream_stages.?.scene_layer_gain) return error.UnsupportedCapability;
+        if (owner.state != .playing or owner.active_group == null) return error.InvalidState;
+        if (owner.activeLayerConfig().bindings[0].parameter != parameter or !std.math.isFinite(value) or value < 0 or value > 1) return error.InvalidArgument;
+        return owner.submitV1(reference, .{ .set_parameter = .{ .parameter = parameter, .value = value } });
     }
     pub fn stop(self: *OwnedStreamStageSessionV1, reference: v1.BankRefV1) !v1.RequestTicketV1 {
         const entry = try self.storage().enter(.control);
@@ -16241,7 +16318,18 @@ const OwnedStreamStageStorage = struct {
         const control = self.control;
         try control.drainStatus();
         if (control.reported_completions.read_position.load(.acquire) != control.reported_completions.write_position.load(.acquire)) return error.DrainPending;
-        if (control.layer_manager != null or control.graph_clock_manager != null or control.source_continuity_manager != null or control.bus_manager != null or control.readiness_binding != null or control.control_frontier_binding != null or control.stream_acceptance_binding != null or control.render_causal_attached) return error.DrainPending;
+        // The explicit dynamic-layer facade may own the lazy context manager
+        // even after every exact program/controller was retired. No caller
+        // can enter while this preflight owns the closing count. Require the
+        // empty manager, matching publication and no remaining program credit;
+        // the original destroyQuiescent -> Control.destroy frees it. Never
+        // discard a terminal or active program merely to satisfy close.
+        if (control.layer_manager) |manager| {
+            if (!owner.owned_stream_stages.?.scene_layer_gain or control.layer_manager_published.load(.acquire) != manager or
+                manager.retained_tracks != 0 or manager.retained_spans != 0 or manager.stopCredits() != 0) return error.DrainPending;
+            for (&manager.slots) |*slot| if (slot.state.load(.acquire) != .free) return error.DrainPending;
+        } else if (control.layer_manager_published.load(.acquire) != null) return error.DrainPending;
+        if (control.graph_clock_manager != null or control.source_continuity_manager != null or control.bus_manager != null or control.readiness_binding != null or control.control_frontier_binding != null or control.stream_acceptance_binding != null or control.render_causal_attached) return error.DrainPending;
         for (&control.scheduled.slots) |*slot| if (slot.state.load(.acquire) != .free) return error.DrainPending;
         for (&control.scheduled.intents) |*intent| if (intent.state.load(.acquire) != 0) return error.DrainPending;
         for (&control.scheduled.plans) |*plan| if (plan.active) return error.DrainPending;
