@@ -254,3 +254,14 @@ python scripts/run_sme_baseline.py --lane web --receipt-dir /fresh/web
 - 源码 commit **72f0dd67fbbf5e5927f1a2a420d1980d0626162e** / tree **6a3a60c84ffcf50aa953662dde8d51c52e1d1ce8**，仅先放 validation/sme-ci-web-draft-path-20261224，实际 hosted [51586067997](https://github.com/in-dreaming/bugu/actions/runs/51586067997) 5/5 success 后晋级。Linux Debug / ReleaseSafe 各219 pass/220 registered（1 原条件 skip），Windows 两配置各218 pass/220 registered（2 原条件 skip），新增 draft suite 两平台两配置均13/13。Native 69/69 steps；Linux Web 2110/2110。新增 CI author lane 命名入口 `sme-web-draft-check sme-web-draft-preview-build`，保持原门槛。
 
 此切片仅覆盖只读 draft adapter、共用媒体 resolver 与命名 CI。Graph V3/其他输出路径、Windows 真实 PE 子进程及 Job Object、DACL/owner/reparse 底层 custody、同卷 atomic fresh publication、Windows 浏览器、VYELI-4080 验收、Live/设备/8h 均未完成。完整 SME v1 **NOT_QUALIFIED**。
+
+## 2026-12-24：实际 native draft 子进程独立验收
+
+上一正式分支 fe16b91524a3f151230bbe967f890a6f5e08c9fc 的独立 CI [51590596386](https://github.com/in-dreaming/bugu/actions/runs/51590596386) 5/5 success。此轮仅补上真实执行入口的验收缺口，不修改 production runtime 或 Windows Web launcher。
+
+- 将已有故意不可解码的 synthetic fixture 初始化与相同 swap/save action 抽为共享测试模块；test-only exporter 在 fresh 目录生成相同源/媒体字节、独立 plan 及真实 symlink。Author CI 使用 fresh --prefix 安装本轮编译的 exact native executable，Python shell=false 明确 argv，在无关 Unicode/空格 CWD 启动实际子进程，不复用旧 zig-out 或在 Zig test 进程代理调用。
+- 实际 Windows hosted D: 盘符、原生反斜杠和正斜杠两种 argv，Linux POSIX 两次等价运行；合法跨目录中文/空格 project + plan 实际 exit0、3169 字节 stdout 严格 UTF-8 JSON，revision=2、两 layer 正确交换、source/plan digest 及未发布/未 validation 状态。stale、项目/plan 链接、traversal、相对路径、ADS 均实际 exit2、stdout 空。每次后 22 个文件内容 hash 与目录/链接 inventory 不变，无关 CWD 无文件产生。Windows linked project 的真实诊断 UnsafeProjectEntry，Linux NotDir；linked plan 均 SourceReadFailed。
+- 独立提取四个 hosted job 的 raw base64 stdout/exit/输入 receipt 与本机 Linux Debug 结果比对：**32 次实际 preview 子进程，8 次成功输出全部严格 3169 字节相同，24 次拒绝 exit2/empty stdout**；另4次 fixture exporter exit0。本机额外8次通过。所有22个输入文件在四个 hosted job 的 hash 完全一致。有效输出 SHA256 `391a377e395a0a2ee1db5a6ef57ca27daa3b473f9943a09bb9e9324ebced2286`。
+- 源码/测试 commit **c8464cf68a417bef2b5c76f59703247e1a38e24d** / tree **3f9eb46332fe07185035e09a788be41f914caac2**。本机 Linux Debug author lane 42/42 Zig tests，23/23 steps，加8个真实进程全过。独立 validation/sme-ci-native-draft-process-20261224 实际 [51606945385](https://github.com/in-dreaming/bugu/actions/runs/51606945385) 5/5 success：Linux 两配置219/220、Windows218/220（均原有条件 skip），72/72 build steps 各配置，加独立实际进程8/8；Linux Web2110/2110。新的进程 gate 单独记录，不把它加进 Zig test count。只在独立候选通过后晋级 continuation。
+
+当前已证明该只读 draft CLI 的真实 PE 命令行与输出，**不是 production Windows Web launcher 或进程树托管**。Graph V3/其他 native path、Job Object 下父子退出/超时/断连/无关进程、DACL/owner/reparse 安全和同卷 fresh publication、VYELI-4080 验收、物理设备/Live/8h 仍开放。完整 SME v1 NOT_QUALIFIED。

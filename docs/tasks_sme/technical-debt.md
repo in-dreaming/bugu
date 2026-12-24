@@ -40,3 +40,7 @@
 ## Windows 只读 author draft 路径（12-24）
 - Native drive-rooted parser / no-follow acquired-directory check、中文/空格路径和独立 plan、实际 revision2/stale/链接拒绝及中间目录 media 回归在 Windows 和 Linux Debug/ReleaseSafe 通过。新增 13 条只读 draft suite 进常规 native baseline；实际 hosted 51586067997 五 jobs 全过，Linux 219/220、Windows 218/220（原条件 skip），Web2110/2110。
 - Windows 测试调用 `web.execute` 而非 PE 子进程，E: 是解析测试，实际 hosted filesystem 在 D:；下一 gate 用独立 CWD、真实 Unicode/space argv 启动 exact PE，验证 stdout bytes/exit/输入身份。Graph V3 与其他 native 绝对 path、PE/Job Object、private DACL/owner/同卷 fresh publication 仍开放。不得因只读 adapter 通过而打开 native write 或 Windows Web 支持。
+
+## 只读 native draft 实际进程 gate（12-24）
+- 关闭前一轮只编译 PE 未启动的验证债：fresh install、独立 CWD、真实 Windows D: Unicode/space argv 和 Linux POSIX，四个 hosted native jobs 共32次实际 CLI（8次成功输出3169字节跨平台严格相同，24次拒绝 exit2/empty stdout），22输入文件 hash/目录/链接 inventory 保留，CI 5/5。
+- 不将 Python 测试宿主等同于 production Web launcher；下一独立 gate 复用已验证的 native path 约束到 Graph V3 等实际入口，随后 real Job Object lifecycle/security/Windows Web；仍需完整 runtime 组合、设备及 release 验收。

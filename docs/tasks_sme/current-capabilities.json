@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "72f0dd67fbbf5e5927f1a2a420d1980d0626162e",
-  "source_tree": "6a3a60c84ffcf50aa953662dde8d51c52e1d1ce8",
+  "source_commit": "c8464cf68a417bef2b5c76f59703247e1a38e24d",
+  "source_tree": "3f9eb46332fe07185035e09a788be41f914caac2",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -156,8 +156,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_authoring/core/graph_project_v3.zig",
       "entry": "sme-authored-scene-author-v1-check",
-      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，PE 已编译但未启动",
-      "next_gate": "一般项目、Graph V3 Windows、真实 native 子进程、private DACL/发布及一致的 bank/export"
+      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑",
+      "next_gate": "一般项目、Graph V3 Windows、PE 宿主 Job Object、private DACL/发布及一致的 bank/export"
     },
     {
       "id": "TASK-018",
@@ -165,8 +165,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_web_editor/package.json",
       "entry": null,
-      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13；非 Windows Web launcher",
-      "next_gate": "通用编排、浏览器输入、PE 实际进程/Job Object、Windows Web、Live"
+      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher",
+      "next_gate": "通用编排、浏览器输入、Job Object 真实宿主托管、Windows Web、Live"
     },
     {
       "id": "TASK-019",
@@ -192,8 +192,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme/validate.py",
       "entry": null,
-      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新五 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft",
-      "next_gate": "全部 release gates、真实 Windows 子进程及设备；历史 Web timeout 根因未确认"
+      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新五 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致",
+      "next_gate": "全部 release gates、Windows 生产 Web launcher/Job Object 及设备；历史 Web timeout 根因未确认"
     },
     {
       "id": "TASK-022",
@@ -839,6 +839,96 @@
       "source_tree": "6a3a60c84ffcf50aa953662dde8d51c52e1d1ce8",
       "environment": "GitHub Actions ubuntu-24.04 Node 24.24.0",
       "entry": "run 51586067997 job 159439664072: scripts/run_sme_baseline.py --lane web",
+      "result": "PASS",
+      "passed": 2110,
+      "total": 2110,
+      "limit": "Linux Web build and 2110 tests pass, no fail/skip/cancel. Windows Web not run."
+    },
+    {
+      "id": "hosted-native-draft-process-ubuntu-24.04-debug-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "3f9eb46332fe07185035e09a788be41f914caac2",
+      "environment": "GitHub Actions ubuntu-24.04 x64 Zig 0.16.0 Debug",
+      "entry": "run 51606945385 job 159509329535: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, 1 original conditional skips; 72/72 build steps, 8 separate native preview process invocations (2 positive, 6 negative) in addition to Zig count. Fresh install prefix, shell=false wide/UTF-8 argv with Unicode spaces, unrelated CWD, 3169-byte exact stdout SHA256 391a377e395a0a2ee1db5a6ef57ca27daa3b473f9943a09bb9e9324ebced2286 shared all four jobs. Exit2/empty stdout for stale, links, traversal, relative, ADS. 22 original fixture file hashes compare equal across hosts and unchanged after each process. D: actual Windows, no E: physical test. No production Web launcher/Job Object, Graph V3, private DACL/publication, physical device, Live/8h or full release."
+    },
+    {
+      "id": "hosted-native-draft-process-ubuntu-24.04-releasesafe-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "3f9eb46332fe07185035e09a788be41f914caac2",
+      "environment": "GitHub Actions ubuntu-24.04 x64 Zig 0.16.0 ReleaseSafe",
+      "entry": "run 51606945385 job 159509329908: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, 1 original conditional skips; 72/72 build steps, 8 separate native preview process invocations (2 positive, 6 negative) in addition to Zig count. Fresh install prefix, shell=false wide/UTF-8 argv with Unicode spaces, unrelated CWD, 3169-byte exact stdout SHA256 391a377e395a0a2ee1db5a6ef57ca27daa3b473f9943a09bb9e9324ebced2286 shared all four jobs. Exit2/empty stdout for stale, links, traversal, relative, ADS. 22 original fixture file hashes compare equal across hosts and unchanged after each process. D: actual Windows, no E: physical test. No production Web launcher/Job Object, Graph V3, private DACL/publication, physical device, Live/8h or full release."
+    },
+    {
+      "id": "hosted-native-draft-process-windows-2022-debug-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "3f9eb46332fe07185035e09a788be41f914caac2",
+      "environment": "GitHub Actions windows-2022 x64 Zig 0.16.0 Debug",
+      "entry": "run 51606945385 job 159509329748: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, 2 original conditional skips; 72/72 build steps, 8 separate native preview process invocations (2 positive, 6 negative) in addition to Zig count. Fresh install prefix, shell=false wide/UTF-8 argv with Unicode spaces, unrelated CWD, 3169-byte exact stdout SHA256 391a377e395a0a2ee1db5a6ef57ca27daa3b473f9943a09bb9e9324ebced2286 shared all four jobs. Exit2/empty stdout for stale, links, traversal, relative, ADS. 22 original fixture file hashes compare equal across hosts and unchanged after each process. D: actual Windows, no E: physical test. No production Web launcher/Job Object, Graph V3, private DACL/publication, physical device, Live/8h or full release."
+    },
+    {
+      "id": "hosted-native-draft-process-windows-2022-releasesafe-20261224",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "3f9eb46332fe07185035e09a788be41f914caac2",
+      "environment": "GitHub Actions windows-2022 x64 Zig 0.16.0 ReleaseSafe",
+      "entry": "run 51606945385 job 159509330162: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, 2 original conditional skips; 72/72 build steps, 8 separate native preview process invocations (2 positive, 6 negative) in addition to Zig count. Fresh install prefix, shell=false wide/UTF-8 argv with Unicode spaces, unrelated CWD, 3169-byte exact stdout SHA256 391a377e395a0a2ee1db5a6ef57ca27daa3b473f9943a09bb9e9324ebced2286 shared all four jobs. Exit2/empty stdout for stale, links, traversal, relative, ADS. 22 original fixture file hashes compare equal across hosts and unchanged after each process. D: actual Windows, no E: physical test. No production Web launcher/Job Object, Graph V3, private DACL/publication, physical device, Live/8h or full release."
+    },
+    {
+      "id": "hosted-web-draft-process-20261224",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "3f9eb46332fe07185035e09a788be41f914caac2",
+      "environment": "GitHub Actions ubuntu-24.04 Node 24.24.0",
+      "entry": "run 51606945385 job 159509329210: scripts/run_sme_baseline.py --lane web",
       "result": "PASS",
       "passed": 2110,
       "total": 2110,
