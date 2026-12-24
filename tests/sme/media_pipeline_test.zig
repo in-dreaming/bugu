@@ -264,6 +264,13 @@ test "directory resolver reads actual scoped file and rejects traversal absolute
     for ([_][]const u8{ "../stem.wav", "/tmp/stem.wav", "C:/stem.wav", "a/../stem.wav", "a\\stem.wav" }) |path| try std.testing.expectError(error.UnsafeSourcePath, reader.read(reader.context, a, .{ .sound = 0, .path = path }, f.mono.len));
     try tmp.dir.symLink(io, "stem.wav", "link.wav", .{});
     try std.testing.expectError(error.SourceReadFailed, reader.read(reader.context, a, .{ .sound = 0, .path = "link.wav" }, f.mono.len));
+    try tmp.dir.createDir(io, "real-dir", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "real-dir/stem.wav", .data = f.mono });
+    const nested = try reader.read(reader.context, a, .{ .sound = 0, .path = "real-dir/stem.wav" }, f.mono.len);
+    defer a.free(nested);
+    try std.testing.expectEqualSlices(u8, f.mono, nested);
+    try tmp.dir.symLink(io, "real-dir", "linked-dir", .{ .is_directory = true });
+    try std.testing.expectError(error.SourceReadFailed, reader.read(reader.context, a, .{ .sound = 0, .path = "linked-dir/stem.wav" }, f.mono.len));
 }
 test "resident source Opus retains post-encoding quality and original-byte provenance" {
     var ast = try project(16 * 1024 * 1024, .resident, false, false, 1);

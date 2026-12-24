@@ -29,7 +29,7 @@ LANES = {
               "sme-runtime-optional-layer-owner-check"],
     "stream": ["sme-stream-test"],
     "author": ["sme-author-preview-config-test", "sme-author-preview-v1-test",
-               "sme-scene-author-cli-build"],
+               "sme-scene-author-cli-build", "sme-web-draft-check", "sme-web-draft-preview-build"],
     "media": ["sme-native-file-compat-test", "sme-media-pipeline-test"],
 }
 

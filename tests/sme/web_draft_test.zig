@@ -2,6 +2,7 @@
 //! does not run validate/save. Synthetic histories test readable-input admission,
 //! not actual past compilation, publication, or runtime qualification.
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("sme-author-edit-scene");
 const web = @import("sme-author-web-draft");
 const create = @import("sme-author-create-scene");
@@ -274,13 +275,24 @@ test "web draft eighth generation still checks complete actual history" {
 }
 
 test "web draft arguments require bounded canonical absolute paths and unique flags" {
-    const args = try web.parseArguments(&.{ "--plan", "/tmp/plan.json", "--project", "/tmp/project" });
-    try std.testing.expectEqualStrings("/tmp/project", args.project_path);
-    for ([_][]const u8{ "relative", "/tmp/../project", "/tmp//project", "/tmp/project/", "/tmp/./project", "/tmp\\project", "/tmp/con" }) |path| {
+    const root = if (builtin.os.tag == .windows) "E:/tmp/" else "/tmp/";
+    const args = try web.parseArguments(&.{ "--plan", root ++ "plan.json", "--project", root ++ "project" });
+    try std.testing.expectEqualStrings(root ++ "project", args.project_path);
+    for ([_][]const u8{ "relative", root ++ "../project", root ++ "/project", root ++ "project/", root ++ "./project", root ++ "con", root ++ "plan.json:secret", root ++ "trailing. ", "E:relative", "\\\\server\\share", "\\\\?\\E:\\tmp", "\\\\.\\E:\\tmp" }) |path| {
         if (web.validateAbsolutePath(path)) |_| return error.UnsafePathAccepted else |_| {}
     }
-    try std.testing.expectError(error.InvalidArguments, web.parseArguments(&.{ "--project", "/tmp/p", "--project", "/tmp/q" }));
-    try std.testing.expectError(error.InvalidArguments, web.parseArguments(&.{ "--project", "/tmp/p", "--plan", "/tmp/p.json", "extra" }));
+    if (builtin.os.tag == .windows) {
+        try web.validateAbsolutePath("E:\\tmp\\中文 space\\plan.json");
+        try web.validateAbsolutePath("e:/tmp/中文 space/plan.json");
+        for ([_][]const u8{ "/tmp/project", "\\tmp\\project", "E:\\", "E:\\tmp\\..\\project", "E://tmp/project", "E:\\tmp\\NUL.txt" }) |path| {
+            if (web.validateAbsolutePath(path)) |_| return error.UnsafePathAccepted else |_| {}
+        }
+    } else {
+        try std.testing.expectError(error.InvalidProjectPath, web.validateAbsolutePath("/tmp\\project"));
+        try std.testing.expectError(error.AbsolutePathRequired, web.validateAbsolutePath("E:/tmp/project"));
+    }
+    try std.testing.expectError(error.InvalidArguments, web.parseArguments(&.{ "--project", root ++ "p", "--project", root ++ "q" }));
+    try std.testing.expectError(error.InvalidArguments, web.parseArguments(&.{ "--project", root ++ "p", "--plan", root ++ "p.json", "extra" }));
     const oversized: [web.max_path_bytes + 1]u8 = @splat('x');
     try std.testing.expectError(error.AbsolutePathRequired, web.validateAbsolutePath(&oversized));
 }
@@ -299,12 +311,17 @@ test "web draft allocator budget rejects without retaining application memory" {
 test "web draft absolute executable adapter releases allocations before usable JSON" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    var fixture = try Fixture.init(tmp.dir);
+    try tmp.dir.createDir(io, "中文 project space", .default_dir);
+    const project_dir = try tmp.dir.openDir(io, "中文 project space", .{});
+    defer project_dir.close(io);
+    var fixture = try Fixture.init(project_dir);
     defer fixture.deinit();
-    try tmp.dir.writeFile(io, .{ .sub_path = "plan.json", .data = try fixture.plan(swap ++ "," ++ save2) });
+    try tmp.dir.writeFile(io, .{ .sub_path = "编辑 plan.json", .data = try fixture.plan(swap ++ "," ++ save2) });
     var path_storage: [web.max_path_bytes]u8 = undefined;
-    const root = path_storage[0..try tmp.dir.realPath(io, &path_storage)];
-    const plan_path = try std.fmt.allocPrint(a, "{s}/plan.json", .{root});
+    const root = path_storage[0..try project_dir.realPath(io, &path_storage)];
+    var parent_storage: [web.max_path_bytes]u8 = undefined;
+    const parent = parent_storage[0..try tmp.dir.realPath(io, &parent_storage)];
+    const plan_path = try std.fmt.allocPrint(a, "{s}/编辑 plan.json", .{parent});
     defer a.free(plan_path);
     var budget: web.BudgetAllocator = .{ .child = a };
     var output_storage: [web.max_output_bytes]u8 = undefined;
@@ -319,7 +336,7 @@ test "web draft absolute executable adapter releases allocations before usable J
     try std.testing.expectEqualStrings("sound-10-motif", json.value.object.get("scenes").?.array.items[0].object.get("layers").?.array.items[0].object.get("sound_id").?.string);
     try fixture.unchanged();
     // Failed replay does not produce bytes that a bridge could commit.
-    try tmp.dir.writeFile(io, .{ .sub_path = "plan.json", .data = try fixture.plan(swap ++ "," ++ save1) });
+    try tmp.dir.writeFile(io, .{ .sub_path = "编辑 plan.json", .data = try fixture.plan(swap ++ "," ++ save1) });
     output = std.Io.Writer.fixed(&output_storage);
     try std.testing.expectError(error.StaleRevision, web.execute(budget.allocator(), io, &.{ "--project", root, "--plan", plan_path }, &output, &failure));
     try std.testing.expectEqual(@as(usize, 0), output.buffered().len);
@@ -343,6 +360,10 @@ test "web draft adapter refuses symlink project and plan leaf" {
     defer a.free(linked_plan);
     const linked_project = try std.fmt.allocPrint(a, "{s}/linked-project", .{root});
     defer a.free(linked_project);
+    if (web.openAbsoluteDirectory(io, linked_project)) |dir| {
+        dir.close(io);
+        return error.SymlinkAccepted;
+    } else |_| {}
     var bytes: [web.max_output_bytes]u8 = undefined;
     var failure: core.Failure = .{};
     for ([_][4][]const u8{ .{ "--project", root, "--plan", linked_plan }, .{ "--project", linked_project, "--plan", plan_path } }) |args| {

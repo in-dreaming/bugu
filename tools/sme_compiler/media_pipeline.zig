@@ -37,6 +37,16 @@ pub const DirectoryResolver = struct {
         var component = parts.next().?;
         while (parts.next()) |next| {
             const child = current.openDir(self.io, component, .{ .follow_symlinks = false }) catch return error.SourceReadFailed;
+            // A Windows directory reparse handle is not a regular directory.
+            // Check the acquired handle, never a racy pre-open path stat.
+            const child_stat = child.stat(self.io) catch {
+                child.close(self.io);
+                return error.SourceReadFailed;
+            };
+            if (child_stat.kind != .directory) {
+                child.close(self.io);
+                return error.SourceReadFailed;
+            }
             if (close_current) current.close(self.io);
             current = child;
             close_current = true;

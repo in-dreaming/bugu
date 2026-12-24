@@ -1,6 +1,7 @@
 //! Read-only web projection of the genuine Workspace/Document edit path.
 //! This adapter owns no second TOML parser or mutable authoring model.
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("sme-author-edit-scene");
 const project = @import("sme-author-project");
 const reader = @import("sme-author-scene-bundle");
@@ -11,12 +12,40 @@ pub const max_path_bytes = 4096;
 pub const schema = "bugu.sme.web-draft/v1";
 pub const Arguments = struct { project_path: []const u8, plan_path: []const u8 };
 
-pub fn validateAbsolutePath(path: []const u8) !void {
-    if (path.len < 2 or path.len > max_path_bytes or path[0] != '/') return error.AbsolutePathRequired;
-    var parts = std.mem.splitScalar(u8, path[1..], '/');
-    while (parts.next()) |part| try project.validateComponent(part);
+// Only native drive-rooted paths on Windows: no drive-relative, rooted-relative,
+// UNC, device namespace, alternate streams, or dot/empty components. Accept
+// both native separators so CLI callers need not rewrite path.join output.
+fn separator(c: u8) bool {
+    return c == '/' or (builtin.os.tag == .windows and c == '\\');
 }
-
+fn rootLength(path: []const u8) !usize {
+    if (path.len == 0 or path.len > max_path_bytes) return error.AbsolutePathRequired;
+    if (builtin.os.tag == .windows) {
+        if (path.len < 3 or !std.ascii.isAlphabetic(path[0]) or path[1] != ':' or !separator(path[2])) return error.AbsolutePathRequired;
+        return 3;
+    }
+    if (path[0] != '/') return error.AbsolutePathRequired;
+    return 1;
+}
+pub fn validateAbsolutePath(path: []const u8) !void {
+    const root = try rootLength(path);
+    if (path.len == root) return error.AbsolutePathRequired;
+    var begin = root;
+    for (root..path.len) |i| {
+        if (separator(path[i])) {
+            try project.validateComponent(path[begin..i]);
+            begin = i + 1;
+        }
+    }
+    try project.validateComponent(path[begin..]);
+}
+fn splitAbsoluteFile(path: []const u8) !struct { parent: []const u8, leaf: []const u8 } {
+    try validateAbsolutePath(path);
+    const root = try rootLength(path);
+    var i = path.len;
+    while (i > root and !separator(path[i - 1])) i -= 1;
+    return .{ .parent = path[0..if (i == root) root else i - 1], .leaf = path[i..] };
+}
 pub fn parseArguments(args: []const []const u8) !Arguments {
     if (args.len != 4) return error.InvalidArguments;
     var project_path: ?[]const u8 = null;
@@ -37,15 +66,32 @@ pub fn parseArguments(args: []const []const u8) !Arguments {
 /// Walk and hold every actual directory; no symlink component or cwd-relative
 /// fallback is accepted. The caller owns the final capability.
 pub fn openAbsoluteDirectory(io: std.Io, path: []const u8) !std.Io.Dir {
-    if (!std.mem.eql(u8, path, "/")) try validateAbsolutePath(path);
-    var current = try std.Io.Dir.cwd().openDir(io, "/", .{ .follow_symlinks = false });
+    const root = try rootLength(path);
+    if (path.len != root) try validateAbsolutePath(path);
+    // Normalize the drive separator only, not user-controlled components.
+    const root_path = if (builtin.os.tag == .windows) &[_]u8{ path[0], ':', '\\' } else "/";
+    var current = try std.Io.Dir.cwd().openDir(io, root_path, .{ .follow_symlinks = false });
     errdefer current.close(io);
-    if (std.mem.eql(u8, path, "/")) return current;
-    var parts = std.mem.splitScalar(u8, path[1..], '/');
-    while (parts.next()) |part| {
-        const child = try current.openDir(io, part, .{ .follow_symlinks = false });
+    if ((try current.stat(io)).kind != .directory) return error.UnsafeProjectEntry;
+    var begin = root;
+    while (begin < path.len) {
+        var end = begin;
+        while (end < path.len and !separator(path[end])) end += 1;
+        const child = try current.openDir(io, path[begin..end], .{ .follow_symlinks = false });
+        // Windows OPEN_REPARSE_POINT can return a handle to the reparse
+        // directory itself. Inspect the acquired handle before descending;
+        // all symlinks/junctions/unknown reparse types must fail closed.
+        const stat = child.stat(io) catch |err| {
+            child.close(io);
+            return err;
+        };
+        if (stat.kind != .directory) {
+            child.close(io);
+            return error.UnsafeProjectEntry;
+        }
         current.close(io);
         current = child;
+        begin = end + 1;
     }
     return current;
 }
@@ -136,10 +182,10 @@ pub fn execute(a: std.mem.Allocator, io: std.Io, args: []const []const u8, outpu
     const parsed = try parseArguments(args);
     const original = try openAbsoluteDirectory(io, parsed.project_path);
     defer original.close(io);
-    const slash = std.mem.lastIndexOfScalar(u8, parsed.plan_path, '/').?;
-    const plan_parent = try openAbsoluteDirectory(io, if (slash == 0) "/" else parsed.plan_path[0..slash]);
+    const plan_path = try splitAbsoluteFile(parsed.plan_path);
+    const plan_parent = try openAbsoluteDirectory(io, plan_path.parent);
     defer plan_parent.close(io);
-    const plan_leaf = parsed.plan_path[slash + 1 ..];
+    const plan_leaf = plan_path.leaf;
     const plan = try reader.readFile(a, io, plan_parent, plan_leaf, core.max_plan_bytes);
     defer a.free(plan);
     var draft = try core.preview(a, io, original, plan, failure);
