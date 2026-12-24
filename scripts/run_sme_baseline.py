@@ -29,7 +29,8 @@ LANES = {
               "sme-runtime-optional-layer-owner-check"],
     "stream": ["sme-stream-test"],
     "author": ["sme-author-preview-config-test", "sme-author-preview-v1-test",
-               "sme-scene-author-cli-build", "sme-web-draft-check", "sme-web-draft-preview-build"],
+               "sme-scene-author-cli-build", "sme-web-draft-check", "sme-web-draft-preview-build",
+               "sme-web-draft-process-fixture-build"],
     "media": ["sme-native-file-compat-test", "sme-media-pipeline-test"],
 }
 
@@ -153,7 +154,20 @@ def main():
                            f"-j{args.jobs}", "--summary", "all",
                            "--cache-dir", env["ZIG_LOCAL_CACHE_DIR"],
                            "--global-cache-dir", env["ZIG_GLOBAL_CACHE_DIR"]]
-                ok = run(name, command) and ok
+                if name == "author":
+                    prefix = out / "author-native"
+                    # Install this exact build into an absent receipt directory.
+                    # Never execute a stale zig-out binary from an earlier run.
+                    command += ["--prefix", str(prefix)]
+                    built = run(name, command)
+                    ok = built and ok
+                    if built:
+                        ok = run("author-process", [sys.executable,
+                                 str(ROOT / "scripts/check_sme_web_draft_process.py"),
+                                 "--bin-dir", str(prefix / "bin"),
+                                 "--work-dir", str(out / "author-process-inputs")]) and ok
+                else:
+                    ok = run(name, command) and ok
         receipt["status"] = "passed" if ok else "failed"
     except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
         receipt["status"] = "failed"
