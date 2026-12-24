@@ -21,7 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zig", default="zig")
     parser.add_argument("--work-dir", type=Path, required=True)
-    parser.add_argument("--optimize", choices=("Debug", "ReleaseSafe"), required=True)
+    parser.add_argument("--optimize", choices=("O0", "O2"), required=True)
     args = parser.parse_args()
     if platform.system() != "Windows" or platform.machine().lower() not in ("amd64", "x86_64"):
         parser.error("native Windows x64 required")
@@ -32,7 +32,7 @@ def main():
     source = root / "tests/sme/windows/job_custody_probe.c"
     # Keep exact native binary identity and raw stdout/stderr, even on failure.
     cmd = [args.zig, "cc", "-target", "x86_64-windows-gnu", "-std=c11", "-municode",
-           "-Wall", "-Wextra", "-Werror", "-O0" if args.optimize == "Debug" else "-O2",
+           "-Wall", "-Wextra", "-Werror", "-O0" if args.optimize == "O0" else "-O2",
            str(source), "-o", str(out)]
     build = subprocess.run(cmd, capture_output=True, timeout=240, check=False)
     (work / "build.stdout.log").write_bytes(build.stdout)

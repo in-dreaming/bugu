@@ -22,7 +22,7 @@
 
 typedef struct { HANDLE process; DWORD pid; } Process;
 typedef struct { HANDLE process; DWORD pid; } Receipt;
-typedef struct { HANDLE mapping, ready, stop, owner_exit, worker_ready; Receipt *receipt; wchar_t base[100]; } Channel;
+typedef struct { HANDLE mapping, ready, stop, owner_exit, worker_ready, worker_done; Receipt *receipt; wchar_t base[100]; } Channel;
 static wchar_t self[32768];
 static void close_handle(HANDLE h) { CHECK(CloseHandle(h)); }
 static void wait_exit(Process p) { CHECK(WaitForSingleObject(p.process, WAIT_MS) == WAIT_OBJECT_0); }
@@ -50,10 +50,13 @@ static Channel channel_open(const wchar_t *base, BOOL create) {
     name(n, 128, base, L"worker-ready");
     if (create) { c.worker_ready = CreateEventW(NULL, TRUE, FALSE, n); CHECK(c.worker_ready && GetLastError() != ERROR_ALREADY_EXISTS); }
     else { c.worker_ready = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, n); CHECK(c.worker_ready); }
+    name(n, 128, base, L"worker-done");
+    if (create) { c.worker_done = CreateEventW(NULL, TRUE, FALSE, n); CHECK(c.worker_done && GetLastError() != ERROR_ALREADY_EXISTS); }
+    else { c.worker_done = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, n); CHECK(c.worker_done); }
     return c;
 }
 static Channel new_channel(unsigned i) { wchar_t base[100]; CHECK(swprintf(base, 100, L"Local\\BuguJobProbe-%lu-%llu-%u", (unsigned long)GetCurrentProcessId(), (unsigned long long)GetTickCount64(), i) > 0); return channel_open(base, TRUE); }
-static void channel_close(Channel c) { CHECK(UnmapViewOfFile(c.receipt)); close_handle(c.mapping); close_handle(c.ready); close_handle(c.stop); close_handle(c.owner_exit); close_handle(c.worker_ready); }
+static void channel_close(Channel c) { CHECK(UnmapViewOfFile(c.receipt)); close_handle(c.mapping); close_handle(c.ready); close_handle(c.stop); close_handle(c.owner_exit); close_handle(c.worker_ready); close_handle(c.worker_done); }
 static HANDLE new_job(void) {
     HANDLE job = CreateJobObjectW(NULL, NULL); CHECK(job);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = {0};
@@ -112,6 +115,21 @@ static Process received(Channel c) {
     CHECK(WaitForSingleObject(c.ready, WAIT_MS) == WAIT_OBJECT_0);
     Process p = {c.receipt->process, c.receipt->pid}; CHECK(p.process && p.pid && GetProcessId(p.process) == p.pid); alive(p); return p;
 }
+/* Windows does not specify a nonzero exit code for kill-on-last-job-close.
+ * Prove actual termination of a ready, living child before its 60s bound,
+ * with its cooperative stop and completion witnesses both unsignaled.
+ * Do not mistake exit code 0 for worker success in these cases. */
+static void interrupted(Channel c, Process p) {
+    wait_exit(p);
+    CHECK(WaitForSingleObject(c.stop, 0) == WAIT_TIMEOUT);
+    CHECK(WaitForSingleObject(c.worker_done, 0) == WAIT_TIMEOUT);
+    CHECK(exit_code(p) != STILL_ACTIVE);
+}
+static void completed(Channel c, Process p) {
+    wait_exit(p); CHECK(exit_code(p) == 0);
+    CHECK(WaitForSingleObject(c.stop, 0) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(c.worker_done, 0) == WAIT_OBJECT_0);
+}
 static void report(const char *scenario, Process a, DWORD code) { printf("PASS %s pid=%lu exit=%lu\n", scenario, (unsigned long)a.pid, (unsigned long)code); fflush(stdout); }
 
 static int worker(const wchar_t *role, const wchar_t *base, DWORD supervisor) {
@@ -119,7 +137,7 @@ static int worker(const wchar_t *role, const wchar_t *base, DWORD supervisor) {
     if (!wcscmp(role, L"wait")) {
         CHECK(SetEvent(c.worker_ready));
         if (WaitForSingleObject(c.stop, CHILD_LIMIT_MS) != WAIT_OBJECT_0) return 91;
-        channel_close(c); return 0;
+        CHECK(SetEvent(c.worker_done)); channel_close(c); return 0;
     }
     if (!wcscmp(role, L"tree")) {
         /* The descendant inherits this worker's job membership automatically. */
@@ -145,26 +163,26 @@ int wmain(int argc, wchar_t **argv) {
     DWORD supervisor = GetCurrentProcessId();
     Channel unrelated = new_channel(0); Process sibling = launch(NULL, L"wait", unrelated.base, 0); ready(unrelated, sibling);
     Channel c = new_channel(1); HANDLE job = new_job(); Process p = launch(job, L"wait", c.base, 0);
-    member(sibling, job, FALSE); ready(c, p); CHECK(SetEvent(c.stop)); wait_exit(p); CHECK(exit_code(p) == 0); empty_job(job); report("graceful", p, exit_code(p)); close_handle(p.process); close_handle(job); channel_close(c); alive(sibling);
+    member(sibling, job, FALSE); ready(c, p); CHECK(SetEvent(c.stop)); completed(c, p); empty_job(job); report("graceful", p, exit_code(p)); close_handle(p.process); close_handle(job); channel_close(c); alive(sibling);
 
     c = new_channel(2); job = new_job(); p = launch(job, L"wait", c.base, 0);
-    member(sibling, job, FALSE); ready(c, p); CHECK(WaitForSingleObject(p.process, 100) == WAIT_TIMEOUT); CHECK(TerminateJobObject(job, DEADLINE_CODE)); wait_exit(p); CHECK(exit_code(p) == DEADLINE_CODE); empty_job(job); report("deadline", p, exit_code(p)); close_handle(p.process); close_handle(job); channel_close(c); alive(sibling);
+    member(sibling, job, FALSE); ready(c, p); CHECK(WaitForSingleObject(p.process, 100) == WAIT_TIMEOUT); CHECK(TerminateJobObject(job, DEADLINE_CODE)); interrupted(c, p); CHECK(exit_code(p) == DEADLINE_CODE); empty_job(job); report("deadline", p, exit_code(p)); close_handle(p.process); close_handle(job); channel_close(c); alive(sibling);
 
     c = new_channel(3); job = new_job(); p = launch(job, L"wait", c.base, 0);
-    member(sibling, job, FALSE); ready(c, p); close_handle(job); wait_exit(p); CHECK(exit_code(p) != 0); report("last-handle-close", p, exit_code(p)); close_handle(p.process); channel_close(c); alive(sibling);
+    member(sibling, job, FALSE); ready(c, p); close_handle(job); interrupted(c, p); report("last-handle-close", p, exit_code(p)); close_handle(p.process); channel_close(c); alive(sibling);
 
     c = new_channel(4); job = new_job(); p = launch(job, L"tree", c.base, supervisor); Process grandchild = received(c);
-    member(grandchild, job, TRUE); member(sibling, job, FALSE); wait_exit(p); CHECK(exit_code(p) == 17); alive(grandchild); close_handle(job); wait_exit(grandchild); CHECK(exit_code(grandchild) != 0); report("worker-first-descendant", grandchild, exit_code(grandchild)); close_handle(p.process); close_handle(grandchild.process); channel_close(c); alive(sibling);
+    member(grandchild, job, TRUE); member(sibling, job, FALSE); wait_exit(p); CHECK(exit_code(p) == 17); alive(grandchild); close_handle(job); interrupted(c, grandchild); report("worker-first-descendant", grandchild, exit_code(grandchild)); close_handle(p.process); close_handle(grandchild.process); channel_close(c); alive(sibling);
 
     for (unsigned i = 0; i < 2; ++i) {
         c = new_channel(5+i); Process owner = launch(NULL, L"owner", c.base, supervisor); Process child = received(c);
         alive(owner); alive(child);
         if (i == 0) CHECK(SetEvent(c.owner_exit));
         else CHECK(TerminateProcess(owner.process, DEADLINE_CODE));
-        wait_exit(owner); CHECK(exit_code(owner) == (i ? DEADLINE_CODE : 23)); wait_exit(child); CHECK(exit_code(child) != 0);
+        wait_exit(owner); CHECK(exit_code(owner) == (i ? DEADLINE_CODE : 23)); interrupted(c, child);
         report(i ? "owner-abrupt-exit" : "owner-normal-exit", child, exit_code(child)); close_handle(owner.process); close_handle(child.process); channel_close(c); alive(sibling);
     }
-    CHECK(SetEvent(unrelated.stop)); wait_exit(sibling); CHECK(exit_code(sibling) == 0); report("unrelated-sibling-survived", sibling, exit_code(sibling)); close_handle(sibling.process); channel_close(unrelated);
+    CHECK(SetEvent(unrelated.stop)); completed(unrelated, sibling); report("unrelated-sibling-survived", sibling, exit_code(sibling)); close_handle(sibling.process); channel_close(unrelated);
     CHECK(GetProcessHandleCount(GetCurrentProcess(), &handles_after)); CHECK(handles_before == handles_after);
     printf("PASS handle-balance before=%lu after=%lu\n", (unsigned long)handles_before, (unsigned long)handles_after);
     return 0;
