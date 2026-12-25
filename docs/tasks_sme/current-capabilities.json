@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "f8e31d1d49857e2d2f98fba4508edbf4679fc3dd",
-  "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+  "source_commit": "3d2d998e6877ff9078265369346d51f0f402a890",
+  "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -156,8 +156,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_authoring/core/graph_project_v3.zig",
       "entry": "sme-authored-scene-author-v1-check",
-      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑；普通 Graph V3 真正 Linux 保存作者项目 gen1/rev2，在 Windows/Linux 实际 read/apply/preview/undo 50/50 进程，原 Graph Linux suite40/40；实际 Windows native pinned supervisor + Node transport 读取/stale/重试，真实 Graph 正例与既有 bytes 一致；独立 Windows 私有 filesystem payload/文件 DACL owner 同卷 no-clobber 28/28；实际 Zig prepared-tree writer 4 个 Windows jobs 合计24 terminal 场景、每次27文件/7目录全树校验，发布树实际 Graph read/undo 4/4",
-      "next_gate": "将真实 State.publish/Graph 编辑保存的 compile、原项目检查、语义 replay 接入此 writer；private parent/ancestor separation、未知终态诊断、一般项目和其他 roles、bank/export"
+      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑；普通 Graph V3 真正 Linux 保存作者项目 gen1/rev2，在 Windows/Linux 实际 read/apply/preview/undo 50/50 进程，原 Graph Linux suite40/40；实际 Windows native pinned supervisor + Node transport 读取/stale/重试，真实 Graph 正例与既有 bytes 一致；独立 Windows 私有 filesystem payload/文件 DACL owner 同卷 no-clobber 28/28；实际 Zig prepared-tree writer 4 个 Windows jobs 合计24 terminal 场景、每次27文件/7目录全树校验，发布树实际 Graph read/undo 4/4；显式普通 Windows Graph provision/init/save/undo-save 真实 CLI 40/40，compiled source + authority/journal + staged/final semantic replay；held local NTFS 祖先和源 identity、私有 DACL、no-clobber、UNKNOWN；Linux 原 Graph40/40 及真实 init/save/read 对历史 fixture 字节一致",
+      "next_gate": "普通 Windows Build/Bank bundle 安全发布和独立运行，其他 authored roles，production runner/server、一般项目跨平台验证、完整 release"
     },
     {
       "id": "TASK-018",
@@ -165,8 +165,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_web_editor/package.json",
       "entry": null,
-      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，Windows 写入明确拒绝；独立真实 Windows Job Object probe 七场景两轮两配置28/28，显式句柄及稳态 OS 句柄计数通过（非生产 launcher）；Win 原生 supervisor + Node standalone transport 实际22个 gate，控制断连、取消、终态丢失及业务拒绝区分；未启用 server；Windows private filesystem primitive 独立真实同卷保存身份/权限/无覆盖 proof 28/28，未开启写入或 server；Windows 实际 Zig writer 整树发布及 Unknown 保留已实跑，尚未接入生产 Graph save/server",
-      "next_gate": "真实 Graph State.publish/私有 workspace admission 与 production runner/server，Windows Web、Live、通用编排、浏览器输入"
+      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，未显式 opt-in 的 Windows Graph 写入仍拒绝；独立真实 Windows Job Object probe 七场景两轮两配置28/28，显式句柄及稳态 OS 句柄计数通过（非生产 launcher）；Win 原生 supervisor + Node standalone transport 实际22个 gate，控制断连、取消、终态丢失及业务拒绝区分；未启用 server；Windows private filesystem primitive 独立真实同卷保存身份/权限/无覆盖 proof 28/28，未开启写入或 server；Windows 实际 Zig writer 整树发布及 Unknown 保留已实跑，尚未接入 production Web server；现在显式普通 Graph init/save 已实际接入；实际普通 Graph private writer 40/40，Windows Build 和其他 roles 仍拒绝",
+      "next_gate": "实际普通 Windows Build/Bank bundle 与完整 private workspace custody，再接 production runner/server，Windows Web、Live、通用编排、浏览器输入"
     },
     {
       "id": "TASK-019",
@@ -1891,6 +1891,178 @@
       "passed": 218,
       "total": 218,
       "limit": "220 registered with original skips,75/75 build steps; Windows actual writer read/undo and supervisor separately."
+    },
+    {
+      "id": "windows-ordinary-graph-save-159853758084",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Windows Server 2022 local NTFS x64 Zig 0.16.0 ReleaseSafe",
+      "entry": "run 51710648564 job 159853758084: scripts/run_sme_baseline.py --lane windows-graph-save",
+      "result": "PASS",
+      "passed": 20,
+      "total": 20,
+      "limit": "Actual private root provision/init/save/undo-save and native read, source and plan unchanged, exact prior Linux 27 files/7 dirs, cross-config receipt bytes, no-clobber, reserve/pre-rename/actual post-rename unknown, ordinary parent/inside source/real links/alias and production fault flag denial. Only explicit ordinary profile; no Build/other roles/production Web/hostile same-user/crash durability."
+    },
+    {
+      "id": "windows-ordinary-graph-save-159853758128",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Windows Server 2022 local NTFS x64 Zig 0.16.0 Debug",
+      "entry": "run 51710648564 job 159853758128: scripts/run_sme_baseline.py --lane windows-graph-save",
+      "result": "PASS",
+      "passed": 20,
+      "total": 20,
+      "limit": "Actual private root provision/init/save/undo-save and native read, source and plan unchanged, exact prior Linux 27 files/7 dirs, cross-config receipt bytes, no-clobber, reserve/pre-rename/actual post-rename unknown, ordinary parent/inside source/real links/alias and production fault flag denial. Only explicit ordinary profile; no Build/other roles/production Web/hostile same-user/crash durability."
+    },
+    {
+      "id": "linux-graph-shared-save-regression-20261225",
+      "task_ids": [
+        "TASK-017"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "Cloud Linux x86_64 Zig 0.16.0 Debug",
+      "entry": "zig build sme-graph-project-v3-check",
+      "result": "PASS",
+      "passed": 40,
+      "total": 40,
+      "limit": "Original Graph suite 8/8 steps exit0, 40/40; expected allocation sweep warning and log retained; no Windows or v1 qualification from this named gate."
+    },
+    {
+      "id": "linux-graph-actual-reference-20261225",
+      "task_ids": [
+        "TASK-017"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "Cloud Linux x86_64 Zig 0.16.0 Debug",
+      "entry": "native Graph CLI actual raw→init/read/save/read",
+      "result": "PASS",
+      "passed": 4,
+      "total": 4,
+      "limit": "Exact prior Linux compact saved fixture 27 files/7 dirs; actual stdout 4 results match Windows two configurations and pinned historical receipt; compile performed."
+    },
+    {
+      "id": "ordinary-graph-save-regression-159853758233",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Linux ReleaseSafe x64 Zig 0.16.0",
+      "entry": "run 51710648564 job 159853758233: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered original conditional skips,75/75 steps, prior actual Graph/Draft and Windows supervisor/chain writer separately."
+    },
+    {
+      "id": "ordinary-graph-save-regression-159853758257",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Linux Debug x64 Zig 0.16.0",
+      "entry": "run 51710648564 job 159853758257: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered original conditional skips,75/75 steps, prior actual Graph/Draft and Windows supervisor/chain writer separately."
+    },
+    {
+      "id": "ordinary-graph-save-regression-159853758235",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Windows Debug x64 Zig 0.16.0",
+      "entry": "run 51710648564 job 159853758235: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered original conditional skips,75/75 steps, prior actual Graph/Draft and Windows supervisor/chain writer separately."
+    },
+    {
+      "id": "ordinary-graph-save-regression-159853758267",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Windows ReleaseSafe x64 Zig 0.16.0",
+      "entry": "run 51710648564 job 159853758267: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered original conditional skips,75/75 steps, prior actual Graph/Draft and Windows supervisor/chain writer separately."
+    },
+    {
+      "id": "windows-held-ancestor-writer-159853757687",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Windows Server 2022 ReleaseSafe",
+      "entry": "run 51710648564 job 159853757687: scripts/check_sme_windows_private_writer.py",
+      "result": "PASS",
+      "passed": 6,
+      "total": 6,
+      "limit": "Actual native path chain acquired from real fixed NTFS volume root, relative held ordinary ancestors and private root provisioning integrated into previous writer acceptance; independent original private FS/custody gates passed. No SUBST/cross-volume/hostile same-user proof."
+    },
+    {
+      "id": "windows-held-ancestor-writer-159853758002",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Windows Server 2022 Debug",
+      "entry": "run 51710648564 job 159853758002: scripts/check_sme_windows_private_writer.py",
+      "result": "PASS",
+      "passed": 6,
+      "total": 6,
+      "limit": "Actual native path chain acquired from real fixed NTFS volume root, relative held ordinary ancestors and private root provisioning integrated into previous writer acceptance; independent original private FS/custody gates passed. No SUBST/cross-volume/hostile same-user proof."
+    },
+    {
+      "id": "ordinary-graph-save-web-regression-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+      "environment": "GitHub Actions Ubuntu 24.04 Node 24.24.0",
+      "entry": "run 51710648564 job 159853758282 Web Linux",
+      "result": "PASS",
+      "passed": 2114,
+      "total": 2114,
+      "limit": "Linux Web only; Windows Web remains disabled."
     }
   ]
 }

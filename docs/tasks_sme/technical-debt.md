@@ -68,3 +68,7 @@
 ### 2026-12-25 Web 试听 harness 同步
 - 晋级 docs-only repeat 51699648139 Web 2112/2113，其余6项绿；受控 digest hold 重现原六个 timer barrier 假设错误。改测试等待实际 verification retirement；focused10/10，完整 hosted [51703842640](https://github.com/in-dreaming/bugu/actions/runs/51703842640) 7/7、Web2114/2114（source f8e31d1），无 production source 修改。
 - Local full 2108/2114，六个 HTTP synthetic mock terminal timeout，与此次改动文件无关，隔离整个 HTTP46/46。保留负载/超时技术债，不声称已定位根因。继续实际 Graph State.publish，Windows Web/Live/device/8h/full release 仍 open。
+
+### 2026-12-25 真实 Windows 普通 Graph Init/Save
+- 真实 opt-in native CLI Init/edit/Save/Undo-save、实际 PE 40/40，retained source/authority/journal 逐级私有持有，Windows 与 Linux 真正保存 fixture 27 files/7 dirs 一致；实际 distinct collision/pre-rename/rename 后 UNKNOWN 及源/plan/路径/真实 reparse/hardlink 负例均过。原 Linux Graph40/40，完整 [CI 51710648564](https://github.com/in-dreaming/bugu/actions/runs/51710648564) 9/9、Web2114/2114；source 3d2d998。
+- 仅 explicit ordinary `provision-private-root`/`init/save`，Build/其他 authored roles/unopted Windows write 仍拒绝。待实际 Bank bundle Build 安全发布、独立 host 运行、production Web workspace+process terminal+registration 和 Live，shipping runtime/设备/8h/full release。Provision collision 保守 UNKNOWN；非 hostile same-user/cross-volume/crash durability。
