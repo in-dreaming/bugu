@@ -10,6 +10,7 @@ typedef struct {
     HANDLE handles[BUGU_CHAIN_MAX];
     BuguPrivateIdentity ids[BUGU_CHAIN_MAX];
     size_t count;
+    wchar_t last_leaf[256];
 } BuguWorkspaceChain;
 BOOL bugu_workspace_chain(BuguWorkspaceChain *chain, const wchar_t *path);
 BOOL bugu_workspace_parent(BuguWorkspaceChain *chain, const wchar_t *path, wchar_t leaf[256]);

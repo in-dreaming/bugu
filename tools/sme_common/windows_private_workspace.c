@@ -39,7 +39,7 @@ BOOL bugu_workspace_chain(BuguWorkspaceChain *chain,const wchar_t *path) {
         if(end==start||end-start>255)goto fail;
         wchar_t leaf[256];wmemcpy(leaf,path+start,end-start);leaf[end-start]=0;
         if(!append(chain,bugu_private_open_ordinary_child(bugu_workspace_leaf(chain),leaf)))goto fail;
-        if(end==n)return TRUE;
+        if(end==n){wcscpy(chain->last_leaf,leaf);return TRUE;}
         start=end+1;
     }
 fail:
@@ -147,9 +147,15 @@ BuguWorkspaceScan bugu_workspace_scan(const BuguPrivatePolicy *policy,const Bugu
     if(info)*info=(BuguWorkspaceScanInfo){"root_check",0,0,0,0};
     if(!bugu_workspace_check(root)||!bugu_private_inspect(policy,bugu_workspace_leaf(root),TRUE,NULL)){if(info)info->error=GetLastError();return BUGU_SCAN_UNSAFE;}
     for(unsigned attempt=0;attempt<3;++attempt){
-        HANDLE h=ReOpenFile(bugu_workspace_leaf(root),FILE_LIST_DIRECTORY|FILE_TRAVERSE|FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE,
-           FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT);
-        if(h==INVALID_HANDLE_VALUE){if(info)*info=(BuguWorkspaceScanInfo){"root_reopen",GetLastError(),0,0,0};return BUGU_SCAN_UNSAFE;}
+        // ReOpenFile on the minimally privileged directory returns
+        // ERROR_ACCESS_DENIED on real NTFS (both CI modes). Acquire a
+        // separate list/read handle relative to the held actual parent,
+        // then compare its ID and private policy. Do not widen the held
+        // ancestor, allow delete sharing on it, or fall back to an absolute
+        // path reopening.
+        if(root->count<2){if(info)*info=(BuguWorkspaceScanInfo){"root_parent",0,0,0,0};return BUGU_SCAN_UNSAFE;}
+        HANDLE h=bugu_private_open_monitor_child(root->handles[root->count-2],root->last_leaf,TRUE);
+        if(h==INVALID_HANDLE_VALUE){if(info)*info=(BuguWorkspaceScanInfo){"root_relative_open",GetLastError(),0,0,0};return BUGU_SCAN_UNSAFE;}
         BuguPrivateIdentity id;
         BuguWorkspaceScan result=BUGU_SCAN_UNSAFE;
         if(bugu_private_inspect(policy,h,TRUE,&id)&&bugu_private_same_id(&id,&root->ids[root->count-1])){
