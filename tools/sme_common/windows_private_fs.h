@@ -28,6 +28,8 @@ HANDLE bugu_private_open_ordinary_child(HANDLE parent, const wchar_t *leaf);
 HANDLE bugu_private_open_ordinary_file(HANDLE parent, const wchar_t *leaf);
 /* Read-only acquired regular single-link file, denies write/delete sharing. */
 HANDLE bugu_private_open_held_read(HANDLE parent, const wchar_t *leaf);
+/* Monitor only: read attributes/list without blocking a trusted rename. */
+HANDLE bugu_private_open_monitor_child(HANDLE parent, const wchar_t *leaf, BOOL directory);
 /* Atomic fresh create with an explicit protected current-user-only owner/DACL.
  * Caller establishes trusted parent custody; no chmod or name-based reopen. */
 /* Bootstrap takes caller-trusted acquired ordinary parent; all subsequent

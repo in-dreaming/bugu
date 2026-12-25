@@ -26,6 +26,15 @@ int wmain(int argc,wchar_t **argv){
         DWORD pid=(DWORD)wcstoul(argv[2],NULL,10);HANDLE p=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);CHECK(p&&GetProcessId(p)==pid);
         CHECK(WaitForSingleObject(p,0)==WAIT_TIMEOUT);puts("watch-ready");fflush(stdout);CHECK(WaitForSingleObject(p,15000)==WAIT_OBJECT_0);DWORD code;CHECK(GetExitCodeProcess(p,&code));printf("watch-exit=%lu\n",(unsigned long)code);fflush(stdout);CHECK(CloseHandle(p));return 0;
     }
+    if(!wcscmp(argv[1],L"env")){
+        wchar_t secret[256],temp[4096],cwd[4096];
+        DWORD secret_len=GetEnvironmentVariableW(L"BUGU_PRIVATE_ENV_WITNESS",secret,256);
+        DWORD temp_len=GetEnvironmentVariableW(L"TEMP",temp,4096);
+        DWORD cwd_len=GetCurrentDirectoryW(4096,cwd);
+        BOOL good=secret_len==0&&temp_len>0&&temp_len<4096&&cwd_len>0&&cwd_len<4096&&!_wcsicmp(temp,cwd);
+        printf("{\"secretAbsent\":%s,\"tempIsCwd\":%s}\n",secret_len==0?"true":"false",good?"true":"false");
+        return good?0:91;
+    }
     if(!wcscmp(argv[1],L"tree")){
         SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE};HANDLE ready=CreateEventW(&sa,TRUE,FALSE,NULL);CHECK(ready);
         wchar_t self[32768],cmd[32768];DWORD len=GetModuleFileNameW(NULL,self,32768);CHECK(len&&len<32768);CHECK(swprintf(cmd,32768,L"\"%ls\" hang %llu",self,(unsigned long long)(uintptr_t)ready)>0);

@@ -127,6 +127,18 @@ static HANDLE open_ordinary_child(HANDLE parent,const wchar_t *leaf,BOOL directo
 HANDLE bugu_private_open_ordinary_child(HANDLE parent,const wchar_t *leaf){return open_ordinary_child(parent,leaf,TRUE,FALSE);}
 HANDLE bugu_private_open_ordinary_file(HANDLE parent,const wchar_t *leaf){return open_ordinary_child(parent,leaf,FALSE,FALSE);}
 HANDLE bugu_private_open_held_read(HANDLE parent,const wchar_t *leaf){return open_ordinary_child(parent,leaf,FALSE,TRUE);}
+HANDLE bugu_private_open_monitor_child(HANDLE parent,const wchar_t *leaf,BOOL directory) {
+    if(!bugu_private_component(leaf)||!bugu_private_ordinary(parent,TRUE,NULL)){SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}
+    UNICODE_STRING name;name.Buffer=(PWSTR)leaf;name.Length=(USHORT)(wcslen(leaf)*sizeof(wchar_t));name.MaximumLength=name.Length;
+    OBJECT_ATTRIBUTES oa={.Length=sizeof(oa),.RootDirectory=parent,.ObjectName=&name,.Attributes=OBJ_CASE_INSENSITIVE,.SecurityDescriptor=NULL,.SecurityQualityOfService=NULL};
+    IO_STATUS_BLOCK io={0};HANDLE h=NULL;
+    ACCESS_MASK access=FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE|(directory?(FILE_TRAVERSE|FILE_LIST_DIRECTORY):0);
+    NTSTATUS status=NtCreateFile(&h,access,&oa,&io,NULL,FILE_ATTRIBUTE_NORMAL,
+       FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,FILE_OPEN,FILE_OPEN_REPARSE_POINT|FILE_SYNCHRONOUS_IO_NONALERT,NULL,0);
+    if(status<0){SetLastError(RtlNtStatusToDosError(status));return INVALID_HANDLE_VALUE;}
+    if(!bugu_private_ordinary(h,directory,NULL)){CloseHandle(h);SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}
+    return h;
+}
 static HANDLE private_create_unchecked_parent(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory,BOOL movable) {
     HANDLE h=relative(parent,leaf,TRUE,directory,movable,(PSECURITY_DESCRIPTOR)&p->descriptor);
     if(h!=INVALID_HANDLE_VALUE&&!bugu_private_inspect(p,h,directory,NULL)){CloseHandle(h);SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}return h;

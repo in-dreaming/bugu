@@ -5,14 +5,20 @@ import path from 'node:path';
 import type { ExecutablePin } from './contracts.ts';
 import { LIMITS } from './contracts.ts';
 import { ApiError, assert, readBounded, sha256, scanTree, writeFresh } from './safety.ts';
-export interface RunControl { cancelRequested: boolean; terminate?: (reason: string) => void; logBytes: number; custodyUnknown?: boolean }
+import { runWindowsChild, type WindowsRunnerContext } from './windows_runner.ts';
+export interface RunControl { cancelRequested: boolean; terminate?: (reason: string) => void; logBytes: number; custodyUnknown?: boolean; publicationUnknown?: boolean }
 export interface RunResult { stdout: string; stderr: string }
 export async function verifyExecutable(pin: ExecutablePin): Promise<void> {
   const bytes=await readBounded(pin.path,128*1024*1024); assert(sha256(bytes)===pin.sha256,'executable_changed','A registered executable no longer matches its launch pin.',409);
   assert(bytes.subarray(0,4).equals(Buffer.from([0x7f,0x45,0x4c,0x46])),'invalid_executable','Only explicitly pinned Linux ELF executables are supported.');await fs.access(pin.path,constants.X_OK);
 }
 /** Fixed argv assembled by callers only. No shell, network tools, or browser paths. */
-export async function runChild(pin: ExecutablePin, argv: readonly string[], dir: string, label: string, timeout: number, control: RunControl, workRoot: string): Promise<RunResult> {
+export async function runChild(pin: ExecutablePin, argv: readonly string[], dir: string, label: string, timeout: number, control: RunControl, workRoot: string, windowsContext?:WindowsRunnerContext): Promise<RunResult> {
+  if(process.platform==='win32'){
+    assert(windowsContext,'unsupported_platform','An explicitly admitted private Windows runner context is required.');
+    return runWindowsChild(windowsContext,pin,argv,dir,label,timeout,control,workRoot);
+  }
+  assert(process.platform==='linux'&&!windowsContext,'unsupported_platform','Linux process groups or admitted Windows custody required.');
   await verifyExecutable(pin); if(control.cancelRequested) throw new ApiError(409,'cancelled','Operation was cancelled.');
   const stdoutFile=path.join(dir,`${label}.stdout.log`),stderrFile=path.join(dir,`${label}.stderr.log`);await writeFresh(stdoutFile,'');await writeFresh(stderrFile,'');
   const stdoutHandle=await fs.open(stdoutFile,'a'),stderrHandle=await fs.open(stderrFile,'a');

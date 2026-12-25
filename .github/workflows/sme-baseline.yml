@@ -79,7 +79,11 @@ jobs:
           $zigPath = python scripts/install_sme_zig.py "${{ runner.temp }}/sme-zig"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Split-Path -Parent $zigPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Actual ordinary Graph edit-save-build and native host failure closure
+      - name: Pinned Node for actual private Windows runner
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.24.0"
+      - name: Actual ordinary Graph edit-save-build, host and private production runner
         run: python scripts/run_sme_baseline.py --lane windows-graph-save --optimize ${{ matrix.optimize }} --receipt-dir "${{ runner.temp }}/sme-graph-save"
       - name: Preserve logs and result (including failures)
         if: always()
@@ -91,6 +95,7 @@ jobs:
             ${{ runner.temp }}/sme-graph-save/result.json
             ${{ runner.temp }}/sme-graph-save/windows-graph-save-inputs/result.json
             ${{ runner.temp }}/sme-graph-save/windows-graph-host-inputs/result.json
+            ${{ runner.temp }}/sme-graph-save/windows-private-runner-inputs/actual cases/result.json
           if-no-files-found: warn
   # Independent native executable + PCM oracle for exactly the ordinary
   # author Build fixture (no device or Windows-host qualification).

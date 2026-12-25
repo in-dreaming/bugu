@@ -186,6 +186,19 @@ def main():
                                      "--work-dir", str(out / "windows-graph-host-inputs")]) and ok
                         else:
                             ok = False
+                        if (out / "windows-graph-host-inputs" / "result.json").exists():
+                            node = shutil.which(args.node)
+                            if node is None or capture([node, "--version"]) != NODE_VERSION:
+                                raise RuntimeError("pinned Node required for actual Windows private runner")
+                            ok = run("windows-private-runner", [sys.executable,
+                                     str(ROOT / "scripts/check_sme_windows_runner.py"),
+                                     "--zig", zig, "--node", node, "--optimize", args.optimize,
+                                     "--bin-dir", str(prefix / "bin"),
+                                     "--build-dir", str(out / "windows-graph-save-inputs"),
+                                     "--host-dir", str(out / "windows-graph-host-inputs"),
+                                     "--work-dir", str(out / "windows-private-runner-inputs")]) and ok
+                        else:
+                            ok = False
                 elif name == "graph-build-host":
                     prefix = out / "graph-host-native"
                     command += ["--prefix", str(prefix)]
