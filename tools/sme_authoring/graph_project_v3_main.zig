@@ -29,7 +29,7 @@ fn parseArguments(args: *std.process.Args.Iterator) !Arguments {
     if ((op == .init) != (policy != null) or (op == .init and plan != null) or ((op == .init or op == .save or op == .build or provision) != (output != null))) return error.InvalidArgument;
     if (provision and (project != null or plan != null or !windows_private)) return error.InvalidArgument;
     if (!provision and project == null) return error.MissingArgument;
-    if (windows_private and (!ordinary_windows or (op != .init and op != .save and !provision))) return error.UnsupportedWindowsPublication;
+    if (windows_private and (!ordinary_windows or (op != .init and op != .save and op != .build and !provision))) return error.UnsupportedWindowsPublication;
     if (fault != null and (!windows_private or provision)) return error.InvalidArgument;
     if (core.authored_scene_author_v1 and op == .build) return error.AuthoredSceneRequiresExplicitBundle;
     if (op == .apply and plan == null) return error.MissingArgument;
@@ -76,6 +76,9 @@ const Budget = struct {
     }
 };
 const Failure = struct { stage: enum { arguments, input, plan, snapshot, publish, build } = .arguments, publication: core.publication.PublicationStatus = .{}, compiler: core.producer.Failure = .{}, windows_outcome: ?windows.Outcome = null };
+fn writeBuildSummary(state: *const core.State, summary: core.producer.Summary, output: *std.Io.Writer) !void {
+    try std.json.Stringify.value(.{ .schema = summary.schema, .scope = summary.scope, .bank_sha256 = summary.bank_sha256, .policy_sha256 = summary.policy_sha256, .script_sha256 = summary.script_sha256, .preview_provenance_sha256 = summary.preview_provenance_sha256, .manifest_sha256 = summary.manifest_sha256, .state_count = summary.state_count, .edge_count = summary.edge_count, .route_state_count = summary.route_state_count, .route_edge_count = summary.route_edge_count, .bank_bytes = summary.bank_bytes, .project_sha256 = core.Hash.of(state.doc.source()), .document_revision = state.doc.revision }, .{}, output);
+}
 fn runWindows(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, failure: *Failure, args: Arguments) !void {
     // This path has a separate terminal contract from the Linux boolean.
     failure.windows_outcome = .{};
@@ -116,9 +119,15 @@ fn runWindows(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writ
         state.plan_guard = .{ .root = parent, .path = plan_split.leaf, .bytes = plan_bytes.? };
         try state.checkOriginal(init.io);
     }
-    failure.stage = .publish;
-    const receipt = try state.publishWindows(init.io, &source_chain, &dest_chain, split.leaf, args.fault, &failure.windows_outcome.?, &failure.compiler);
-    try std.json.Stringify.value(receipt, .{ .emit_null_optional_fields = false }, output);
+    if (args.operation == .build) {
+        failure.stage = .build;
+        const summary = try state.publishBundleWindows(init.io, &source_chain, &dest_chain, split.leaf, args.fault, &failure.windows_outcome.?, &failure.compiler);
+        try writeBuildSummary(&state, summary, output);
+    } else {
+        failure.stage = .publish;
+        const receipt = try state.publishWindows(init.io, &source_chain, &dest_chain, split.leaf, args.fault, &failure.windows_outcome.?, &failure.compiler);
+        try std.json.Stringify.value(receipt, .{ .emit_null_optional_fields = false }, output);
+    }
     try output.writeByte('\n');
 }
 fn run(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, failure: *Failure) !void {
@@ -136,7 +145,7 @@ fn run(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, fai
         else => false,
     };
     // The legacy Windows path still denies publication. Only the explicit
-    // ordinary private-output route above admits Init/Save.
+    // ordinary private-output route above admits Init/Save/Build.
     if (builtin.os.tag == .windows and !read_only) return error.UnsupportedWindowsPublication;
     failure.stage = .input;
     const root = if (read_only) try core.project.openNativeAbsoluteDirectory(init.io, args.project.?) else try core.openAbsoluteDirectory(init.io, args.project.?);
@@ -187,7 +196,7 @@ fn run(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, fai
             if (args.operation == .build) {
                 failure.stage = .build;
                 const summary = try state.publishBundle(init.io, parent, name, .none, &failure.publication, &failure.compiler);
-                try std.json.Stringify.value(.{ .schema = summary.schema, .scope = summary.scope, .bank_sha256 = summary.bank_sha256, .policy_sha256 = summary.policy_sha256, .script_sha256 = summary.script_sha256, .preview_provenance_sha256 = summary.preview_provenance_sha256, .manifest_sha256 = summary.manifest_sha256, .state_count = summary.state_count, .edge_count = summary.edge_count, .route_state_count = summary.route_state_count, .route_edge_count = summary.route_edge_count, .bank_bytes = summary.bank_bytes, .project_sha256 = core.Hash.of(state.doc.source()), .document_revision = state.doc.revision }, .{}, output);
+                try writeBuildSummary(&state, summary, output);
             } else {
                 failure.stage = .publish;
                 const receipt = try state.publish(init.io, parent, name, .none, &failure.publication, &failure.compiler);

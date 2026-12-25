@@ -52,7 +52,7 @@ jobs:
             ${{ runner.temp }}/sme-receipts/*.log
             ${{ runner.temp }}/sme-receipts/result.json
           if-no-files-found: warn
-  # Actual opt-in ordinary Graph Init/Save has its own independent, bounded
+  # Actual opt-in ordinary Graph Init/Save/Build has its own independent, bounded
   # native lane. It is not part of the existing five-suite platform test count.
   windows-graph-save:
     name: Windows Graph save ${{ matrix.optimize }}
@@ -79,7 +79,7 @@ jobs:
           $zigPath = python scripts/install_sme_zig.py "${{ runner.temp }}/sme-zig"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Split-Path -Parent $zigPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Actual ordinary Graph edit-save and failure closure
+      - name: Actual ordinary Graph edit-save-build and failure closure
         run: python scripts/run_sme_baseline.py --lane windows-graph-save --optimize ${{ matrix.optimize }} --receipt-dir "${{ runner.temp }}/sme-graph-save"
       - name: Preserve logs and result (including failures)
         if: always()
@@ -91,6 +91,73 @@ jobs:
             ${{ runner.temp }}/sme-graph-save/result.json
             ${{ runner.temp }}/sme-graph-save/windows-graph-save-inputs/result.json
           if-no-files-found: warn
+  # Independent native executable + PCM oracle for exactly the ordinary
+  # author Build fixture (no device or Windows-host qualification).
+  graph-build-host:
+    name: Linux Graph Build and independent host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Initialize only baseline pinned dependencies
+        run: git submodule update --init --depth 1 --jobs 5 third_party/freetype third_party/ogg third_party/opus third_party/miniaudio third_party/unicodetools
+      - name: Download and verify pinned Zig
+        shell: pwsh
+        run: |
+          $zigPath = python scripts/install_sme_zig.py "${{ runner.temp }}/sme-zig"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Split-Path -Parent $zigPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Real Graph Build, relocate and independent host oracle
+        run: python scripts/run_sme_baseline.py --lane graph-build-host --optimize Debug --receipt-dir "${{ runner.temp }}/sme-graph-host"
+      - name: Preserve logs and result (including failures)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: graph-build-host-linux
+          path: |
+            ${{ runner.temp }}/sme-graph-host/*.log
+            ${{ runner.temp }}/sme-graph-host/result.json
+            ${{ runner.temp }}/sme-graph-host/graph-build-host-inputs/result.json
+          if-no-files-found: warn
+  graph-build-parity:
+    name: Graph Build cross-platform exact parity
+    needs: [windows-graph-save, graph-build-host]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      # Exact pin verified against official actions/download-artifact v4.3.0.
+      # Existing job artifacts contain test logs and JSON metadata, no media.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: graph-build-host-linux
+          path: graph-parity/linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: graph-save-windows-Debug
+          path: graph-parity/windows-debug
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: graph-save-windows-ReleaseSafe
+          path: graph-parity/windows-release-safe
+      - name: Compare all five payload identities for each real bundle
+        run: |
+          python scripts/check_sme_graph_build_parity.py \
+            --linux graph-parity/linux/graph-build-host-inputs/result.json \
+            --windows-debug graph-parity/windows-debug/windows-graph-save-inputs/result.json \
+            --windows-release-safe graph-parity/windows-release-safe/windows-graph-save-inputs/result.json
   # Current Web native launcher admits only Linux ELF and POSIX process groups.
   # A separate Windows Web job requires the real PE/Job Object implementation.
   web:

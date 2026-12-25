@@ -1267,8 +1267,8 @@ pub const State = struct {
         prepared.receipt.project_published = status.payload_published;
         return prepared.receipt;
     }
-    /// Opt-in ordinary Windows Save/Init only. Never changes the legacy path
-    /// or grants other authored roles / Build or publication through an unheld parent.
+    /// Opt-in ordinary Windows Save/Init only. Other authored roles and
+    /// publication through an unheld parent remain unsupported.
     pub fn publishWindows(self: *State, io: std.Io, source_chain: *const windows_writer.Chain, destination_chain: *const windows_writer.Chain, name: []const u8, fault: windows_writer.Fault, outcome: *windows_writer.Outcome, failure: *producer.Failure) !Receipt {
         if (comptime @import("builtin").os.tag != .windows or authored_scene_author_v1 or constant_tempo_stinger_v1 or constant_tempo_stinger_sidechain_v1) return error.UnsupportedWindowsPublication;
         outcome.* = .{};
@@ -1279,12 +1279,8 @@ pub const State = struct {
         defer native.bugu_writer_policy_free(policy);
         var parent_id: native.BuguPrivateIdentity = undefined;
         if (native.bugu_private_inspect(policy, destination_chain.handle(), 1, &parent_id) == 0) return error.UnsupportedWindowsPublication;
-        try self.checkOriginal(io);
-        const source_ids = try self.allocator.alloc(native.BuguPrivateIdentity, self.captured.directories.len + self.captured.files.len);
-        defer self.allocator.free(source_ids);
-        for (self.captured.directories, source_ids[0..self.captured.directories.len]) |path, *id| id.* = try windows_writer.ordinaryEntryId(self.root, path, true);
-        for (self.captured.files, source_ids[self.captured.directories.len..]) |file, *id| id.* = try windows_writer.ordinaryEntryId(self.root, file.path, false);
-        const plan_id = if (self.plan_guard) |guard| try windows_writer.ordinaryEntryId(guard.root, guard.path, false) else null;
+        var guard = try WindowsInputGuard.acquire(self, io, source_chain, destination_chain);
+        defer guard.deinit();
         var prepared = try self.preparePublication(failure);
         if (!prepared.ordinary) return error.UnsupportedWindowsPublication;
         var project_writer: ProjectWriter = .{ .state = self, .parent = destination_chain.dir(), .journal = prepared.journal, .authority = prepared.authority, .fault = .none };
@@ -1295,7 +1291,7 @@ pub const State = struct {
         const files = try own.alloc(windows_writer.File, self.retained.files.len + ProjectWriter.paths.len);
         for (self.retained.files, files[0..self.retained.files.len]) |file, *slot| slot.* = .{ .path = file.path, .bytes = file.bytes };
         for (ProjectWriter.paths, project_writer.values(), files[self.retained.files.len..]) |path, bytes, *slot| slot.* = .{ .path = path, .bytes = bytes };
-        var check: WindowsProjectValidator = .{ .writer = &project_writer, .source_chain = source_chain, .destination_chain = destination_chain, .source_ids = source_ids, .plan_id = plan_id };
+        var check: WindowsProjectValidator = .{ .writer = &project_writer, .guard = &guard };
         outcome.* = windows_writer.publishValidated(self.allocator, io, policy, destination_chain.handle(), name, .{ .directories = dirs, .files = files }, fault, .{ .context = &check, .check = WindowsProjectValidator.check });
         switch (outcome.state) {
             .rejected => return error.WindowsPublicationRejected,
@@ -1713,7 +1709,7 @@ pub const State = struct {
             .input_bytes = input.len,
         };
     }
-    pub fn publishBundle(self: *State, io: std.Io, parent: std.Io.Dir, name: []const u8, fault: Fault, status: *publication.PublicationStatus, failure: *producer.Failure) !producer.Summary {
+    fn checkBundleOperation(self: *State) !void {
         var parsed = try project.parse(self.allocator, self.doc.source());
         defer parsed.deinit();
         // Source-only preservation never authorizes dropping a declared mixer
@@ -1721,6 +1717,9 @@ pub const State = struct {
         for (parsed.metadata()) |entry| if (same(entry.id, "bugu.fixed-sidechain.v1")) return error.SidechainRequiresExplicitBundle;
         if (try stinger_edit.parse(self.allocator, &parsed) != null) return error.OverlayRequiresExplicitBundle;
         if (self.initializing or self.attempted) return error.InvalidOperation;
+    }
+    pub fn publishBundle(self: *State, io: std.Io, parent: std.Io.Dir, name: []const u8, fault: Fault, status: *publication.PublicationStatus, failure: *producer.Failure) !producer.Summary {
+        try self.checkBundleOperation();
         try outside(io, self.root, parent);
         try self.checkOriginal(io);
         var bundle = try self.compile(failure);
@@ -1732,6 +1731,40 @@ pub const State = struct {
             .publish => .publish,
             else => .none,
         }, status);
+        return bundle.summary();
+    }
+    /// Ordinary Windows Build uses exactly the same compiler and source
+    /// constraints as POSIX, but publishes via the private held-tree writer.
+    /// A compiled snapshot does not authorize publication if its inputs changed.
+    pub fn publishBundleWindows(self: *State, io: std.Io, source_chain: *const windows_writer.Chain, destination_chain: *const windows_writer.Chain, name: []const u8, fault: windows_writer.Fault, outcome: *windows_writer.Outcome, failure: *producer.Failure) !producer.Summary {
+        if (comptime @import("builtin").os.tag != .windows or authored_scene_author_v1 or constant_tempo_stinger_v1 or constant_tempo_stinger_sidechain_v1) return error.UnsupportedWindowsPublication;
+        outcome.* = .{};
+        try self.checkBundleOperation();
+        try windows_writer.Chain.requireDisjoint(source_chain, destination_chain, self.root);
+        try project.validateComponent(name);
+        const native = windows_writer.c;
+        const policy = native.bugu_writer_policy_new() orelse return error.PrivatePolicyInitFailed;
+        defer native.bugu_writer_policy_free(policy);
+        var parent_id: native.BuguPrivateIdentity = undefined;
+        if (native.bugu_private_inspect(policy, destination_chain.handle(), 1, &parent_id) == 0) return error.UnsupportedWindowsPublication;
+        var guard = try WindowsInputGuard.acquire(self, io, source_chain, destination_chain);
+        defer guard.deinit();
+        var bundle = try self.compile(failure);
+        defer bundle.deinit();
+        if (bundle.publication_scope != .ordinary) return error.UnsupportedWindowsPublication;
+        try guard.before(io);
+        self.attempted = true;
+        const inputs = bundle.inputs();
+        const values = [_][]const u8{ inputs.bank, inputs.policy, inputs.script, inputs.provenance, inputs.manifest };
+        var files: [producer.shared.filenames.len]windows_writer.File = undefined;
+        for (producer.shared.filenames, values, &files) |path, bytes, *slot| slot.* = .{ .path = path, .bytes = bytes };
+        var check: WindowsBundleValidator = .{ .guard = &guard, .files = &files };
+        outcome.* = windows_writer.publishValidated(self.allocator, io, policy, destination_chain.handle(), name, .{ .directories = &.{}, .files = &files }, fault, .{ .context = &check, .check = WindowsBundleValidator.check });
+        switch (outcome.state) {
+            .rejected => return error.WindowsPublicationRejected,
+            .unknown => return error.WindowsPublicationUnknown,
+            .published => {},
+        }
         return bundle.summary();
     }
 };
@@ -1917,14 +1950,27 @@ const ProjectWriter = struct {
         try s.checkOriginal(io);
     }
 };
-const WindowsProjectValidator = struct {
-    writer: *ProjectWriter,
+// Shared by the actual project and bundle publication validation callbacks.
+const WindowsInputGuard = struct {
+    state: *State,
     source_chain: *const windows_writer.Chain,
     destination_chain: *const windows_writer.Chain,
-    source_ids: []const windows_writer.c.BuguPrivateIdentity,
+    source_ids: []windows_writer.c.BuguPrivateIdentity,
     plan_id: ?windows_writer.c.BuguPrivateIdentity,
-    fn checkIdentities(self: *const WindowsProjectValidator) !void {
-        const s = self.writer.state;
+    fn acquire(state: *State, io: std.Io, source_chain: *const windows_writer.Chain, destination_chain: *const windows_writer.Chain) !WindowsInputGuard {
+        try state.checkOriginal(io);
+        const ids = try state.allocator.alloc(windows_writer.c.BuguPrivateIdentity, state.captured.directories.len + state.captured.files.len);
+        errdefer state.allocator.free(ids);
+        for (state.captured.directories, ids[0..state.captured.directories.len]) |path, *id| id.* = try windows_writer.ordinaryEntryId(state.root, path, true);
+        for (state.captured.files, ids[state.captured.directories.len..]) |file, *id| id.* = try windows_writer.ordinaryEntryId(state.root, file.path, false);
+        const plan_id = if (state.plan_guard) |plan| try windows_writer.ordinaryEntryId(plan.root, plan.path, false) else null;
+        return .{ .state = state, .source_chain = source_chain, .destination_chain = destination_chain, .source_ids = ids, .plan_id = plan_id };
+    }
+    fn deinit(self: *WindowsInputGuard) void {
+        self.state.allocator.free(self.source_ids);
+    }
+    fn checkIdentities(self: *const WindowsInputGuard) !void {
+        const s = self.state;
         const native = windows_writer.c;
         for (s.captured.directories, self.source_ids[0..s.captured.directories.len]) |path, *expected| {
             const actual = try windows_writer.ordinaryEntryId(s.root, path, true);
@@ -1940,16 +1986,49 @@ const WindowsProjectValidator = struct {
             if (native.bugu_private_same_id(&actual, &expected) == 0) return error.ProtectedPlanChanged;
         }
     }
+    fn before(self: *const WindowsInputGuard, io: std.Io) !void {
+        try windows_writer.Chain.requireDisjoint(self.source_chain, self.destination_chain, self.state.root);
+        try self.checkIdentities();
+        try self.state.checkOriginal(io);
+    }
+    fn after(self: *const WindowsInputGuard, io: std.Io) !void {
+        try self.state.checkOriginal(io);
+        try self.checkIdentities();
+        try windows_writer.Chain.requireDisjoint(self.source_chain, self.destination_chain, self.state.root);
+    }
+};
+const WindowsProjectValidator = struct {
+    writer: *ProjectWriter,
+    guard: *const WindowsInputGuard,
     fn check(raw: *anyopaque, io: std.Io, root: std.Io.Dir) !void {
         const self: *WindowsProjectValidator = @ptrCast(@alignCast(raw));
-        const state = self.writer.state;
-        try windows_writer.Chain.requireDisjoint(self.source_chain, self.destination_chain, state.root);
-        try self.checkIdentities();
-        try state.checkOriginal(io);
+        try self.guard.before(io);
         try self.writer.validateReplay(io, root);
-        try state.checkOriginal(io);
-        try self.checkIdentities();
-        try windows_writer.Chain.requireDisjoint(self.source_chain, self.destination_chain, state.root);
+        try self.guard.after(io);
+    }
+};
+const WindowsBundleValidator = struct {
+    guard: *const WindowsInputGuard,
+    files: []const windows_writer.File,
+    fn check(raw: *anyopaque, io: std.Io, root: std.Io.Dir) !void {
+        const self: *WindowsBundleValidator = @ptrCast(@alignCast(raw));
+        const a = self.guard.state.allocator;
+        try self.guard.before(io);
+        try producer.validateInventory(io, root);
+        // Reparse the independently reread actual payload, not the prepared
+        // bytes or a success reported by the compiler. Each read is bounded
+        // by the verified prepared payload length, the writer also verifies
+        // acquired identities, owner/DACL and exact bytes before/after rename.
+        var actual: [producer.shared.filenames.len][]u8 = undefined;
+        var count: usize = 0;
+        defer for (actual[0..count]) |bytes| a.free(bytes);
+        for (self.files, &actual) |file, *slot| {
+            slot.* = try producer.readFile(a, io, root, file.path, file.bytes.len);
+            count += 1;
+            if (!same(slot.*, file.bytes)) return error.OutputBundleMismatch;
+        }
+        _ = try producer.shared.inspectVerified(a, .{ .bank = actual[0], .policy = actual[1], .script = actual[2], .provenance = actual[3], .manifest = actual[4] }, null);
+        try self.guard.after(io);
     }
 };
 const CheckpointWriter = struct {

@@ -69,7 +69,7 @@ def verify_media():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--lane", choices=[*LANES, "native", "web", "windows-graph-save"], required=True)
+    p.add_argument("--lane", choices=[*LANES, "native", "web", "windows-graph-save", "graph-build-host"], required=True)
     p.add_argument("--optimize", choices=["Debug", "ReleaseSafe"], default="Debug")
     p.add_argument("--zig", default="zig")
     p.add_argument("--node", default="node")
@@ -153,6 +153,12 @@ def main():
                     raise RuntimeError("Windows Graph publication lane requires native Windows")
                 lanes = {"windows-graph-save": ["sme-author-graph-project-v3-build",
                                                 "sme-author-graph-windows-save-fault-probe-build"]}
+            elif args.lane == "graph-build-host":
+                if os.name != "posix":
+                    raise RuntimeError("independent Graph host currently requires Linux")
+                lanes = {"graph-build-host": ["sme-author-graph-project-v3-build",
+                                               "sme-scene-graph-project-v3-build",
+                                               "sme-scene-graph-oracle-v3-build"]}
             else:
                 lanes = LANES if args.lane == "native" else {args.lane: LANES[args.lane]}
             for name, entries in lanes.items():
@@ -170,6 +176,16 @@ def main():
                                  str(ROOT / "scripts/check_sme_graph_windows_save.py"),
                                  "--bin-dir", str(prefix / "bin"),
                                  "--work-dir", str(out / "windows-graph-save-inputs")]) and ok
+                elif name == "graph-build-host":
+                    prefix = out / "graph-host-native"
+                    command += ["--prefix", str(prefix)]
+                    built = run("graph-build-host-build", command)
+                    ok = built and ok
+                    if built:
+                        ok = run("graph-build-host", [sys.executable,
+                                 str(ROOT / "scripts/check_sme_graph_build_host.py"),
+                                 "--bin-dir", str(prefix / "bin"),
+                                 "--work-dir", str(out / "graph-build-host-inputs")]) and ok
                 elif name == "author":
                     prefix = out / "author-native"
                     # Install this exact build into an absent receipt directory.
