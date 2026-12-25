@@ -103,6 +103,8 @@ jobs:
         run: python scripts/check_sme_windows_job_custody.py --optimize ${{ matrix.optimize }} --work-dir "${{ runner.temp }}/sme-job-custody"
       - name: Run Win32 private filesystem and publication probe
         run: python scripts/check_sme_windows_private_fs.py --optimize ${{ matrix.optimize }} --work-dir "${{ runner.temp }}/sme-private-fs"
+      - name: Run Zig private saved-tree writer
+        run: python scripts/check_sme_windows_private_writer.py --optimize ${{ matrix.optimize }} --work-dir "${{ runner.temp }}/sme-private-writer"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -112,4 +114,6 @@ jobs:
             ${{ runner.temp }}/sme-job-custody/result.json
             ${{ runner.temp }}/sme-private-fs/*.log
             ${{ runner.temp }}/sme-private-fs/result.json
+            ${{ runner.temp }}/sme-private-writer/*.log
+            ${{ runner.temp }}/sme-private-writer/result.json
           if-no-files-found: warn

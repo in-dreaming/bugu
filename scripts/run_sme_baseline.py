@@ -171,6 +171,11 @@ def main():
                                  "--bin-dir", str(prefix / "bin"),
                                  "--work-dir", str(out / "graph-read-process-inputs")]) and ok
                         if os.name == "nt":
+                            ok = run("windows-private-writer", [sys.executable,
+                                     str(ROOT / "scripts/check_sme_windows_private_writer.py"),
+                                     "--zig", zig, "--optimize", args.optimize,
+                                     "--bin-dir", str(prefix / "bin"),
+                                     "--work-dir", str(out / "windows-private-writer-inputs")]) and ok
                             node = shutil.which(args.node)
                             if node is None or capture([node, "--version"]) != NODE_VERSION:
                                 raise RuntimeError("pinned Node required for Windows supervisor gate")
