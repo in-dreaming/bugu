@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "75ada72aedf0ed3ceb7ef046680a00472c5beae4",
-  "source_tree": "8e57e4047a63174e003e3711d707b4c66f5268fe",
+  "source_commit": "f8e31d1d49857e2d2f98fba4508edbf4679fc3dd",
+  "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -1745,6 +1745,152 @@
       "passed": 2113,
       "total": 2113,
       "limit": "Linux Web only, Windows Web production admission remains closed."
+    },
+    {
+      "id": "post-writer-docs-web-repeat-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "21720182db17eb3286e7d8d9106cf8ca09fa334d",
+      "environment": "GitHub Actions Web Linux Node 24.24.0",
+      "entry": "run 51699648139 job 159817707091",
+      "result": "FAIL",
+      "passed": 2112,
+      "total": 2113,
+      "limit": "Only constant draft audition isAudioCurrent false at six-timer barrier after poll; docs-only commit, other six CI actions green. Not demonstrated production defect."
+    },
+    {
+      "id": "verified-draft-audition-focused-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "node --test tests/frontend-constant-tempo-arrangement.unit.test.mjs",
+      "result": "PASS",
+      "passed": 10,
+      "total": 10,
+      "limit": "Controlled old barrier failed with digest deliberately held (retained expected-red log). Test waits actual busy retirement; default/custom real WebCrypto hold/release and paused/no play/stale URL revoke. No production source change, exact historical CI timing cause not proven."
+    },
+    {
+      "id": "verified-draft-audition-local-full-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "npm run build; npm test",
+      "result": "FAIL",
+      "passed": 2108,
+      "total": 2114,
+      "limit": "Corrected and delayed-digest tests passed; six draft-audition-http mock operation terminal timeouts at unchanged harness. Full failure retained; not a production root-cause claim."
+    },
+    {
+      "id": "verified-draft-audition-http-isolated-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "node --test tests/draft-audition-http.unit.test.mjs",
+      "result": "PASS",
+      "passed": 46,
+      "total": 46,
+      "limit": "All six local full-run timeout cases passed in isolated suite, no source change. Does not replace failed full local receipt; resource-load-sensitive terminal timeout observation remains open."
+    },
+    {
+      "id": "verified-draft-audition-hosted-web-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+      "environment": "GitHub Actions Linux Node 24.24.0",
+      "entry": "run 51703842640 job 159831406455 Web Linux",
+      "result": "PASS",
+      "passed": 2114,
+      "total": 2114,
+      "limit": "Full hosted Web successful after test-only sync fix; includes controlled delayed real digest and existing negative tests. Native and Windows custody jobs independently green; does not claim actual browser or full release."
+    },
+    {
+      "id": "verified-draft-audition-native-159831406130",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+      "environment": "GitHub Actions Linux ReleaseSafe Zig 0.16.0",
+      "entry": "run 51703842640 job 159831406130: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered with original skips,75/75 build steps; Windows actual writer read/undo and supervisor separately."
+    },
+    {
+      "id": "verified-draft-audition-native-159831406523",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+      "environment": "GitHub Actions Linux Debug Zig 0.16.0",
+      "entry": "run 51703842640 job 159831406523: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered with original skips,75/75 build steps; Windows actual writer read/undo and supervisor separately."
+    },
+    {
+      "id": "verified-draft-audition-native-159831406389",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+      "environment": "GitHub Actions Windows Debug Zig 0.16.0",
+      "entry": "run 51703842640 job 159831406389: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered with original skips,75/75 build steps; Windows actual writer read/undo and supervisor separately."
+    },
+    {
+      "id": "verified-draft-audition-native-159831406791",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "458125f422bd75b18a2683c28b5d13290602ee8b",
+      "environment": "GitHub Actions Windows ReleaseSafe Zig 0.16.0",
+      "entry": "run 51703842640 job 159831406791: scripts/run_sme_baseline.py --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered with original skips,75/75 build steps; Windows actual writer read/undo and supervisor separately."
     }
   ]
 }

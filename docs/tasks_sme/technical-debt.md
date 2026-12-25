@@ -64,3 +64,7 @@
 ### 2026-12-25 Windows Zig 私有整树 writer
 - 实际 native Windows Debug/ReleaseSafe 4 jobs，每组6 outcomes 共24/24，真实 prior saved Graph 27 files/7 dirs 逐项 private owner/DACL/identity/exact bytes + full inventory pre/post。真实 rename 后故障明确 UNKNOWN，独立检查目标保留、源不变，no retry/cleanup；不同 candidate collision 不覆盖。实际 published Graph read/undo 4/4、跨配置 exact JSON。候选 75ada72a [CI 51695928780](https://github.com/in-dreaming/bugu/actions/runs/51695928780) 7/7，通过后的原失败记录仍保留。
 - 待接真正 State.publish compile/save/semantic replay+parent/source separation 与 typed CLI terminal；Windows init/save/build 和 production Web 仍拒绝，不把复制 prior Graph 当实际作者编辑保存。本轮没有改变 Linux writer、runtime 或 release qualification。
+
+### 2026-12-25 Web 试听 harness 同步
+- 晋级 docs-only repeat 51699648139 Web 2112/2113，其余6项绿；受控 digest hold 重现原六个 timer barrier 假设错误。改测试等待实际 verification retirement；focused10/10，完整 hosted [51703842640](https://github.com/in-dreaming/bugu/actions/runs/51703842640) 7/7、Web2114/2114（source f8e31d1），无 production source 修改。
+- Local full 2108/2114，六个 HTTP synthetic mock terminal timeout，与此次改动文件无关，隔离整个 HTTP46/46。保留负载/超时技术债，不声称已定位根因。继续实际 Graph State.publish，Windows Web/Live/device/8h/full release 仍 open。
