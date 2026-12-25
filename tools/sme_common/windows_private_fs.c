@@ -97,6 +97,35 @@ static HANDLE relative(HANDLE parent,const wchar_t *leaf,BOOL create,BOOL direct
     if(status<0){SetLastError(RtlNtStatusToDosError(status));return INVALID_HANDLE_VALUE;}
     return h;
 }
+/* Absolute entry is exactly X:\\, not a drive-relative/UNC/device path.
+ * A SUBST/alias rooted inside a source directory would hide an ancestor;
+ * require the actual volume-GUID root name, not just drive-letter syntax. */
+HANDLE bugu_private_open_volume_root(const wchar_t *root) {
+    if(!root||wcslen(root)!=3||!((root[0]>=L'A'&&root[0]<=L'Z')||(root[0]>=L'a'&&root[0]<=L'z'))||
+       root[1]!=L':'||root[2]!=L'\\'||GetDriveTypeW(root)!=DRIVE_FIXED){SetLastError(ERROR_INVALID_NAME);return INVALID_HANDLE_VALUE;}
+    HANDLE h=CreateFileW(root,FILE_TRAVERSE|FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE,
+       FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    if(h==INVALID_HANDLE_VALUE)return h;
+    wchar_t name[128];DWORD n=GetFinalPathNameByHandleW(h,name,128,FILE_NAME_NORMALIZED|VOLUME_NAME_GUID);
+    const wchar_t prefix[]=L"\\\\?\\Volume{";
+    const wchar_t *end=n>0&&n<128?wcsrchr(name,L'}'):NULL;
+    if(!bugu_private_ordinary(h,TRUE,NULL)||!end||wcsncmp(name,prefix,wcslen(prefix))||
+       n!=wcslen(prefix)+36+2||end!=name+wcslen(prefix)+36||end[1]!=L'\\'||end[2]!=0){CloseHandle(h);SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}
+    return h;
+}
+static HANDLE open_ordinary_child(HANDLE parent,const wchar_t *leaf,BOOL directory) {
+    if(!bugu_private_component(leaf)||!bugu_private_ordinary(parent,TRUE,NULL))return INVALID_HANDLE_VALUE;
+    UNICODE_STRING name;name.Buffer=(PWSTR)leaf;name.Length=(USHORT)(wcslen(leaf)*sizeof(wchar_t));name.MaximumLength=name.Length;
+    OBJECT_ATTRIBUTES oa={.Length=sizeof(oa),.RootDirectory=parent,.ObjectName=&name,.Attributes=OBJ_CASE_INSENSITIVE,.SecurityDescriptor=NULL,.SecurityQualityOfService=NULL};
+    IO_STATUS_BLOCK io={0};HANDLE h=NULL;
+    ACCESS_MASK access=directory?(FILE_TRAVERSE|FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE):FILE_GENERIC_READ;
+    NTSTATUS status=NtCreateFile(&h,access,&oa,&io,NULL,FILE_ATTRIBUTE_NORMAL,
+       FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN,FILE_OPEN_REPARSE_POINT|FILE_SYNCHRONOUS_IO_NONALERT,NULL,0);
+    if(status<0){SetLastError(RtlNtStatusToDosError(status));return INVALID_HANDLE_VALUE;}
+    if(!bugu_private_ordinary(h,directory,NULL)){CloseHandle(h);return INVALID_HANDLE_VALUE;}return h;
+}
+HANDLE bugu_private_open_ordinary_child(HANDLE parent,const wchar_t *leaf){return open_ordinary_child(parent,leaf,TRUE);}
+HANDLE bugu_private_open_ordinary_file(HANDLE parent,const wchar_t *leaf){return open_ordinary_child(parent,leaf,FALSE);}
 static HANDLE private_create_unchecked_parent(const BuguPrivatePolicy *p,HANDLE parent,const wchar_t *leaf,BOOL directory,BOOL movable) {
     HANDLE h=relative(parent,leaf,TRUE,directory,movable,(PSECURITY_DESCRIPTOR)&p->descriptor);
     if(h!=INVALID_HANDLE_VALUE&&!bugu_private_inspect(p,h,directory,NULL)){CloseHandle(h);SetLastError(ERROR_ACCESS_DENIED);return INVALID_HANDLE_VALUE;}return h;

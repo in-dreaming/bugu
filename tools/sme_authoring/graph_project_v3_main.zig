@@ -2,8 +2,12 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("sme-author-graph-project-v3");
-const Operation = enum { init, read, apply, preview, save, build };
-const Arguments = struct { operation: Operation, project: []const u8, plan: ?[]const u8, policy: ?[]const u8, output: ?[]const u8 };
+const Operation = enum { init, read, apply, preview, save, build, @"provision-private-root" };
+const windows = core.windows_writer;
+const ordinary_windows = builtin.os.tag == .windows and !core.authored_scene_author_v1 and !core.constant_tempo_stinger_v1 and !core.constant_tempo_stinger_sidechain_v1;
+const root_module = @import("root");
+const windows_fault_probe = if (@hasDecl(root_module, "windows_publication_fault_probe")) root_module.windows_publication_fault_probe else false;
+const Arguments = struct { operation: Operation, project: ?[]const u8, plan: ?[]const u8, policy: ?[]const u8, output: ?[]const u8, windows_private: bool, fault: windows.Fault };
 fn same(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
@@ -14,15 +18,22 @@ fn parseArguments(args: *std.process.Args.Iterator) !Arguments {
     var plan: ?[]const u8 = null;
     var policy: ?[]const u8 = null;
     var output: ?[]const u8 = null;
+    var windows_private = false;
+    var fault: ?windows.Fault = null;
     while (args.next()) |flag| {
         const value = args.next() orelse return error.MissingArgument;
-        if (same(flag, "--operation") and operation == null) operation = std.meta.stringToEnum(Operation, value) orelse return error.InvalidOperation else if (same(flag, "--project") and project == null) project = value else if (same(flag, "--plan") and plan == null) plan = value else if (same(flag, "--policy") and policy == null) policy = value else if (same(flag, "--output-dir") and output == null) output = value else return error.InvalidArgument;
+        if (same(flag, "--operation") and operation == null) operation = std.meta.stringToEnum(Operation, value) orelse return error.InvalidOperation else if (same(flag, "--project") and project == null) project = value else if (same(flag, "--plan") and plan == null) plan = value else if (same(flag, "--policy") and policy == null) policy = value else if (same(flag, "--output-dir") and output == null) output = value else if (same(flag, "--windows-private-output") and !windows_private and same(value, "v1")) windows_private = true else if (windows_fault_probe and same(flag, "--test-publication-fault") and fault == null) fault = std.meta.stringToEnum(windows.Fault, value) orelse return error.InvalidArgument else return error.InvalidArgument;
     }
     const op = operation orelse return error.MissingArgument;
-    if ((op == .init) != (policy != null) or (op == .init and plan != null) or ((op == .init or op == .save or op == .build) != (output != null))) return error.InvalidArgument;
+    const provision = op == .@"provision-private-root";
+    if ((op == .init) != (policy != null) or (op == .init and plan != null) or ((op == .init or op == .save or op == .build or provision) != (output != null))) return error.InvalidArgument;
+    if (provision and (project != null or plan != null or !windows_private)) return error.InvalidArgument;
+    if (!provision and project == null) return error.MissingArgument;
+    if (windows_private and (!ordinary_windows or (op != .init and op != .save and !provision))) return error.UnsupportedWindowsPublication;
+    if (fault != null and (!windows_private or provision)) return error.InvalidArgument;
     if (core.authored_scene_author_v1 and op == .build) return error.AuthoredSceneRequiresExplicitBundle;
     if (op == .apply and plan == null) return error.MissingArgument;
-    return .{ .operation = op, .project = project orelse return error.MissingArgument, .plan = plan, .policy = policy, .output = output };
+    return .{ .operation = op, .project = project, .plan = plan, .policy = policy, .output = output, .windows_private = windows_private, .fault = fault orelse .none };
 }
 const Budget = struct {
     child: std.mem.Allocator,
@@ -64,7 +75,52 @@ const Budget = struct {
         self.account(memory.len, 0);
     }
 };
-const Failure = struct { stage: enum { arguments, input, plan, snapshot, publish, build } = .arguments, publication: core.publication.PublicationStatus = .{}, compiler: core.producer.Failure = .{} };
+const Failure = struct { stage: enum { arguments, input, plan, snapshot, publish, build } = .arguments, publication: core.publication.PublicationStatus = .{}, compiler: core.producer.Failure = .{}, windows_outcome: ?windows.Outcome = null };
+fn runWindows(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, failure: *Failure, args: Arguments) !void {
+    // This path has a separate terminal contract from the Linux boolean.
+    failure.windows_outcome = .{};
+    failure.stage = .input;
+    const split = try core.project.splitNativeAbsoluteFile(args.output.?);
+    var dest_chain = try windows.Chain.acquire(split.parent);
+    defer dest_chain.deinit();
+    if (args.operation == .@"provision-private-root") {
+        const policy = windows.c.bugu_writer_policy_new() orelse return error.PrivatePolicyInitFailed;
+        defer windows.c.bugu_writer_policy_free(policy);
+        failure.stage = .publish;
+        // Bootstrap itself may have created a directory before postcheck.
+        failure.windows_outcome.?.state = .unknown;
+        try windows.provision(policy, &dest_chain, split.leaf);
+        failure.windows_outcome.?.state = .published;
+        try std.json.Stringify.value(.{ .schema = "bugu.sme.windows-private-output-root/v1", .provisioned = true }, .{}, output);
+        try output.writeByte('\n');
+        return;
+    }
+    try core.project.validateNativeAbsolutePath(args.project.?);
+    var source_chain = try windows.Chain.acquire(args.project.?);
+    defer source_chain.deinit();
+    try windows.Chain.requireDisjoint(&source_chain, &dest_chain, source_chain.dir());
+    var state = if (args.operation == .init) try core.initialize(a, init.io, source_chain.dir(), args.policy.?) else try core.open(a, init.io, source_chain.dir());
+    defer state.deinit();
+    var plan_chain: ?windows.Chain = null;
+    defer if (plan_chain) |*chain| chain.deinit();
+    var plan_bytes: ?[]u8 = null;
+    defer if (plan_bytes) |bytes| a.free(bytes);
+    if (args.plan) |path| {
+        failure.stage = .plan;
+        const plan_split = try core.project.splitNativeAbsoluteFile(path);
+        plan_chain = try windows.Chain.acquire(plan_split.parent);
+        const parent = plan_chain.?.dir();
+        _ = try windows.ordinaryEntryId(parent, plan_split.leaf, false);
+        plan_bytes = try core.producer.readFile(a, init.io, parent, plan_split.leaf, core.max_plan_bytes);
+        try state.apply(init.io, plan_bytes.?);
+        state.plan_guard = .{ .root = parent, .path = plan_split.leaf, .bytes = plan_bytes.? };
+        try state.checkOriginal(init.io);
+    }
+    failure.stage = .publish;
+    const receipt = try state.publishWindows(init.io, &source_chain, &dest_chain, split.leaf, args.fault, &failure.windows_outcome.?, &failure.compiler);
+    try std.json.Stringify.value(receipt, .{ .emit_null_optional_fields = false }, output);
+    try output.writeByte('\n');
+}
 fn run(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, failure: *Failure) !void {
     var argument_bytes: [32 * 1024]u8 = undefined;
     var arguments = std.heap.FixedBufferAllocator.init(&argument_bytes);
@@ -72,15 +128,18 @@ fn run(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, fai
     defer iterator.deinit();
     const args = try parseArguments(&iterator);
     if (core.constant_tempo_stinger_v1 and args.operation == .build) return error.OverlayRequiresExplicitBundle;
+    if (comptime ordinary_windows) {
+        if (args.windows_private) return runWindows(init, a, output, failure, args);
+    }
     const read_only = switch (args.operation) {
         .read, .apply, .preview => true,
         else => false,
     };
-    // Windows read-only support must not grant publication. The existing
-    // outside/ownership/private-directory mechanisms have not been ported.
+    // The legacy Windows path still denies publication. Only the explicit
+    // ordinary private-output route above admits Init/Save.
     if (builtin.os.tag == .windows and !read_only) return error.UnsupportedWindowsPublication;
     failure.stage = .input;
-    const root = if (read_only) try core.project.openNativeAbsoluteDirectory(init.io, args.project) else try core.openAbsoluteDirectory(init.io, args.project);
+    const root = if (read_only) try core.project.openNativeAbsoluteDirectory(init.io, args.project.?) else try core.openAbsoluteDirectory(init.io, args.project.?);
     defer root.close(init.io);
     var state = if (args.operation == .init) try core.initialize(a, init.io, root, args.policy.?) else try core.open(a, init.io, root);
     defer state.deinit();
@@ -115,6 +174,7 @@ fn run(init: std.process.Init, a: std.mem.Allocator, output: *std.Io.Writer, fai
             try core.writeSnapshot(&state, output);
             try state.checkOriginal(init.io);
         },
+        .@"provision-private-root" => return error.UnsupportedWindowsPublication,
         .init, .save, .build => {
             const path = args.output.?;
             if (path.len < 2 or path.len > 4096 or path[0] != '/' or path[path.len - 1] == '/') return error.AbsolutePathRequired;
@@ -145,7 +205,15 @@ pub fn main(init: std.process.Init) void {
     var output = std.Io.Writer.fixed(&bytes);
     run(init, budget.allocator(), &output, &failure) catch |err| {
         const leaked = heap.deinit() == .leak or budget.live != 0;
-        std.debug.print("graph-project-v3.{s}: stage={s}, compiler_stage={s}, published={}, allocator_leak={}\nUsage: --operation init|read|apply|preview|save|build --project <absolute-dir> [--plan <absolute-file>] [--policy <safe-project-relative-file>] [--output-dir <fresh-absolute-dir>]\n", .{ @errorName(err), @tagName(failure.stage), @tagName(failure.compiler.stage), failure.publication.payload_published, leaked });
+        if (failure.windows_outcome) |terminal| {
+            std.debug.print("graph-project-v3.{s}: stage={s}, compiler_stage={s}, published={s}, windows_terminal={s}, windows_reason={s}, container_retained={}, allocator_leak={}\n", .{ @errorName(err), @tagName(failure.stage), @tagName(failure.compiler.stage), switch (terminal.state) {
+                .rejected => "false",
+                .published => "true",
+                .unknown => "unknown",
+            }, @tagName(terminal.state), terminal.reason, terminal.container_retained, leaked });
+        } else {
+            std.debug.print("graph-project-v3.{s}: stage={s}, compiler_stage={s}, published={}, allocator_leak={}\nUsage: --operation init|read|apply|preview|save|build --project <absolute-dir> [--plan <absolute-file>] [--policy <safe-project-relative-file>] [--output-dir <fresh-absolute-dir>]\n", .{ @errorName(err), @tagName(failure.stage), @tagName(failure.compiler.stage), failure.publication.payload_published, leaked });
+        }
         std.process.exit(1);
     };
     if (heap.deinit() == .leak or budget.live != 0) {

@@ -21,6 +21,11 @@ BOOL bugu_private_component(const wchar_t *leaf);
 BOOL bugu_private_ordinary(HANDLE handle, BOOL directory, BuguPrivateIdentity *out);
 BOOL bugu_private_inspect(const BuguPrivatePolicy *policy, HANDLE handle, BOOL directory, BuguPrivateIdentity *out);
 BOOL bugu_private_same_id(const BuguPrivateIdentity *a, const BuguPrivateIdentity *b);
+/* Acquire the real fixed NTFS volume root and descend ordinary directories
+ * one component at a time, without DELETE sharing. Caller holds every handle. */
+HANDLE bugu_private_open_volume_root(const wchar_t *root);
+HANDLE bugu_private_open_ordinary_child(HANDLE parent, const wchar_t *leaf);
+HANDLE bugu_private_open_ordinary_file(HANDLE parent, const wchar_t *leaf);
 /* Atomic fresh create with an explicit protected current-user-only owner/DACL.
  * Caller establishes trusted parent custody; no chmod or name-based reopen. */
 /* Bootstrap takes caller-trusted acquired ordinary parent; all subsequent

@@ -22,6 +22,7 @@ pub const Module = struct {
     root_source_file: []const u8,
     imports: []const Import = &.{},
     native: NativeInputs = .{},
+    windows_native: NativeInputs = .{},
     optimize: ?std.builtin.OptimizeMode = null,
 };
 pub const Target = struct {
@@ -148,6 +149,7 @@ fn loadModuleGraph(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
             if (source_entry.found_existing) return error.DuplicateSmeModuleSource;
             const m = b.createModule(.{ .root_source_file = b.path(module.root_source_file), .target = target, .optimize = module.optimize orelse optimize });
             try applyNative(b, m, module.native);
+            if (target.result.os.tag == .windows) try applyNative(b, m, module.windows_native);
             try modules.put(module.name, m);
         }
     }

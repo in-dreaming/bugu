@@ -28,6 +28,7 @@ pub const source = @import("sme-author-graph-source-v3");
 pub const preview = @import("sme-author-graph-preview-v3");
 pub const wire = @import("sme-scene-graph-artifact-v3");
 pub const publication = @import("sme-author-publication");
+pub const windows_writer = @import("sme-author-windows-private-writer");
 pub const Hash = producer.shared.Hash;
 pub const policy_name = "author-spec.json";
 pub const authority_name = "source-provenance-v3.json";
@@ -1229,11 +1230,10 @@ pub const State = struct {
         }
         return producer.prepareWithResolver(self.allocator, &parsed, self.policy, route, .{ .context = &resolver, .read = MemoryResolver.read }, failure);
     }
-    pub fn publish(self: *State, io: std.Io, parent: std.Io.Dir, name: []const u8, fault: Fault, status: *publication.PublicationStatus, failure: *producer.Failure) !Receipt {
+    const PreparedPublication = struct { journal: []const u8, authority: []const u8, ordinary: bool, receipt: Receipt };
+    fn preparePublication(self: *State, failure: *producer.Failure) !PreparedPublication {
         if (self.attempted) return error.OperationAlreadyRun;
         if (!self.initializing and self.journal.generations.len == max_generations) return error.ResourceLimitExceeded;
-        try outside(io, self.root, parent);
-        try self.checkOriginal(io);
         // Compile before preparing any public payload. A source-only preview is
         // never reused as a media or quality receipt.
         var compiled = if (authored_scene_author_v1) try compileAuthored(self, failure) else try self.compile(failure);
@@ -1250,13 +1250,60 @@ pub const State = struct {
         if (journal_bytes.len > max_journal_bytes) return error.ResourceLimitExceeded;
         const next_authority = try encodeAuthority(own, self.origin, self.policy, journal_bytes, self.doc.source(), self.doc.revision, next_journal.generations.len, self.retained);
         self.attempted = true;
-        var writer: ProjectWriter = .{ .state = self, .parent = parent, .journal = journal_bytes, .authority = next_authority, .fault = fault };
+        return .{ .journal = journal_bytes, .authority = next_authority, .ordinary = compiled.publication_scope == .ordinary and !authored_scene_author_v1, .receipt = .{ .schema = if (authored_scene_author_v1) "bugu.sme.authored-scene-edit-project-result/v1" else if (compiled.publication_scope == .constant_tempo_stinger_sidechain_inner) "bugu.sme.constant-tempo-stinger-sidechain-edit-project-result/v1" else if (compiled.publication_scope == .constant_tempo_stinger_inner) "bugu.sme.constant-tempo-stinger-edit-project-result/v1" else if (compiled.publication_scope == .fixed_sidechain_inner) "bugu.sme.fixed-sidechain-edit-project-result/v1" else "bugu.sme.edit-project-result/v3", .compile_validation = if (authored_scene_author_v1) .authored_scene_inner else if (compiled.publication_scope == .constant_tempo_stinger_sidechain_inner) .constant_tempo_stinger_sidechain_inner else if (compiled.publication_scope == .constant_tempo_stinger_inner) .constant_tempo_stinger_inner else if (compiled.publication_scope == .fixed_sidechain_inner) .fixed_sidechain_inner else null, .runtime_qualified = if (authored_scene_author_v1) false else if (compiled.publication_scope != .ordinary) false else null, .project_published = false, .before_project_sha256 = Hash.of(self.saved), .after_project_sha256 = Hash.of(self.doc.source()), .policy_sha256 = Hash.of(self.policy), .plan_sha256 = Hash.of(self.plan_bytes), .final_revision = self.doc.revision, .generation = next_journal.generations.len } };
+    }
+    pub fn publish(self: *State, io: std.Io, parent: std.Io.Dir, name: []const u8, fault: Fault, status: *publication.PublicationStatus, failure: *producer.Failure) !Receipt {
+        if (self.attempted) return error.OperationAlreadyRun;
+        if (!self.initializing and self.journal.generations.len == max_generations) return error.ResourceLimitExceeded;
+        try outside(io, self.root, parent);
+        try self.checkOriginal(io);
+        var prepared = try self.preparePublication(failure);
+        var writer: ProjectWriter = .{ .state = self, .parent = parent, .journal = prepared.journal, .authority = prepared.authority, .fault = fault };
         try publication.publish(io, parent, name, .{ .context = &writer, .write = ProjectWriter.write }, switch (fault) {
             .reserve => .reserve,
             .publish => .publish,
             else => .none,
         }, status);
-        return .{ .schema = if (authored_scene_author_v1) "bugu.sme.authored-scene-edit-project-result/v1" else if (compiled.publication_scope == .constant_tempo_stinger_sidechain_inner) "bugu.sme.constant-tempo-stinger-sidechain-edit-project-result/v1" else if (compiled.publication_scope == .constant_tempo_stinger_inner) "bugu.sme.constant-tempo-stinger-edit-project-result/v1" else if (compiled.publication_scope == .fixed_sidechain_inner) "bugu.sme.fixed-sidechain-edit-project-result/v1" else "bugu.sme.edit-project-result/v3", .compile_validation = if (authored_scene_author_v1) .authored_scene_inner else if (compiled.publication_scope == .constant_tempo_stinger_sidechain_inner) .constant_tempo_stinger_sidechain_inner else if (compiled.publication_scope == .constant_tempo_stinger_inner) .constant_tempo_stinger_inner else if (compiled.publication_scope == .fixed_sidechain_inner) .fixed_sidechain_inner else null, .runtime_qualified = if (authored_scene_author_v1) false else if (compiled.publication_scope != .ordinary) false else null, .project_published = status.payload_published, .before_project_sha256 = Hash.of(self.saved), .after_project_sha256 = Hash.of(self.doc.source()), .policy_sha256 = Hash.of(self.policy), .plan_sha256 = Hash.of(self.plan_bytes), .final_revision = self.doc.revision, .generation = next_journal.generations.len };
+        prepared.receipt.project_published = status.payload_published;
+        return prepared.receipt;
+    }
+    /// Opt-in ordinary Windows Save/Init only. Never changes the legacy path
+    /// or grants other authored roles / Build or publication through an unheld parent.
+    pub fn publishWindows(self: *State, io: std.Io, source_chain: *const windows_writer.Chain, destination_chain: *const windows_writer.Chain, name: []const u8, fault: windows_writer.Fault, outcome: *windows_writer.Outcome, failure: *producer.Failure) !Receipt {
+        if (comptime @import("builtin").os.tag != .windows or authored_scene_author_v1 or constant_tempo_stinger_v1 or constant_tempo_stinger_sidechain_v1) return error.UnsupportedWindowsPublication;
+        outcome.* = .{};
+        try windows_writer.Chain.requireDisjoint(source_chain, destination_chain, self.root);
+        try project.validateComponent(name);
+        const native = windows_writer.c;
+        const policy = native.bugu_writer_policy_new() orelse return error.PrivatePolicyInitFailed;
+        defer native.bugu_writer_policy_free(policy);
+        var parent_id: native.BuguPrivateIdentity = undefined;
+        if (native.bugu_private_inspect(policy, destination_chain.handle(), 1, &parent_id) == 0) return error.UnsupportedWindowsPublication;
+        try self.checkOriginal(io);
+        const source_ids = try self.allocator.alloc(native.BuguPrivateIdentity, self.captured.directories.len + self.captured.files.len);
+        defer self.allocator.free(source_ids);
+        for (self.captured.directories, source_ids[0..self.captured.directories.len]) |path, *id| id.* = try windows_writer.ordinaryEntryId(self.root, path, true);
+        for (self.captured.files, source_ids[self.captured.directories.len..]) |file, *id| id.* = try windows_writer.ordinaryEntryId(self.root, file.path, false);
+        const plan_id = if (self.plan_guard) |guard| try windows_writer.ordinaryEntryId(guard.root, guard.path, false) else null;
+        var prepared = try self.preparePublication(failure);
+        if (!prepared.ordinary) return error.UnsupportedWindowsPublication;
+        var project_writer: ProjectWriter = .{ .state = self, .parent = destination_chain.dir(), .journal = prepared.journal, .authority = prepared.authority, .fault = .none };
+        const own = self.arena.allocator();
+        const dirs = try own.alloc([]const u8, self.retained.directories.len + 1);
+        @memcpy(dirs[0..self.retained.directories.len], self.retained.directories);
+        dirs[dirs.len - 1] = history_directory;
+        const files = try own.alloc(windows_writer.File, self.retained.files.len + ProjectWriter.paths.len);
+        for (self.retained.files, files[0..self.retained.files.len]) |file, *slot| slot.* = .{ .path = file.path, .bytes = file.bytes };
+        for (ProjectWriter.paths, project_writer.values(), files[self.retained.files.len..]) |path, bytes, *slot| slot.* = .{ .path = path, .bytes = bytes };
+        var check: WindowsProjectValidator = .{ .writer = &project_writer, .source_chain = source_chain, .destination_chain = destination_chain, .source_ids = source_ids, .plan_id = plan_id };
+        outcome.* = windows_writer.publishValidated(self.allocator, io, policy, destination_chain.handle(), name, .{ .directories = dirs, .files = files }, fault, .{ .context = &check, .check = WindowsProjectValidator.check });
+        switch (outcome.state) {
+            .rejected => return error.WindowsPublicationRejected,
+            .unknown => return error.WindowsPublicationUnknown,
+            .published => {},
+        }
+        prepared.receipt.project_published = true;
+        return prepared.receipt;
     }
     pub fn stingerCheckpointCheck(self: *State, io: std.Io, request: []const u8, failure: *producer.Failure) !StingerCheckpointReceipt {
         var status: publication.PublicationStatus = .{};
@@ -1844,6 +1891,17 @@ const ProjectWriter = struct {
     journal: []const u8,
     authority: []const u8,
     fault: Fault,
+    const paths = [_][]const u8{ project.manifest_name, policy_name, origin_name, journal_name, authority_name };
+    fn values(self: *const ProjectWriter) [paths.len][]const u8 {
+        const s = self.state;
+        return .{ s.doc.source(), s.policy, s.origin, self.journal, self.authority };
+    }
+    fn validateReplay(self: *ProjectWriter, io: std.Io, root: std.Io.Dir) !void {
+        const s = self.state;
+        var reread = try open(s.allocator, io, root);
+        defer reread.deinit();
+        if (!same(reread.doc.source(), s.doc.source()) or reread.doc.revision != s.doc.revision or reread.doc.canUndo() != s.doc.canUndo() or reread.doc.canRedo() != s.doc.canRedo() or reread.dirty()) return error.OutputReplayMismatch;
+    }
     fn write(raw: *anyopaque, io: std.Io, root: std.Io.Dir) !void {
         const self: *ProjectWriter = @ptrCast(@alignCast(raw));
         const s = self.state;
@@ -1852,16 +1910,46 @@ const ProjectWriter = struct {
         for (s.retained.directories) |dir| try makeDirectory(io, root, dir);
         try makeDirectory(io, root, history_directory);
         for (s.retained.files) |file| try writeFile(s.allocator, io, root, file.path, file.bytes, self.fault);
-        const paths = [_][]const u8{ project.manifest_name, policy_name, origin_name, journal_name, authority_name };
-        const values = [_][]const u8{ s.doc.source(), s.policy, s.origin, self.journal, self.authority };
-        for (paths, values) |path, bytes| try writeFile(s.allocator, io, root, path, bytes, self.fault);
-        // Independent reread/reparse/replay of the actual private payload before
-        // publication. Generated source hashes alone are insufficient here.
-        var reread = try open(s.allocator, io, root);
-        defer reread.deinit();
-        if (!same(reread.doc.source(), s.doc.source()) or reread.doc.revision != s.doc.revision or reread.doc.canUndo() != s.doc.canUndo() or reread.doc.canRedo() != s.doc.canRedo() or reread.dirty()) return error.OutputReplayMismatch;
+        for (paths, self.values()) |path, bytes| try writeFile(s.allocator, io, root, path, bytes, self.fault);
+        // Independent reread/reparse/replay of the actual private payload.
+        try self.validateReplay(io, root);
         try outside(io, s.root, self.parent);
         try s.checkOriginal(io);
+    }
+};
+const WindowsProjectValidator = struct {
+    writer: *ProjectWriter,
+    source_chain: *const windows_writer.Chain,
+    destination_chain: *const windows_writer.Chain,
+    source_ids: []const windows_writer.c.BuguPrivateIdentity,
+    plan_id: ?windows_writer.c.BuguPrivateIdentity,
+    fn checkIdentities(self: *const WindowsProjectValidator) !void {
+        const s = self.writer.state;
+        const native = windows_writer.c;
+        for (s.captured.directories, self.source_ids[0..s.captured.directories.len]) |path, *expected| {
+            const actual = try windows_writer.ordinaryEntryId(s.root, path, true);
+            if (native.bugu_private_same_id(&actual, expected) == 0) return error.ProtectedInputChanged;
+        }
+        for (s.captured.files, self.source_ids[s.captured.directories.len..]) |file, *expected| {
+            const actual = try windows_writer.ordinaryEntryId(s.root, file.path, false);
+            if (native.bugu_private_same_id(&actual, expected) == 0) return error.ProtectedInputChanged;
+        }
+        if (self.plan_id) |expected| {
+            const guard = s.plan_guard orelse return error.ProtectedPlanChanged;
+            const actual = try windows_writer.ordinaryEntryId(guard.root, guard.path, false);
+            if (native.bugu_private_same_id(&actual, &expected) == 0) return error.ProtectedPlanChanged;
+        }
+    }
+    fn check(raw: *anyopaque, io: std.Io, root: std.Io.Dir) !void {
+        const self: *WindowsProjectValidator = @ptrCast(@alignCast(raw));
+        const state = self.writer.state;
+        try windows_writer.Chain.requireDisjoint(self.source_chain, self.destination_chain, state.root);
+        try self.checkIdentities();
+        try state.checkOriginal(io);
+        try self.writer.validateReplay(io, root);
+        try state.checkOriginal(io);
+        try self.checkIdentities();
+        try windows_writer.Chain.requireDisjoint(self.source_chain, self.destination_chain, state.root);
     }
 };
 const CheckpointWriter = struct {

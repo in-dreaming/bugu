@@ -14,6 +14,10 @@ pub const c = struct {
     pub extern "c" fn bugu_writer_policy_free(*BuguPrivatePolicy) void;
     pub extern "c" fn bugu_writer_close(HANDLE) c_int;
     pub extern "c" fn bugu_writer_open_trusted_parent([*:0]const u16) HANDLE;
+    pub extern "c" fn bugu_private_open_volume_root([*:0]const u16) HANDLE;
+    pub extern "c" fn bugu_private_open_ordinary_child(HANDLE, [*:0]const u16) HANDLE;
+    pub extern "c" fn bugu_private_open_ordinary_file(HANDLE, [*:0]const u16) HANDLE;
+    pub extern "c" fn bugu_private_ordinary(HANDLE, c_int, *BuguPrivateIdentity) c_int;
     pub extern "c" fn bugu_private_component([*:0]const u16) c_int;
     pub extern "c" fn bugu_private_bootstrap(*const BuguPrivatePolicy, HANDLE, [*:0]const u16) HANDLE;
     pub extern "c" fn bugu_private_create(*const BuguPrivatePolicy, HANDLE, [*:0]const u16, c_int) HANDLE;
@@ -39,7 +43,13 @@ pub const Outcome = struct {
     // "unknown" includes a rename that actually completed. Never delete or retry
     // from this state. Even rejection does not make an outer name a custody token.
 };
-const Handle = c.HANDLE;
+pub const Handle = c.HANDLE;
+pub const Validation = struct {
+    context: *anyopaque,
+    // Borrowed acquired root. Callback performs semantic readback, never writes
+    // or takes ownership. It is run before rename and after final tree checks.
+    check: *const fn (*anyopaque, std.Io, std.Io.Dir) anyerror!void,
+};
 const Id = c.BuguPrivateIdentity;
 fn same(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
@@ -59,6 +69,79 @@ fn valid(h: Handle) bool {
 fn close(h: Handle) void {
     _ = c.bugu_writer_close(h);
 }
+// Holds each actual ordinary directory from real volume root to leaf. Source
+// and destination chains stay alive throughout compilation, replay and rename.
+pub const Chain = struct {
+    handles: [256]Handle = undefined,
+    ids: [256]Id = undefined,
+    len: usize = 0,
+    pub fn deinit(self: *Chain) void {
+        while (self.len != 0) {
+            self.len -= 1;
+            close(self.handles[self.len]);
+        }
+    }
+    fn append(self: *Chain, h: Handle) !void {
+        if (!valid(h)) return error.UnsafeWindowsDirectory;
+        errdefer close(h);
+        if (self.len == self.handles.len) return error.ResourceLimit;
+        var id: Id = undefined;
+        if (c.bugu_private_ordinary(h, 1, &id) == 0) return error.UnsafeWindowsDirectory;
+        self.handles[self.len] = h;
+        self.ids[self.len] = id;
+        self.len += 1;
+    }
+    pub fn acquire(path: []const u8) !Chain {
+        if (path.len < 3 or path.len > 4096 or !std.ascii.isAlphabetic(path[0]) or path[1] != ':' or
+            (path[2] != '/' and path[2] != '\\')) return error.AbsolutePathRequired;
+        var self: Chain = .{};
+        errdefer self.deinit();
+        const volume = [_:0]u16{ path[0], ':', '\\' };
+        try self.append(c.bugu_private_open_volume_root(&volume));
+        if (path.len == 3) return self;
+        var parts = std.mem.splitAny(u8, path[3..], "/\\");
+        while (parts.next()) |component| {
+            var buf: [256]u16 = undefined;
+            const name = try leafWide(component, &buf);
+            try self.append(c.bugu_private_open_ordinary_child(self.handle(), name.ptr));
+        }
+        return self;
+    }
+    pub fn handle(self: *const Chain) Handle {
+        return self.handles[self.len - 1];
+    }
+    pub fn dir(self: *const Chain) std.Io.Dir {
+        return .{ .handle = @ptrCast(self.handle().?) };
+    }
+    pub fn check(self: *const Chain) !void {
+        for (self.handles[0..self.len], self.ids[0..self.len]) |h, *id| {
+            var actual: Id = undefined;
+            if (c.bugu_private_ordinary(h, 1, &actual) == 0 or c.bugu_private_same_id(&actual, id) == 0) return error.WindowsAncestorChanged;
+        }
+    }
+    pub fn contains(self: *const Chain, id: *const Id) bool {
+        for (self.ids[0..self.len]) |*candidate| if (c.bugu_private_same_id(candidate, id) != 0) return true;
+        return false;
+    }
+    pub fn requireDisjoint(source: *const Chain, destination: *const Chain, actual_source: std.Io.Dir) !void {
+        try source.check();
+        try destination.check();
+        var actual: Id = undefined;
+        if (c.bugu_private_ordinary(@ptrCast(actual_source.handle), 1, &actual) == 0 or
+            c.bugu_private_same_id(&actual, &source.ids[source.len - 1]) == 0) return error.WindowsSourceIdentityMismatch;
+        // A parent of the source may host a fresh sibling (normal Save As).
+        // The native no-replace operation protects any existing target.
+        if (destination.contains(&actual)) return error.OutputInsideProject;
+    }
+};
+pub fn provision(policy: *const c.BuguPrivatePolicy, parent: *const Chain, name: []const u8) !void {
+    try parent.check();
+    var buf: [256]u16 = undefined;
+    const h = c.bugu_private_bootstrap(policy, parent.handle(), (try leafWide(name, &buf)).ptr);
+    if (!valid(h)) return error.PrivateReserveFailed;
+    defer close(h);
+    _ = try inspect(policy, h, true);
+}
 const Parent = struct {
     handle: Handle,
     owned: bool,
@@ -67,6 +150,30 @@ const Parent = struct {
         if (self.owned) close(self.handle);
     }
 };
+/// Source/plan ordinary file identity, relative components only. Rejects
+/// acquired reparse points, non-ordinary kind and multi-link regular files.
+pub fn ordinaryEntryId(root: std.Io.Dir, path: []const u8, directory: bool) !c.BuguPrivateIdentity {
+    var current: Parent = .{ .handle = @ptrCast(root.handle), .owned = false, .leaf = "" };
+    defer current.deinit();
+    var parts = std.mem.splitScalar(u8, path, '/');
+    var leaf = parts.next() orelse return error.InvalidComponent;
+    while (parts.next()) |next| {
+        var buf: [256]u16 = undefined;
+        const child = c.bugu_private_open_ordinary_child(current.handle, (try leafWide(leaf, &buf)).ptr);
+        if (!valid(child)) return error.UnsafeWindowsSourceEntry;
+        current.deinit();
+        current = .{ .handle = child, .owned = true, .leaf = "" };
+        leaf = next;
+    }
+    var buf: [256]u16 = undefined;
+    const name = try leafWide(leaf, &buf);
+    const h = if (directory) c.bugu_private_open_ordinary_child(current.handle, name.ptr) else c.bugu_private_open_ordinary_file(current.handle, name.ptr);
+    if (!valid(h)) return error.UnsafeWindowsSourceEntry;
+    defer close(h);
+    var result: Id = undefined;
+    if (c.bugu_private_ordinary(h, @intFromBool(directory), &result) == 0) return error.UnsafeWindowsSourceEntry;
+    return result;
+}
 fn openParent(policy: *const c.BuguPrivatePolicy, root: Handle, path: []const u8) !Parent {
     var current: Parent = .{ .handle = root, .owned = false, .leaf = "" };
     errdefer current.deinit();
@@ -158,7 +265,7 @@ fn verifyTree(io: std.Io, policy: *const c.BuguPrivatePolicy, root: Handle, root
         if (c.bugu_private_match_bytes(h, file.bytes.ptr, file.bytes.len) == 0) return error.PrivateBytesMismatch;
     }
 }
-fn execute(a: std.mem.Allocator, io: std.Io, policy: *const c.BuguPrivatePolicy, parent: Handle, name: []const u8, plan: Plan, fault: Fault, out: *Outcome) !void {
+fn execute(a: std.mem.Allocator, io: std.Io, policy: *const c.BuguPrivatePolicy, parent: Handle, name: []const u8, plan: Plan, fault: Fault, validation: ?Validation, out: *Outcome) !void {
     var target_buf: [256]u16 = undefined;
     const target = try leafWide(name, &target_buf);
     _ = try inspect(policy, parent, true);
@@ -183,6 +290,7 @@ fn execute(a: std.mem.Allocator, io: std.Io, policy: *const c.BuguPrivatePolicy,
     for (plan.directories, 0..) |path, i| ids[i] = try createEntry(policy, payload, path, null);
     for (plan.files, plan.directories.len..) |file, i| ids[i] = try createEntry(policy, payload, file.path, file.bytes);
     try verifyTree(io, policy, payload, &root_id, plan, ids);
+    if (validation) |v| try v.check(v.context, io, .{ .handle = @ptrCast(payload.?) });
     if (fault == .before_publish) return error.InjectedBeforePublishFailure;
     // From this point on, never assume an error means the target is absent.
     out.state = .unknown;
@@ -200,13 +308,17 @@ fn execute(a: std.mem.Allocator, io: std.Io, policy: *const c.BuguPrivatePolicy,
     if (!valid(final)) return error.PrivateFinalOpenFailed;
     defer close(final);
     try verifyTree(io, policy, final, &root_id, plan, ids);
+    if (validation) |v| try v.check(v.context, io, .{ .handle = @ptrCast(final.?) });
     out.state = .published;
 }
 /// Directories must be parent-first and all parents explicit. No overwrite.
 /// The returned outcome is terminal for this attempt.
 pub fn publish(a: std.mem.Allocator, io: std.Io, policy: *const c.BuguPrivatePolicy, parent: Handle, name: []const u8, plan: Plan, fault: Fault) Outcome {
+    return publishValidated(a, io, policy, parent, name, plan, fault, null);
+}
+pub fn publishValidated(a: std.mem.Allocator, io: std.Io, policy: *const c.BuguPrivatePolicy, parent: Handle, name: []const u8, plan: Plan, fault: Fault, validation: ?Validation) Outcome {
     var out: Outcome = .{};
-    execute(a, io, policy, parent, name, plan, fault, &out) catch |err| {
+    execute(a, io, policy, parent, name, plan, fault, validation, &out) catch |err| {
         out.reason = @errorName(err);
     };
     return out;

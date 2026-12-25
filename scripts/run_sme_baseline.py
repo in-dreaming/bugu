@@ -69,7 +69,7 @@ def verify_media():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--lane", choices=[*LANES, "native", "web"], required=True)
+    p.add_argument("--lane", choices=[*LANES, "native", "web", "windows-graph-save"], required=True)
     p.add_argument("--optimize", choices=["Debug", "ReleaseSafe"], default="Debug")
     p.add_argument("--zig", default="zig")
     p.add_argument("--node", default="node")
@@ -148,13 +148,29 @@ def main():
                 raise RuntimeError("original fixture verification failed; native steps not run")
             env["ZIG_LOCAL_CACHE_DIR"] = str(out / "zig-local")
             env["ZIG_GLOBAL_CACHE_DIR"] = str(out / "zig-global")
-            lanes = LANES if args.lane == "native" else {args.lane: LANES[args.lane]}
+            if args.lane == "windows-graph-save":
+                if os.name != "nt":
+                    raise RuntimeError("Windows Graph publication lane requires native Windows")
+                lanes = {"windows-graph-save": ["sme-author-graph-project-v3-build",
+                                                "sme-author-graph-windows-save-fault-probe-build"]}
+            else:
+                lanes = LANES if args.lane == "native" else {args.lane: LANES[args.lane]}
             for name, entries in lanes.items():
                 command = [zig, "build", *entries, f"-Doptimize={args.optimize}",
                            f"-j{args.jobs}", "--summary", "all",
                            "--cache-dir", env["ZIG_LOCAL_CACHE_DIR"],
                            "--global-cache-dir", env["ZIG_GLOBAL_CACHE_DIR"]]
-                if name == "author":
+                if name == "windows-graph-save":
+                    prefix = out / "graph-native"
+                    command += ["--prefix", str(prefix)]
+                    built = run("windows-graph-save-build", command)
+                    ok = built and ok
+                    if built:
+                        ok = run("windows-graph-save", [sys.executable,
+                                 str(ROOT / "scripts/check_sme_graph_windows_save.py"),
+                                 "--bin-dir", str(prefix / "bin"),
+                                 "--work-dir", str(out / "windows-graph-save-inputs")]) and ok
+                elif name == "author":
                     prefix = out / "author-native"
                     # Install this exact build into an absent receipt directory.
                     # Never execute a stale zig-out binary from an earlier run.
