@@ -60,3 +60,7 @@
 ### 2026-12-24 Windows 私有文件系统 independent gate
 - 实际 Windows NTFS 两配置各14场景，28/28，[CI 51680379056](https://github.com/in-dreaming/bugu/actions/runs/51680379056) 7/7，source 78714be6；真实 owner/DACL 从创建即设置、持有 parent 不允许 DELETE open、native relative no-clobber 同卷 rename 后 payload/子目录/文件身份及私有权限/字节保持，已有目录及文件目标不被覆盖，软/硬/悬空链接和错误身份/宽 DACL 负例通过。前两次真实 rename error87、32 保留，改 native call + least-required destination desired access，未放宽权限/share 拒绝。
 - 待将 actual Zig writer/Graph 保存出口通过此 primitive 和全部 tree custody 真实集成，Windows 祖先路径、private workspace policy、full inventory、未知 publication quarantine 与生产 Web route integration，保持现有 Linux 及 Windows write deny 直到真实验收；再推进 runtime shipping underrun、Layer、通用 author→host、Live/device/8h/完整 release。
+
+### 2026-12-25 Windows Zig 私有整树 writer
+- 实际 native Windows Debug/ReleaseSafe 4 jobs，每组6 outcomes 共24/24，真实 prior saved Graph 27 files/7 dirs 逐项 private owner/DACL/identity/exact bytes + full inventory pre/post。真实 rename 后故障明确 UNKNOWN，独立检查目标保留、源不变，no retry/cleanup；不同 candidate collision 不覆盖。实际 published Graph read/undo 4/4、跨配置 exact JSON。候选 75ada72a [CI 51695928780](https://github.com/in-dreaming/bugu/actions/runs/51695928780) 7/7，通过后的原失败记录仍保留。
+- 待接真正 State.publish compile/save/semantic replay+parent/source separation 与 typed CLI terminal；Windows init/save/build 和 production Web 仍拒绝，不把复制 prior Graph 当实际作者编辑保存。本轮没有改变 Linux writer、runtime 或 release qualification。
