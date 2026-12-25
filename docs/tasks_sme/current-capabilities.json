@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "3d2d998e6877ff9078265369346d51f0f402a890",
-  "source_tree": "7fec9ed133c2932d1b77c4430439948bd32812fb",
+  "source_commit": "28a14009db26f49459ed78183b47951ed315cf98",
+  "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -2063,6 +2063,222 @@
       "passed": 2114,
       "total": 2114,
       "limit": "Linux Web only; Windows Web remains disabled."
+    },
+    {
+      "id": "media-ui-promotion-repeat-fail-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "b5c70d7c1316378c5bf115f0042c31022908a51c",
+      "environment": "GitHub Actions Linux Node 24.24.0",
+      "entry": "run 51714842290 job 159867291806 Web Linux",
+      "result": "FAIL",
+      "passed": 2113,
+      "total": 2114,
+      "limit": "Docs-only promotion: original unconfirmed receipt fixture asserted undefined before two real hashes/terminal. Other eight jobs passed. Production regression not established."
+    },
+    {
+      "id": "media-ui-original-file-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "b5c70d7c1316378c5bf115f0042c31022908a51c",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "node --test tests/media-update-ui.unit.test.mjs",
+      "result": "FAIL",
+      "passed": 33,
+      "total": 34,
+      "limit": "Distinct unknown upload fixture read null before async submission. First focused normal run 1/1."
+    },
+    {
+      "id": "media-ui-original-delayed-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "b5c70d7c1316378c5bf115f0042c31022908a51c",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "BUGU_TEST_DIGEST_DELAY_MS=80 node --test --test-name-pattern=\"unconfirmed receipt\" tests/media-update-ui.unit.test.mjs",
+      "result": "FAIL",
+      "passed": 0,
+      "total": 1,
+      "limit": "Exact original test reproduced undefined versus true; actual WebCrypto still runs."
+    },
+    {
+      "id": "media-ui-fixed-default-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "node --test tests/media-update-ui.unit.test.mjs",
+      "result": "PASS",
+      "passed": 35,
+      "total": 35,
+      "limit": "Synthetic DOM/network harness only; explicit real digest cut, five terminal modes, actual file/poll/refresh cut, one POST, unchanged authority and persisted request; delayed 47/47 real digest calls completed."
+    },
+    {
+      "id": "media-ui-fixed-delay80-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "node --test tests/media-update-ui.unit.test.mjs (BUGU_TEST_DIGEST_DELAY_MS=80)",
+      "result": "PASS",
+      "passed": 35,
+      "total": 35,
+      "limit": "Synthetic DOM/network harness only; explicit real digest cut, five terminal modes, actual file/poll/refresh cut, one POST, unchanged authority and persisted request; delayed 47/47 real digest calls completed."
+    },
+    {
+      "id": "media-ui-fixed-web-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Linux Node 24.24.0",
+      "entry": "run 51719343403 job 159881969038 Web Linux",
+      "result": "PASS",
+      "passed": 2115,
+      "total": 2115,
+      "limit": "No production code changed; Linux Web not Windows native Web/device/full SME."
+    },
+    {
+      "id": "media-ui-regression-159881969065",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Linux Debug Zig 0.16.0",
+      "entry": "run 51719343403 job 159881969065 --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, 1 original conditional skip(s), 75/75 steps. Native sources unchanged."
+    },
+    {
+      "id": "media-ui-regression-159881969047",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Linux ReleaseSafe Zig 0.16.0",
+      "entry": "run 51719343403 job 159881969047 --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, 1 original conditional skip(s), 75/75 steps. Native sources unchanged."
+    },
+    {
+      "id": "media-ui-regression-159881969217",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Windows Debug Zig 0.16.0",
+      "entry": "run 51719343403 job 159881969217 --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, 2 original conditional skip(s), 75/75 steps. Native sources unchanged."
+    },
+    {
+      "id": "media-ui-regression-159881969293",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Windows ReleaseSafe Zig 0.16.0",
+      "entry": "run 51719343403 job 159881969293 --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, 2 original conditional skip(s), 75/75 steps. Native sources unchanged."
+    },
+    {
+      "id": "media-ui-graph-save-regression-159881969201",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Windows Debug",
+      "entry": "run 51719343403 job 159881969201 --lane windows-graph-save",
+      "result": "PASS",
+      "passed": 20,
+      "total": 20,
+      "limit": "Real ordinary opt-in Windows Graph workflow, Build remains rejected."
+    },
+    {
+      "id": "media-ui-graph-save-regression-159881969149",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Windows ReleaseSafe",
+      "entry": "run 51719343403 job 159881969149 --lane windows-graph-save",
+      "result": "PASS",
+      "passed": 20,
+      "total": 20,
+      "limit": "Real ordinary opt-in Windows Graph workflow, Build remains rejected."
+    },
+    {
+      "id": "media-ui-private-writer-regression-159881968762",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Windows O0",
+      "entry": "run 51719343403 job 159881968762 scripts/check_sme_windows_private_writer.py",
+      "result": "PASS",
+      "passed": 6,
+      "total": 6,
+      "limit": "Independent Windows held-chain private writer regression; no production Web launch."
+    },
+    {
+      "id": "media-ui-private-writer-regression-159881969045",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018"
+      ],
+      "source_tree": "1b9f90144c81bbabf5c7b3cd5ac27276c2e7909f",
+      "environment": "GitHub Actions Windows O2",
+      "entry": "run 51719343403 job 159881969045 scripts/check_sme_windows_private_writer.py",
+      "result": "PASS",
+      "passed": 6,
+      "total": 6,
+      "limit": "Independent Windows held-chain private writer regression; no production Web launch."
     }
   ]
 }

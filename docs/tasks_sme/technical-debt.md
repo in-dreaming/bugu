@@ -72,3 +72,7 @@
 ### 2026-12-25 真实 Windows 普通 Graph Init/Save
 - 真实 opt-in native CLI Init/edit/Save/Undo-save、实际 PE 40/40，retained source/authority/journal 逐级私有持有，Windows 与 Linux 真正保存 fixture 27 files/7 dirs 一致；实际 distinct collision/pre-rename/rename 后 UNKNOWN 及源/plan/路径/真实 reparse/hardlink 负例均过。原 Linux Graph40/40，完整 [CI 51710648564](https://github.com/in-dreaming/bugu/actions/runs/51710648564) 9/9、Web2114/2114；source 3d2d998。
 - 仅 explicit ordinary `provision-private-root`/`init/save`，Build/其他 authored roles/unopted Windows write 仍拒绝。待实际 Bank bundle Build 安全发布、独立 host 运行、production Web workspace+process terminal+registration 和 Live，shipping runtime/设备/8h/full release。Provision collision 保守 UNKNOWN；非 hostile same-user/cross-volume/crash durability。
+
+### 2026-12-25 音源更新 UI 测试同步
+- b43c71c docs-only repeat 51714842290 8/9，Web 2113/2114；旧八 timer 在实际 WebCrypto 未返回时误读 pending，80 ms test-only digest 延迟精确复现 0/1。只修 synthetic test harness：真实提交/终态退役、五类 custody/receipt/publication 不确定性，新增 controlled real digest hold；默认及 delayed media file 各35/35、全量 [51719343403](https://github.com/in-dreaming/bugu/actions/runs/51719343403) 9/9，Web2115/2115（source 28a14009）。生产代码和拒绝条件不变。
+- 原 HTTP 模拟终态超时仍 open；Windows Build/独立 host/生产 Web、其他 roles、shipping runtime、Live/device/8h/full SME 未完成。不能将旧全相同 stem fixture 的 PCM parity 直接当 route 因果证明。
