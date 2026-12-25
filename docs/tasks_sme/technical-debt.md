@@ -76,3 +76,7 @@
 ### 2026-12-25 音源更新 UI 测试同步
 - b43c71c docs-only repeat 51714842290 8/9，Web 2113/2114；旧八 timer 在实际 WebCrypto 未返回时误读 pending，80 ms test-only digest 延迟精确复现 0/1。只修 synthetic test harness：真实提交/终态退役、五类 custody/receipt/publication 不确定性，新增 controlled real digest hold；默认及 delayed media file 各35/35、全量 [51719343403](https://github.com/in-dreaming/bugu/actions/runs/51719343403) 9/9，Web2115/2115（source 28a14009）。生产代码和拒绝条件不变。
 - 原 HTTP 模拟终态超时仍 open；Windows Build/独立 host/生产 Web、其他 roles、shipping runtime、Live/device/8h/full SME 未完成。不能将旧全相同 stem fixture 的 PCM parity 直接当 route 因果证明。
+
+### 2026-12-25 普通 Windows Graph Build 安全发布 + 独立宿主
+- 实际 Windows Save/Build 37/37 each、74/74，两套真实 gain A/B 用同一已有 media，三套完整 5-file bundle 与实际 Linux Build 严格 30/30 SHA/bytes，完整 receipt 相同。[CI 51725998228](https://github.com/in-dreaming/bugu/actions/runs/51725998228) 11/11、Web2115/2115、原 Linux Graph40/40；source 46712353。独立 Linux host + oracle 两组 1,351,168 PCM samples zero mismatch，实际三跳 96384/192384/288384，-12dB 仅 dawn 两段生效，其余 stable windows bit-identical，真实 cleanup。Windows Build 真正复用私有 writer、Bank semantic reopen、source/plan checks 与 UNKNOWN/冲突保留，未放宽旧角色/无 opt-in。
+- Windows 原生 host 仍未通过（其 leaf reader/0700 output guard 属 POSIX）。下一切片用 held input capability/private output 独立接通真实 Windows offline runtime；不得从 byte parity 推断 Windows 播放，通过实际 PCM/route/custody/失败门槛。生产 Web、其他 roles、shipping/Live/device/8h/full release 仍开放。
