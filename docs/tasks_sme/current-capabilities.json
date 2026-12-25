@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "review_date": "2026-12-23",
-  "source_commit": "01b5cab8495a73e86e1d269d1e660788b8c073e4",
-  "source_tree": "76574f0c0e73867396721449cb08ce760a8a839c",
+  "source_commit": "576bd17475ae6ea5657362e7d201af18bfc98fc6",
+  "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
   "release_verdict": "NOT_QUALIFIED",
   "historical_workflow": "dependencies.json retains 2026-10 assignment/review states, not implementation status",
   "tasks": [
@@ -156,8 +156,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_authoring/core/graph_project_v3.zig",
       "entry": "sme-authored-scene-author-v1-check",
-      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑；普通 Graph V3 真正 Linux 保存作者项目 gen1/rev2，在 Windows/Linux 实际 read/apply/preview/undo 50/50 进程，原 Graph Linux suite40/40；实际 Windows native pinned supervisor + Node transport 读取/stale/重试，真实 Graph 正例与既有 bytes 一致；独立 Windows 私有 filesystem payload/文件 DACL owner 同卷 no-clobber 28/28；实际 Zig prepared-tree writer 4 个 Windows jobs 合计24 terminal 场景、每次27文件/7目录全树校验，发布树实际 Graph read/undo 4/4；显式普通 Windows Graph provision/init/save/undo-save 真实 CLI 40/40，compiled source + authority/journal + staged/final semantic replay；held local NTFS 祖先和源 identity、私有 DACL、no-clobber、UNKNOWN；Linux 原 Graph40/40 及真实 init/save/read 对历史 fixture 字节一致；普通 Windows 实际 Build 默认及显式 A/B 私有发布 + held source/plan 及 staged/final 五文件实际 Bank/manifest semantic load；Windows 两配置37/37 each，三套完整五文件 Linux parity 30/30（含新另存 gain）；普通显式 Windows native Runtime host 实际两配置18/18 each、held read-only five-file bundle、private artifact publish，实际 A/B WAV parity 4/4；已知失败与 publication unknown 区分",
-      "next_gate": "生产 Windows Web workspace/runner/server 的真实进程终态与输出注册，其他 authored roles，一般项目跨平台，完整 release"
+      "scope": "原生 CLI、作者事务、固定 4/4 timing 角色；Fill 可选标记扩展显式 Preview 配置所有权/比较且旧 preview 拒绝，原生 CLI 恢复构建；19+10 回归 PASS；只读 web-draft native drive-root 路径、Unicode/空格、拒绝链接及 stale plan 实测 13/13，Windows/Linux 真实安装二进制子进程已实跑；普通 Graph V3 真正 Linux 保存作者项目 gen1/rev2，在 Windows/Linux 实际 read/apply/preview/undo 50/50 进程，原 Graph Linux suite40/40；实际 Windows native pinned supervisor + Node transport 读取/stale/重试，真实 Graph 正例与既有 bytes 一致；独立 Windows 私有 filesystem payload/文件 DACL owner 同卷 no-clobber 28/28；实际 Zig prepared-tree writer 4 个 Windows jobs 合计24 terminal 场景、每次27文件/7目录全树校验，发布树实际 Graph read/undo 4/4；显式普通 Windows Graph provision/init/save/undo-save 真实 CLI 40/40，compiled source + authority/journal + staged/final semantic replay；held local NTFS 祖先和源 identity、私有 DACL、no-clobber、UNKNOWN；Linux 原 Graph40/40 及真实 init/save/read 对历史 fixture 字节一致；普通 Windows 实际 Build 默认及显式 A/B 私有发布 + held source/plan 及 staged/final 五文件实际 Bank/manifest semantic load；Windows 两配置37/37 each，三套完整五文件 Linux parity 30/30（含新另存 gain）；普通显式 Windows native Runtime host 实际两配置18/18 each、held read-only five-file bundle、private artifact publish，实际 A/B WAV parity 4/4；已知失败与 publication unknown 区分；生产 runner.ts 显式普通 Windows native 私有 backend 真实27/27 each（20 production runChild 场景 +7 trusted transport），root/operation identity、private Job/logs/monitor，真实 A/B Save/Build/host 完整通过",
+      "next_gate": "生产 Windows Web Node 文件和 HTTP workflow 的原生 workspace/receipt/capture/registration，其他 authored roles，一般项目跨平台，完整 release"
     },
     {
       "id": "TASK-018",
@@ -165,8 +165,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme_web_editor/package.json",
       "entry": null,
-      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，未显式 opt-in 的 Windows Graph 写入仍拒绝；独立真实 Windows Job Object probe 七场景两轮两配置28/28，显式句柄及稳态 OS 句柄计数通过（非生产 launcher）；Win 原生 supervisor + Node standalone transport 实际22个 gate，控制断连、取消、终态丢失及业务拒绝区分；未启用 server；Windows private filesystem primitive 独立真实同卷保存身份/权限/无覆盖 proof 28/28，未开启写入或 server；Windows 实际 Zig writer 整树发布及 Unknown 保留已实跑，尚未接入 production Web server；现在显式普通 Graph init/save 已实际接入；实际普通 Graph private writer 40/40，后续已接入显式普通 Windows Build；实际 Save+Build 74/74、三套五文件与 Linux 30/30；显式普通 native Windows Runtime host 已接通；其他 roles/production Web 仍不开放",
-      "next_gate": "生产 Windows Web private workspace/runner/server，真正 PE/Job terminal custody 与注册，其他 roles、Live、通用编排、浏览器输入"
+      "scope": "TS+Web authoring；角色受限；Linux/WSL 历史验证；bounded Authored Timing saved Build→实际 runtime ZIP A/B 通过，独立离线宿主复现；Windows 原生只读 draft adapter 13/13，真实 PE 子进程 16/16；非 Windows Web launcher；普通 Graph V3 Windows 原生只读实际 PE 28/28，未显式 opt-in 的 Windows Graph 写入仍拒绝；独立真实 Windows Job Object probe 七场景两轮两配置28/28，显式句柄及稳态 OS 句柄计数通过（非生产 launcher）；Win 原生 supervisor + Node standalone transport 实际22个 gate，控制断连、取消、终态丢失及业务拒绝区分；未启用 server；Windows private filesystem primitive 独立真实同卷保存身份/权限/无覆盖 proof 28/28，未开启写入或 server；Windows 实际 Zig writer 整树发布及 Unknown 保留已实跑，尚未接入 production Web server；现在显式普通 Graph init/save 已实际接入；实际普通 Graph private writer 40/40，后续已接入显式普通 Windows Build；实际 Save+Build 74/74、三套五文件与 Linux 30/30；显式普通 native Windows Runtime host 已接通；其他 roles/production Web 仍不开放；真实生产 runChild 的普通 Windows private context/PE/Job/日志/work budget 54/54 已接通，非 HTTP startup，无 Node capture/receipt private implementation",
+      "next_gate": "生产 Windows Web private workspace 的 Node 计划/捕获/receipt 及 HTTP start/operation/registration/真实浏览器，其他 roles/Live"
     },
     {
       "id": "TASK-019",
@@ -183,7 +183,7 @@
       "qualification": "NOT_QUALIFIED",
       "source": "examples/sme/owned_scene_cycle_demo.zig",
       "entry": "sme-owned-scene-cycle-demo-build",
-      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过；显式 accepted-only dynamic scene layer + direct/Stinger/Sidechain，稳定/跨淡化重投独立 PCM 与物理关闭通过；同一 Authored Timing 项目 Cue A/B，经实际 HTTP saved Build/export 下载、迁移目录、独立宿主和 PCM Oracle 通过；普通 saved Graph Windows Build 产生与独立 Linux host 同一五文件 hash 的 A/B，实际四状态三跳和单 layer -12 dB 另存的 PCM 因果通过，非 shipping/device/Windows host；实际 Windows native ordinary offline A/B 在 Debug/ReleaseSafe 独立进程执行，两个 WAV 各两配置与 Linux oracle 完全相同；非 device/shipping",
+      "scope": "原版 Lantern 4 states/16 stems/2 cycles/8 fades 真 Compiler→Runtime→独立 Oracle PASS；合成两状态 clear-event 对照通过，新增合成 authored TOML 96000-frame hard-cut Fill 与 direct fade/overlay/sidechain 真实 PCM 验证，非 shipping_game；独立三段（2 states + 1 Fill）4 stems/段验证通过；独立短桥连续两跳 + Stinger/Sidechain 真实 PCM/Stop 通过（固定 bounded profile）；bounded scene + resident accent 联合 ingress 接纳与 occurrence 去重（真实 PCM/重试/第二遭遇）通过；联合事件真实 target prepare 失败：未执行 accent 取消、已执行 accent 保留自然尾音及 source PCM，正反切点通过；显式 accepted-only dynamic scene layer + direct/Stinger/Sidechain，稳定/跨淡化重投独立 PCM 与物理关闭通过；同一 Authored Timing 项目 Cue A/B，经实际 HTTP saved Build/export 下载、迁移目录、独立宿主和 PCM Oracle 通过；普通 saved Graph Windows Build 产生与独立 Linux host 同一五文件 hash 的 A/B，实际四状态三跳和单 layer -12 dB 另存的 PCM 因果通过，非 shipping/device/Windows host；实际 Windows native ordinary offline A/B 在 Debug/ReleaseSafe 独立进程执行，两个 WAV 各两配置与 Linux oracle 完全相同；非 device/shipping；真实 Windows Node runChild 调用 native Graph read/edit/Save/Build/Host 的 A/B WAV 跨两配置同 prior Linux oracle；尚非 HTTP/browser/shipping",
       "next_gate": "通用支持形态新建/import/Fill/Layer → shipping game host；独立/连续 Fill、动态层、Live/replay、设备"
     },
     {
@@ -192,8 +192,8 @@
       "qualification": "NOT_QUALIFIED",
       "source": "tools/sme/validate.py",
       "entry": null,
-      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新七 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致；Graph 真实 saved fixture exact manifest 与27文件四主机核验，额外50/50进程，原 Graph Linux Debug40/40；Windows 独立 Job Object 七种生命周期两轮 O0/O2 共28/28 加两次 handle-balance；退过两次候选，保留失败；真实 Windows supervisor 两配置22/22（各10 transport+1 pin）及六 watcher, 既有七 CI jobs 全通过，Linux Web 增3端态合同 tests 至2113/2113；独立 Windows filesystem 14+14 actual，两次真实 API/share 失败保留，CI 7/7，Windows supervisor 回归 22/22；当前 CI 11/11（真实 Windows Save+Build 两配置74/74、Linux 独立 host/oracle、metadata parity 30/30）；Web2115/2115，原 Graph 40/40 full，其余 native 219/220 或218/220 原条件 skip；当前 11/11，实际 Windows native host 两配置36/36、原 Save/Build74/74、WAV parity4/4，全体 30 bundle file parity；本地旧 bundle/oracle31/31",
-      "next_gate": "真实生产 Windows Web、其他角色/设备/完整 release gates；历史 Web HTTP timeout 根因未确认"
+      "scope": "bounded baseline CI 已建立并真实运行（此前失败保留），固定工具链和 45 原始 fixture hashes；12-24 最新七 jobs success，Linux native 各219 pass/220 registered，Windows 各218 pass/220 registered，Linux Web2110/2110；author lane 含实测13项 draft；新增 fresh 安装与 actual process gate，4个 native jobs 各8次真实进程（32/32），8个成功输出跨平台字节完全一致；Graph 真实 saved fixture exact manifest 与27文件四主机核验，额外50/50进程，原 Graph Linux Debug40/40；Windows 独立 Job Object 七种生命周期两轮 O0/O2 共28/28 加两次 handle-balance；退过两次候选，保留失败；真实 Windows supervisor 两配置22/22（各10 transport+1 pin）及六 watcher, 既有七 CI jobs 全通过，Linux Web 增3端态合同 tests 至2113/2113；独立 Windows filesystem 14+14 actual，两次真实 API/share 失败保留，CI 7/7，Windows supervisor 回归 22/22；当前 CI 11/11（真实 Windows Save+Build 两配置74/74、Linux 独立 host/oracle、metadata parity 30/30）；Web2115/2115，原 Graph 40/40 full，其余 native 219/220 或218/220 原条件 skip；当前 11/11，实际 Windows native host 两配置36/36、原 Save/Build74/74、WAV parity4/4，全体 30 bundle file parity；本地旧 bundle/oracle31/31；当前 CI 11/11，实际 private runner54/54，relative scan root+child4/4；Web2123/2123，首轮 kit import 与扫描拒绝/第二轮 ReOpenFile error5 保留",
+      "next_gate": "生产 Windows Web Node private files + actual HTTP/browser, 其他 roles/device/full release; 历史 HTTP timeout 根因未确认"
     },
     {
       "id": "TASK-022",
@@ -2746,6 +2746,337 @@
       "passed": 6,
       "total": 6,
       "limit": "Original private writer/custody gate; native host CLI is a separate gate."
+    },
+    {
+      "id": "windows-private-runner-first-web-fail-20261225",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "a38c97ca606354ee9c587a00cfd8411ad8cf2f4b",
+      "environment": "GitHub Actions Linux Node24.24.0",
+      "entry": "run 51741943442 job 159954651203 Web Linux",
+      "result": "FAIL",
+      "passed": 2122,
+      "total": 2123,
+      "limit": "Exact new transitive kit import source omitted; local full same 2122/2123. Added both sources to Linux kit only."
+    },
+    {
+      "id": "windows-private-runner-first-fail-159954651141",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "a38c97ca606354ee9c587a00cfd8411ad8cf2f4b",
+      "environment": "GitHub Actions Windows Debug",
+      "entry": "run 51741943442 job 159954651141 private runner",
+      "result": "FAIL",
+      "passed": 0,
+      "total": 27,
+      "limit": "Native private root and op provision succeeded, scan preflight workspace_changed before first child; prior Save37/Host18 passed."
+    },
+    {
+      "id": "windows-private-runner-first-fail-159954651117",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "a38c97ca606354ee9c587a00cfd8411ad8cf2f4b",
+      "environment": "GitHub Actions Windows ReleaseSafe",
+      "entry": "run 51741943442 job 159954651117 private runner",
+      "result": "FAIL",
+      "passed": 0,
+      "total": 27,
+      "limit": "Native private root and op provision succeeded, scan preflight workspace_changed before first child; prior Save37/Host18 passed."
+    },
+    {
+      "id": "windows-workspace-reopen-probe-fail-159960128866",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "90328ff91d38ea22869c62ade2e07b0e4ab98ef1",
+      "environment": "GitHub Actions Windows native custody probe",
+      "entry": "run 51743629731 job 159960128866",
+      "result": "FAIL",
+      "passed": 0,
+      "total": 2,
+      "limit": "Actual empty private root provision pass, ReOpenFile root monitor access denied (5); no child. Relative acquired parent open replaced it."
+    },
+    {
+      "id": "windows-workspace-reopen-probe-fail-159960129305",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "90328ff91d38ea22869c62ade2e07b0e4ab98ef1",
+      "environment": "GitHub Actions Windows native custody probe",
+      "entry": "run 51743629731 job 159960129305",
+      "result": "FAIL",
+      "passed": 0,
+      "total": 2,
+      "limit": "Actual empty private root provision pass, ReOpenFile root monitor access denied (5); no child. Relative acquired parent open replaced it."
+    },
+    {
+      "id": "windows-production-private-runner-159961657740",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows Server 2022 Debug Zig 0.16.0 Node24.24.0",
+      "entry": "run 51744118933 job 159961657740 scripts/check_sme_windows_runner.py",
+      "result": "PASS",
+      "passed": 27,
+      "total": 27,
+      "limit": "20 production runChild cases (including admission negatives) +7 trusted raw transport; actual native read/preview/save/build/host A/B exact WAV, immutable source, private workspace/logs, job+publication distinct. No HTTP activation."
+    },
+    {
+      "id": "windows-private-runner-save-host-regression-159961657740",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows Server 2022 Debug",
+      "entry": "run 51744118933 job 159961657740 scripts/check_sme_graph_windows_save.py and _host.py",
+      "result": "PASS",
+      "passed": 55,
+      "total": 55,
+      "limit": "Original 37 Save/Build +18 native Host cases, actual native PE unchanged."
+    },
+    {
+      "id": "windows-production-private-runner-159961658059",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows Server 2022 ReleaseSafe Zig 0.16.0 Node24.24.0",
+      "entry": "run 51744118933 job 159961658059 scripts/check_sme_windows_runner.py",
+      "result": "PASS",
+      "passed": 27,
+      "total": 27,
+      "limit": "20 production runChild cases (including admission negatives) +7 trusted raw transport; actual native read/preview/save/build/host A/B exact WAV, immutable source, private workspace/logs, job+publication distinct. No HTTP activation."
+    },
+    {
+      "id": "windows-private-runner-save-host-regression-159961658059",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows Server 2022 ReleaseSafe",
+      "entry": "run 51744118933 job 159961658059 scripts/check_sme_graph_windows_save.py and _host.py",
+      "result": "PASS",
+      "passed": 55,
+      "total": 55,
+      "limit": "Original 37 Save/Build +18 native Host cases, actual native PE unchanged."
+    },
+    {
+      "id": "windows-relative-workspace-scan-159961658057",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows O0",
+      "entry": "run 51744118933 job 159961658057 scripts/check_sme_windows_workspace_probe.py",
+      "result": "PASS",
+      "passed": 2,
+      "total": 2,
+      "limit": "Actual empty root and actual private child acquired scan, 0 then 1 entry/0 bytes, no access relaxation; root ReOpenFile failed earlier."
+    },
+    {
+      "id": "windows-runner-private-writer-custody-159961658057",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows O0",
+      "entry": "run 51744118933 job 159961658057 scripts/check_sme_windows_private_writer.py",
+      "result": "PASS",
+      "passed": 6,
+      "total": 6,
+      "limit": "Original independent private writer and Job/FS custody regressions green."
+    },
+    {
+      "id": "windows-relative-workspace-scan-159961657879",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows O2",
+      "entry": "run 51744118933 job 159961657879 scripts/check_sme_windows_workspace_probe.py",
+      "result": "PASS",
+      "passed": 2,
+      "total": 2,
+      "limit": "Actual empty root and actual private child acquired scan, 0 then 1 entry/0 bytes, no access relaxation; root ReOpenFile failed earlier."
+    },
+    {
+      "id": "windows-runner-private-writer-custody-159961657879",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows O2",
+      "entry": "run 51744118933 job 159961657879 scripts/check_sme_windows_private_writer.py",
+      "result": "PASS",
+      "passed": 6,
+      "total": 6,
+      "limit": "Original independent private writer and Job/FS custody regressions green."
+    },
+    {
+      "id": "windows-runner-local-focused-20261225",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "node --test tests/windows-private-runner.unit.test.mjs tests/safety.unit.test.mjs",
+      "result": "PASS",
+      "passed": 29,
+      "total": 29,
+      "limit": "8 new contract tests +21 prior safety; later packaging/scan changes do not modify these imports or tests."
+    },
+    {
+      "id": "windows-runner-kit-fix-20261225",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "Cloud Linux Node 24.24.0",
+      "entry": "node --test tests/kit-manifest.test.mjs",
+      "result": "PASS",
+      "passed": 14,
+      "total": 14,
+      "limit": "Existing real editor static import closure; Linux kit source only, no Windows runtime/PE packaging."
+    },
+    {
+      "id": "windows-runner-native-regression-159961658090",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Linux Debug Zig 0.16.0",
+      "entry": "run 51744118933 job 159961658090 --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, 1 original conditional skip(s), 75/75 steps; old actual process checks."
+    },
+    {
+      "id": "windows-runner-native-regression-159961657890",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Linux ReleaseSafe Zig 0.16.0",
+      "entry": "run 51744118933 job 159961657890 --lane native",
+      "result": "PASS",
+      "passed": 219,
+      "total": 219,
+      "limit": "220 registered, 1 original conditional skip(s), 75/75 steps; old actual process checks."
+    },
+    {
+      "id": "windows-runner-native-regression-159961658175",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows Debug Zig 0.16.0",
+      "entry": "run 51744118933 job 159961658175 --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, 2 original conditional skip(s), 75/75 steps; old actual process checks."
+    },
+    {
+      "id": "windows-runner-native-regression-159961658132",
+      "task_ids": [
+        "TASK-003",
+        "TASK-006",
+        "TASK-010",
+        "TASK-011",
+        "TASK-017",
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows ReleaseSafe Zig 0.16.0",
+      "entry": "run 51744118933 job 159961658132 --lane native",
+      "result": "PASS",
+      "passed": 218,
+      "total": 218,
+      "limit": "220 registered, 2 original conditional skip(s), 75/75 steps; old actual process checks."
+    },
+    {
+      "id": "windows-runner-web-20261225",
+      "task_ids": [
+        "TASK-018",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Ubuntu 24.04 Node24.24.0",
+      "entry": "run 51744118933 job 159961658066 Web Linux",
+      "result": "PASS",
+      "passed": 2123,
+      "total": 2123,
+      "limit": "8 new tests, exact kit imports, Linux Web; production Windows HTTP still denied."
+    },
+    {
+      "id": "windows-runner-native-host-parity-20261225",
+      "task_ids": [
+        "TASK-017",
+        "TASK-018",
+        "TASK-020",
+        "TASK-021"
+      ],
+      "source_tree": "e1a1bc037ff14e40f8044556600cd1a1f827cd42",
+      "environment": "GitHub Actions Windows actual native and Linux independent",
+      "entry": "run 51744118933 job 159967049905",
+      "result": "PASS",
+      "passed": 4,
+      "total": 4,
+      "limit": "Original 4 native Windows WAV exact match actual Linux oracle (plus original 30 bundle identity checks). New runner also verifies A/B against actual native host hashes."
     }
   ]
 }
