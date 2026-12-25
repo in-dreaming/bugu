@@ -33,7 +33,7 @@ def main():
     optimize = {"O0": "Debug", "O2": "ReleaseSafe"}.get(args.optimize, args.optimize)
     common = ROOT / "tools/sme_common"
     module = ROOT / "tools/sme_authoring/core/windows_private_writer.zig"
-    probe = ROOT / "tests/sme/windows/private_writer_probe.zig"
+    probe = ROOT / "tools/sme_authoring/tests/windows_private_writer_probe.zig"
     cmd = [args.zig, "build-exe", "-target", "x86_64-windows-gnu", "-O", optimize,
            "-lc", "-ladvapi32", "-lntdll", "-I", str(common),
            str(common / "windows_private_fs.c"), str(common / "windows_private_writer_io.c"),
