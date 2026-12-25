@@ -89,69 +89,74 @@ BOOL bugu_workspace_private_child(const BuguPrivatePolicy *policy,const BuguWork
     }
     return within;
 }
-typedef struct { unsigned long long bytes,cap; unsigned entries; } Scan;
+typedef struct { unsigned long long bytes,cap; unsigned entries; BuguWorkspaceScanInfo *info; } Scan;
+static void evidence(Scan *s,const char *stage,DWORD error,unsigned depth) {
+    if(s->info)*s->info=(BuguWorkspaceScanInfo){stage,error,depth,s->entries,s->bytes};
+}
 static BuguWorkspaceScan disappeared(void) {
     DWORD e=GetLastError();
     return e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND||e==ERROR_DELETE_PENDING?BUGU_SCAN_RETRY:BUGU_SCAN_UNSAFE;
 }
 static BuguWorkspaceScan walk(const BuguPrivatePolicy *policy,HANDLE dir,Scan *s,unsigned depth) {
-    if(depth>SCAN_DEPTH)return BUGU_SCAN_LIMIT;
+    if(depth>SCAN_DEPTH){evidence(s,"depth",0,depth);return BUGU_SCAN_LIMIT;}
     unsigned char *buffer=HeapAlloc(GetProcessHeap(),0,SCAN_BYTES);
-    if(!buffer)return BUGU_SCAN_UNSAFE;
+    if(!buffer){evidence(s,"allocation",GetLastError(),depth);return BUGU_SCAN_UNSAFE;}
     BuguWorkspaceScan state=BUGU_SCAN_OK;
     FILE_INFO_BY_HANDLE_CLASS cls=FileIdBothDirectoryRestartInfo;
     for(;;){
         if(!GetFileInformationByHandleEx(dir,cls,buffer,SCAN_BYTES)){
-            if(GetLastError()!=ERROR_NO_MORE_FILES)state=disappeared();
+            if(GetLastError()!=ERROR_NO_MORE_FILES){DWORD err=GetLastError();state=disappeared();evidence(s,"enumeration",err,depth);}
             break;
         }
         cls=FileIdBothDirectoryInfo;
         size_t offset=0;
         for(;;){
-            if(offset>SCAN_BYTES-sizeof(FILE_ID_BOTH_DIR_INFO)){state=BUGU_SCAN_UNSAFE;goto done;}
+            if(offset>SCAN_BYTES-sizeof(FILE_ID_BOTH_DIR_INFO)){state=BUGU_SCAN_UNSAFE;evidence(s,"entry_bounds",0,depth);goto done;}
             FILE_ID_BOTH_DIR_INFO *e=(FILE_ID_BOTH_DIR_INFO *)(buffer+offset);
             if(e->FileNameLength%sizeof(wchar_t)||e->FileNameLength>255*sizeof(wchar_t)||
-               offsetof(FILE_ID_BOTH_DIR_INFO,FileName)+e->FileNameLength>SCAN_BYTES-offset){state=BUGU_SCAN_UNSAFE;goto done;}
+               offsetof(FILE_ID_BOTH_DIR_INFO,FileName)+e->FileNameLength>SCAN_BYTES-offset){state=BUGU_SCAN_UNSAFE;evidence(s,"name_bounds",0,depth);goto done;}
             wchar_t name[256];size_t n=e->FileNameLength/sizeof(wchar_t);
             wmemcpy(name,e->FileName,n);name[n]=0;
             if(wcscmp(name,L".")&&wcscmp(name,L"..")){
-                if(++s->entries>SCAN_ENTRIES){state=BUGU_SCAN_LIMIT;goto done;}
-                if(e->FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT){state=BUGU_SCAN_UNSAFE;goto done;}
+                if(++s->entries>SCAN_ENTRIES){state=BUGU_SCAN_LIMIT;evidence(s,"entry_limit",0,depth);goto done;}
+                if(e->FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT){state=BUGU_SCAN_UNSAFE;evidence(s,"reparse",0,depth);goto done;}
                 BOOL is_dir=!!(e->FileAttributes&FILE_ATTRIBUTE_DIRECTORY);
                 HANDLE h=bugu_private_open_monitor_child(dir,name,is_dir);
-                if(h==INVALID_HANDLE_VALUE){state=disappeared();goto done;}
-                if(!bugu_private_inspect(policy,h,is_dir,NULL))state=BUGU_SCAN_UNSAFE;
+                if(h==INVALID_HANDLE_VALUE){DWORD err=GetLastError();state=disappeared();evidence(s,"entry_open",err,depth);goto done;}
+                if(!bugu_private_inspect(policy,h,is_dir,NULL)){state=BUGU_SCAN_UNSAFE;evidence(s,"entry_policy",GetLastError(),depth);}
                 else if(is_dir)state=walk(policy,h,s,depth+1);
                 else{
                     LARGE_INTEGER len;
-                    if(!GetFileSizeEx(h,&len)||len.QuadPart<0)state=BUGU_SCAN_UNSAFE;
-                    else if((unsigned long long)len.QuadPart>s->cap-s->bytes)state=BUGU_SCAN_LIMIT;
+                    if(!GetFileSizeEx(h,&len)||len.QuadPart<0){state=BUGU_SCAN_UNSAFE;evidence(s,"file_size",GetLastError(),depth);}
+                    else if((unsigned long long)len.QuadPart>s->cap-s->bytes){state=BUGU_SCAN_LIMIT;evidence(s,"byte_limit",0,depth);}
                     else s->bytes+=(unsigned long long)len.QuadPart;
                 }
-                if(!CloseHandle(h)&&state==BUGU_SCAN_OK)state=BUGU_SCAN_UNSAFE;
+                if(!CloseHandle(h)&&state==BUGU_SCAN_OK){state=BUGU_SCAN_UNSAFE;evidence(s,"entry_close",GetLastError(),depth);}
                 if(state!=BUGU_SCAN_OK)goto done;
             }
             if(!e->NextEntryOffset)break;
             if(e->NextEntryOffset<offsetof(FILE_ID_BOTH_DIR_INFO,FileName)+e->FileNameLength||
-               e->NextEntryOffset>SCAN_BYTES-offset){state=BUGU_SCAN_UNSAFE;goto done;}
+               e->NextEntryOffset>SCAN_BYTES-offset){state=BUGU_SCAN_UNSAFE;evidence(s,"next_offset",0,depth);goto done;}
             offset+=e->NextEntryOffset;
         }
     }
 done:
     HeapFree(GetProcessHeap(),0,buffer);return state;
 }
-BuguWorkspaceScan bugu_workspace_scan(const BuguPrivatePolicy *policy,const BuguWorkspaceChain *root,unsigned long long cap) {
-    if(!bugu_workspace_check(root)||!bugu_private_inspect(policy,bugu_workspace_leaf(root),TRUE,NULL))return BUGU_SCAN_UNSAFE;
+BuguWorkspaceScan bugu_workspace_scan(const BuguPrivatePolicy *policy,const BuguWorkspaceChain *root,unsigned long long cap,BuguWorkspaceScanInfo *info) {
+    if(info)*info=(BuguWorkspaceScanInfo){"root_check",0,0,0,0};
+    if(!bugu_workspace_check(root)||!bugu_private_inspect(policy,bugu_workspace_leaf(root),TRUE,NULL)){if(info)info->error=GetLastError();return BUGU_SCAN_UNSAFE;}
     for(unsigned attempt=0;attempt<3;++attempt){
         HANDLE h=ReOpenFile(bugu_workspace_leaf(root),FILE_LIST_DIRECTORY|FILE_TRAVERSE|FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE,
            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT);
-        if(h==INVALID_HANDLE_VALUE)return BUGU_SCAN_UNSAFE;
+        if(h==INVALID_HANDLE_VALUE){if(info)*info=(BuguWorkspaceScanInfo){"root_reopen",GetLastError(),0,0,0};return BUGU_SCAN_UNSAFE;}
         BuguPrivateIdentity id;
         BuguWorkspaceScan result=BUGU_SCAN_UNSAFE;
         if(bugu_private_inspect(policy,h,TRUE,&id)&&bugu_private_same_id(&id,&root->ids[root->count-1])){
-            Scan s={.bytes=0,.cap=cap,.entries=0};result=walk(policy,h,&s,0);
-        }
-        if(!CloseHandle(h))return BUGU_SCAN_UNSAFE;
+            Scan s={.bytes=0,.cap=cap,.entries=0,.info=info};result=walk(policy,h,&s,0);
+            if(result==BUGU_SCAN_OK)evidence(&s,"complete",0,0);
+        }else if(info)*info=(BuguWorkspaceScanInfo){"root_identity",GetLastError(),0,0,0};
+        if(!CloseHandle(h)){if(info)*info=(BuguWorkspaceScanInfo){"root_close",GetLastError(),0,0,0};return BUGU_SCAN_UNSAFE;}
         if(result!=BUGU_SCAN_RETRY)return result;
         Sleep(5);
     }

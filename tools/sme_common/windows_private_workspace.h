@@ -22,5 +22,6 @@ BOOL bugu_workspace_private_child(const BuguPrivatePolicy *policy, const BuguWor
 typedef enum { BUGU_SCAN_OK, BUGU_SCAN_LIMIT, BUGU_SCAN_UNSAFE, BUGU_SCAN_RETRY } BuguWorkspaceScan;
 /* Read-only transient shared handles never deny a native writer its rename.
  * Scan actual private regular entries; bound aggregate bytes/depth/inventory. */
-BuguWorkspaceScan bugu_workspace_scan(const BuguPrivatePolicy *policy, const BuguWorkspaceChain *root, unsigned long long cap);
+typedef struct { const char *stage; DWORD error; unsigned depth; unsigned entries; unsigned long long bytes; } BuguWorkspaceScanInfo;
+BuguWorkspaceScan bugu_workspace_scan(const BuguPrivatePolicy *policy, const BuguWorkspaceChain *root, unsigned long long cap, BuguWorkspaceScanInfo *info);
 #endif

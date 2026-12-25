@@ -116,6 +116,18 @@ done:
     printf("{\"schema\":\"bugu.sme.windows-private-workspace/v1\",\"status\":\"created\",\"identity\":\"%ls\"}\n",identity);
     return fflush(stdout)==0?0:2;
 }
+static int workspace_probe(int argc,wchar_t **argv) {
+    BuguPrivatePolicy policy;
+    BuguWorkspaceChain root={0};
+    BuguWorkspaceScanInfo info={"admission",0,0,0,0};
+    BuguWorkspaceScan result=BUGU_SCAN_UNSAFE;DWORD cap=0;
+    if(argc==5&&number(argv[4],1,256u*1024u*1024u,&cap)&&bugu_private_policy_init(&policy)&&
+       bugu_workspace_chain(&root,argv[2])&&bugu_workspace_matches(&root,argv[3]))
+        result=bugu_workspace_scan(&policy,&root,cap,&info);
+    if(!bugu_workspace_close(&root)){result=BUGU_SCAN_UNSAFE;info.stage="chain_close";}
+    printf("{\"schema\":\"bugu.sme.windows-private-workspace-probe/v1\",\"result\":%u,\"stage\":\"%s\",\"error\":%lu,\"depth\":%u,\"entries\":%u,\"bytes\":%llu}\n",(unsigned)result,info.stage,(unsigned long)info.error,info.depth,info.entries,info.bytes);
+    return fflush(stdout)==0&&result==BUGU_SCAN_OK?0:2;
+}
 static BOOL environment(wchar_t *block,size_t cap,const wchar_t *cwd) {
     wchar_t system[4096];UINT n=GetWindowsDirectoryW(system,4096);
     if(!n||n>=4096||system[1]!=L':')return FALSE;
@@ -183,8 +195,8 @@ int wmain(int argc,wchar_t **argv) {
         close_one(&self_pin);bugu_workspace_close(&self_chain);return 2;
     }
     argc-=2;argv+=2;
-    if(argc>1&&(!wcscmp(argv[1],L"--provision-root")||!wcscmp(argv[1],L"--provision-child"))){
-        int result=provision(argc,argv);
+    if(argc>1&&(!wcscmp(argv[1],L"--provision-root")||!wcscmp(argv[1],L"--provision-child")||!wcscmp(argv[1],L"--probe-workspace"))){
+        int result=!wcscmp(argv[1],L"--probe-workspace")?workspace_probe(argc,argv):provision(argc,argv);
         close_one(&self_pin);if(!bugu_workspace_close(&self_chain)||!close_ok)return 2;return result;
     }
     BuguPrivatePolicy policy;
@@ -213,7 +225,7 @@ int wmain(int argc,wchar_t **argv) {
     if(pin==INVALID_HANDLE_VALUE||!sha_pin(pin,sha)){reason="pin_rejected";goto done;}
     for(int i=exe_index;i<argc;++i)if(!argument(cmd,&length,argv[i])){reason="argv_limit";goto done;}
     cmd[length]=0;
-    const char *preflight_scan=scan_reason(bugu_workspace_scan(&policy,&root,work_cap));
+    const char *preflight_scan=scan_reason(bugu_workspace_scan(&policy,&root,work_cap,NULL));
     if(preflight_scan){reason=preflight_scan;goto done;}
     if(!environment(env_block,32767,cwd)){reason="workspace_rejected";goto done;}
     if(swprintf(stdout_name,80,L"%ls.stdout.log",argv[9])<0||swprintf(stderr_name,80,L"%ls.stderr.log",argv[9])<0){reason="argv_limit";goto done;}
@@ -272,7 +284,7 @@ int wmain(int argc,wchar_t **argv) {
             const char *cause=ctrl?ctrl:oerr?oerr:eerr?eerr:now>=deadline?"timeout":NULL;
 #ifdef BUGU_PRIVATE_SUPERVISOR_V1
             if(!cause&&now>=next_scan) {
-                cause=scan_reason(bugu_workspace_scan(&policy,&root,work_cap));
+                cause=scan_reason(bugu_workspace_scan(&policy,&root,work_cap,NULL));
                 next_scan=GetTickCount64()+250;
             }
 #endif
@@ -288,7 +300,7 @@ int wmain(int argc,wchar_t **argv) {
                !bugu_workspace_private_child(&policy,&root,&cwd_chain)||!bugu_workspace_check(&exe_chain)){
                 reason="workspace_changed";goto done;
             }
-            const char *final_scan=scan_reason(bugu_workspace_scan(&policy,&root,work_cap));
+            const char *final_scan=scan_reason(bugu_workspace_scan(&policy,&root,work_cap,NULL));
             if(final_scan&&!terminating){reason=final_scan;terminating=TRUE;}
 #endif
             status=terminating?"interrupted":"normal";if (!terminating) reason="completed";terminal=TRUE;break;

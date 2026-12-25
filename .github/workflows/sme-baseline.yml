@@ -213,6 +213,8 @@ jobs:
           $zigPath = python scripts/install_sme_zig.py "${{ runner.temp }}/sme-zig"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Split-Path -Parent $zigPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Verify actual private workspace scan
+        run: python scripts/check_sme_windows_workspace_probe.py --optimize ${{ matrix.optimize }} --work-dir "${{ runner.temp }}/sme-private-workspace-scan"
       - name: Run Win32 Job Object custody probe
         run: python scripts/check_sme_windows_job_custody.py --optimize ${{ matrix.optimize }} --work-dir "${{ runner.temp }}/sme-job-custody"
       - name: Run Win32 private filesystem and publication probe
