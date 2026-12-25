@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stddef.h>
+#include <stdint.h>
 _Static_assert(sizeof(BuguPrivateIdentity)==32,"identity ABI");
 _Static_assert(offsetof(BuguPrivateIdentity,attributes)==24,"identity attributes ABI");
 _Static_assert(offsetof(BuguPrivateIdentity,links)==28,"identity links ABI");
@@ -39,4 +40,20 @@ BOOL bugu_private_match_bytes(HANDLE file,const unsigned char *bytes,size_t len)
         bytes+=n;len-=n;
     }
     return TRUE;
+}
+
+BOOL bugu_private_file_length(HANDLE file,size_t *len) {
+    LARGE_INTEGER size;
+    if(!bugu_private_ordinary(file,FALSE,NULL)||!GetFileSizeEx(file,&size)||size.QuadPart<0||
+       (ULONGLONG)size.QuadPart>SIZE_MAX)return FALSE;
+    *len=(size_t)size.QuadPart;return TRUE;
+}
+BOOL bugu_private_read_exact(HANDLE file,unsigned char *bytes,size_t len) {
+    LARGE_INTEGER zero={0};size_t size=0,remaining=len;
+    if(!bugu_private_file_length(file,&size)||size!=len||!SetFilePointerEx(file,zero,NULL,FILE_BEGIN))return FALSE;
+    while(remaining){DWORD n=(DWORD)(remaining>65536?65536:remaining),actual=0;
+        if(!ReadFile(file,bytes,n,&actual,NULL)||actual!=n)return FALSE;
+        bytes+=n;remaining-=n;
+    }
+    return bugu_private_file_length(file,&size)&&size==len;
 }

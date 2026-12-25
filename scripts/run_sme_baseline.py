@@ -152,7 +152,9 @@ def main():
                 if os.name != "nt":
                     raise RuntimeError("Windows Graph publication lane requires native Windows")
                 lanes = {"windows-graph-save": ["sme-author-graph-project-v3-build",
-                                                "sme-author-graph-windows-save-fault-probe-build"]}
+                                                "sme-author-graph-windows-save-fault-probe-build",
+                                                "sme-scene-graph-project-v3-build",
+                                                "sme-scene-graph-windows-host-fault-probe-build"]}
             elif args.lane == "graph-build-host":
                 if os.name != "posix":
                     raise RuntimeError("independent Graph host currently requires Linux")
@@ -176,6 +178,14 @@ def main():
                                  str(ROOT / "scripts/check_sme_graph_windows_save.py"),
                                  "--bin-dir", str(prefix / "bin"),
                                  "--work-dir", str(out / "windows-graph-save-inputs")]) and ok
+                        if (out / "windows-graph-save-inputs" / "result.json").exists():
+                            ok = run("windows-graph-host", [sys.executable,
+                                     str(ROOT / "scripts/check_sme_graph_windows_host.py"),
+                                     "--bin-dir", str(prefix / "bin"),
+                                     "--build-dir", str(out / "windows-graph-save-inputs"),
+                                     "--work-dir", str(out / "windows-graph-host-inputs")]) and ok
+                        else:
+                            ok = False
                 elif name == "graph-build-host":
                     prefix = out / "graph-host-native"
                     command += ["--prefix", str(prefix)]

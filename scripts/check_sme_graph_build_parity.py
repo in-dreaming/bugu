@@ -2,8 +2,8 @@
 """Compare only exact artifact metadata from independent native Graph processes.
 
 No media copied between jobs. Matching complete five-file inventories assert
-byte identity via SHA-256, not actual native Windows playback. The Linux host
-and oracle execute the matching bundle; Windows-native runner is still out of scope.
+byte identity via SHA-256. Actual native Windows hosts independently consume
+the matched bundles; exact WAV identities bind them to the Linux PCM oracle.
 """
 import argparse
 import json
@@ -16,6 +16,8 @@ def main():
     p.add_argument("--linux",type=Path,required=True)
     p.add_argument("--windows-debug",type=Path,required=True)
     p.add_argument("--windows-release-safe",type=Path,required=True)
+    p.add_argument("--windows-debug-host",type=Path,required=True)
+    p.add_argument("--windows-release-safe-host",type=Path,required=True)
     args=p.parse_args()
     records={}
     for name,path in [("linux",args.linux),("windows-debug",args.windows_debug),
@@ -35,7 +37,8 @@ def main():
     linux=records["linux"]
     require(linux["oracle_mismatches"]==[0,0] and all(x>0 for x in linux["oracle_samples"]) and
             linux["resources_retired"] and linux["worker_joined"] and
-            len(linux["causal_gain_windows"])==len(ROUTE) and len(linux["onsets"])==len(ROUTE)-1,
+            len(linux["causal_gain_windows"])==len(ROUTE) and len(linux["onsets"])==len(ROUTE)-1 and
+            linux["linux_failure_diagnostic"]=="PayloadMismatch" and linux["linux_failed_diagnostic_wav_frames"]==0,
             "independent host/oracle or causal witness missing")
     for name in ["windows-debug","windows-release-safe"]:
         case=records[name]
@@ -50,9 +53,17 @@ def main():
                     f"{name} {build}: full native Build summary diverged")
         require(case["gain_saved_project_sha256"]==linux["gain_saved_project_sha256"],
                 f"{name} gain edit source diverged")
-    receipt(status="PASS",profile="ordinary graph native build cross-platform parity",
+    for name,path in [("windows-debug",args.windows_debug_host),("windows-release-safe",args.windows_release_safe_host)]:
+        host=json.loads(path.read_text(encoding="utf-8"))
+        require(host["status"]=="PASS" and host["expected_route"]==ROUTE and host["worker_joined"] and host["resources_retired"] and
+                host["original_bundles_unchanged"] and host["unknown_visible_exact"] and not host["failed_output_has_playable_wav"] and
+                host["known_failure_diagnostic"]=="PayloadMismatch",f"{name} native host result incomplete")
+        require(host["input_bundle_sha256"]==[linux["builds"][x]["summary"]["bank_sha256"] for x in ("A","B")],f"{name} host consumed wrong Banks")
+        for field in ("wav_sha256","executed_edges","onsets"):
+            require(host[field]==linux[field],f"{name}: native host {field} mismatch: {host[field]} != {linux[field]}")
+    receipt(status="PASS",profile="ordinary graph native build and runtime cross-platform parity",
             build_count=3,windows_configurations=2,matching_file_comparisons=30,
             linux_host_oracle_samples=linux["oracle_samples"],linux_host_mismatches=linux["oracle_mismatches"],
             causal_gain_windows=linux["causal_gain_windows"],onsets=linux["onsets"],
-            windows_native_host=False,release_qualified=False)
+            windows_native_host=True,windows_host_wav_comparisons=4,release_qualified=False)
 if __name__=="__main__":main()

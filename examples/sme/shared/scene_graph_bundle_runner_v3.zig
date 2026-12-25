@@ -14,6 +14,7 @@ const overlay_bundle = @import("sme-scene-stinger-bundle-v1");
 const tempo_sidechain_bundle = @import("sme-scene-constant-tempo-stinger-sidechain-bundle-v1");
 const sidechain_bundle = @import("sme-scene-sidechain-bundle-v1");
 const authored_bundle = @import("sme-authored-scene-bundle-v1");
+pub const windows_writer = @import("sme-author-windows-private-writer");
 const quantum: u32 = 256;
 const max_frames: u32 = 1048576;
 const max_render_quanta: usize = max_frames / quantum;
@@ -1223,10 +1224,118 @@ const Host = struct {
     }
 };
 
-pub const Args = struct { output: []const u8, bundle_dir: []const u8, hold_loop_boundary: bool = false };
+/// Runtime, worker/session custody, and filesystem publication are distinct.
+/// Presence of a WAV or a passed report is not a process success receipt.
+pub const WindowsResult = struct {
+    runtime: enum { not_run, passed, failed } = .not_run,
+    custody: enum { none, closed, unknown } = .none,
+    publication_attempted: bool = false,
+    publication: windows_writer.Outcome = .{ .reason = "NotAttempted" },
+};
+pub const Args = struct {
+    output: []const u8,
+    bundle_dir: []const u8,
+    hold_loop_boundary: bool = false,
+    windows_result: ?*WindowsResult = null,
+    windows_fault: windows_writer.Fault = .none,
+};
 pub const Outcome = struct { passed: bool, error_name: ?[]const u8, cleanup_error: ?[]const u8, custody_closed: bool };
 
+/// Windows ordinary host only. Directory and all five ordinary files remain
+/// acquired through playback and the private publication transaction.
+const WindowsRun = struct {
+    source: windows_writer.Chain,
+    destination: windows_writer.Chain,
+    policy: *windows_writer.c.BuguPrivatePolicy,
+    leaf: []const u8,
+    files: [bundle.filenames.len]windows_writer.CapturedRead = undefined,
+    count: usize = 0,
+
+    fn acquire(args: Args) !WindowsRun {
+        if (args.output.len < 4 or args.output.len > 4096) return error.InvalidOutputPath;
+        const split = std.mem.lastIndexOfAny(u8, args.output, "/\\") orelse return error.InvalidOutputPath;
+        const parent = args.output[0..if (split == 2) split + 1 else split];
+        const leaf = args.output[split + 1 ..];
+        try windows_writer.validateLeaf(leaf);
+        var source = try windows_writer.Chain.acquire(args.bundle_dir);
+        errdefer source.deinit();
+        var dest = try windows_writer.Chain.acquire(parent);
+        errdefer dest.deinit();
+        try windows_writer.Chain.requireDisjoint(&source, &dest, source.dir());
+        const native = windows_writer.c;
+        const policy = native.bugu_writer_policy_new() orelse return error.PrivatePolicyInitFailed;
+        errdefer native.bugu_writer_policy_free(policy);
+        var id: native.BuguPrivateIdentity = undefined;
+        if (native.bugu_private_inspect(policy, dest.handle(), 1, &id) == 0) return error.UnsupportedWindowsPublication;
+        var self: WindowsRun = .{ .source = source, .destination = dest, .policy = policy, .leaf = leaf };
+        errdefer for (self.files[0..self.count]) |*member| member.deinit(a, false);
+        const caps = [_]usize{ max_bank_bytes, wire.max_policy_bytes, max_script_bytes, wire.max_provenance_bytes, bundle.max_manifest_bytes };
+        try self.checkInventory();
+        for (bundle.filenames, caps, &self.files) |name, cap, *member| {
+            member.* = try windows_writer.CapturedRead.acquire(a, source.handle(), name, cap);
+            self.count += 1;
+        }
+        try self.verify();
+        return self;
+    }
+    fn deinit(self: *WindowsRun, retain_bank: bool) void {
+        // Unknown Worker custody retains the actual bank allocation. Files
+        // are only a captured startup capability; Worker uses copied memory.
+        for (self.files[0..self.count], 0..) |*file, index| file.deinit(a, retain_bank and index == 0);
+        windows_writer.c.bugu_writer_policy_free(self.policy);
+        self.destination.deinit();
+        self.source.deinit();
+    }
+    fn checkInventory(self: *const WindowsRun) !void {
+        var seen: u8 = 0;
+        // Use a separately acquired iterator relative to the held root, not
+        // a path re-open or the minimally privileged ancestor handle itself.
+        var directory = try self.source.dir().openDir(io, ".", .{ .iterate = true, .follow_symlinks = false });
+        defer directory.close(io);
+        var iter = directory.iterate();
+        while (try iter.next(io)) |entry| {
+            if (entry.kind != .file) return error.UnexpectedBundleEntry;
+            const index = for (bundle.filenames, 0..) |name, i| {
+                if (std.mem.eql(u8, name, entry.name)) break i;
+            } else return error.UnexpectedBundleEntry;
+            const bit = @as(u8, 1) << @as(u3, @intCast(index));
+            if (seen & bit != 0) return error.UnexpectedBundleEntry;
+            seen |= bit;
+        }
+        if (seen != 31) return error.IncompleteBundle;
+    }
+    fn verify(self: *const WindowsRun) !void {
+        try windows_writer.Chain.requireDisjoint(&self.source, &self.destination, self.source.dir());
+        try self.checkInventory();
+        for (self.files[0..self.count]) |*member| try member.verify(self.source.handle());
+    }
+    fn validate(raw: *anyopaque, selected_io: std.Io, root: std.Io.Dir) !void {
+        _ = selected_io;
+        _ = root; // prepared writer already checks complete output IDs, bytes, DACL & inventory
+        const self: *WindowsRun = @ptrCast(@alignCast(raw));
+        try self.verify();
+    }
+};
+
+/// Existing POSIX path writes synchronously. Windows keeps references to
+/// already owned artifact buffers (no second WAV copy), then publishes the
+/// complete bounded plan with the held private writer.
+const OutputSink = struct {
+    directory: ?std.Io.Dir,
+    files: [12]windows_writer.File = undefined,
+    count: usize = 0,
+    fn write(self: *OutputSink, name: []const u8, bytes: []const u8, written: *usize) !Artifact {
+        if (self.directory) |dir| return writeFresh(dir, name, bytes, written);
+        if (bytes.len > max_output_bytes or written.* > max_output_bytes - bytes.len or self.count == self.files.len) return error.OutputBudgetExceeded;
+        self.files[self.count] = .{ .path = name, .bytes = bytes };
+        self.count += 1;
+        written.* += bytes.len;
+        return .{ .name = name, .bytes = bytes.len, .sha256 = digest(bytes) };
+    }
+};
+
 fn executeWithBudget(init: std.process.Init, args: Args, budget: *Budget, mode: Mode) !Outcome {
+    if (args.windows_result != null and mode != .scene) return error.UnsupportedWindowsPublication;
     if (mode == .authored) return executeAuthoredWithBudget(init, args, budget);
     if (args.hold_loop_boundary and mode != .scene) return error.UnsupportedCapability;
     const overlay_mode = mode != .scene;
@@ -1235,27 +1344,41 @@ fn executeWithBudget(init: std.process.Init, args: Args, budget: *Budget, mode: 
     const constant_overlay_mode = mode == .constant_tempo_overlay;
     io = init.io;
     a = budget.allocator();
-    const root = try openInputBundle(args.bundle_dir);
-    defer root.close(io);
+    var windows: ?WindowsRun = null;
+    if (args.windows_result) |terminal| {
+        terminal.* = .{};
+        if (comptime builtin.os.tag != .windows) return error.UnsupportedWindowsPublication;
+        if (mode != .scene or args.hold_loop_boundary) return error.UnsupportedWindowsPublication;
+        if (comptime builtin.os.tag == .windows) windows = try WindowsRun.acquire(args);
+    } else if (comptime builtin.os.tag == .windows) return error.UnsupportedWindowsPublication;
+    defer if (comptime builtin.os.tag == .windows) if (windows) |*ctx| {
+        ctx.deinit(args.windows_result.?.custody == .unknown);
+    };
+    const root = if (comptime builtin.os.tag == .windows)
+        if (windows) |*ctx| ctx.source.dir() else return error.UnsupportedWindowsPublication
+    else
+        try openInputBundle(args.bundle_dir);
+    defer if (windows == null) root.close(io);
     if (overlay_mode) try validateOverlayInventory(root, sidechain_mode);
-    const input_bundle = try root.openDir(io, if (overlay_mode) "scene" else ".", .{ .iterate = true, .follow_symlinks = false });
-    defer input_bundle.close(io);
-    try validateBundleInventory(input_bundle);
-    const output = try createOutputDir(args.output, root);
-    defer output.close(io);
+    const input_bundle = if (windows != null) root else try root.openDir(io, if (overlay_mode) "scene" else ".", .{ .iterate = true, .follow_symlinks = false });
+    defer if (windows == null) input_bundle.close(io);
+    if (windows == null) try validateBundleInventory(input_bundle);
+    const output = if (windows != null) null else try createOutputDir(args.output, root);
+    defer if (output) |dir| dir.close(io);
+    var sink: OutputSink = .{ .directory = output };
     var report: Report = .{ .held_loop_boundary = args.hold_loop_boundary };
     if (args.hold_loop_boundary) {
         report.schema = "bugu.sme.scene-loop-witness-report/v1";
         report.oracle_scope = "explicit held-initial-state program after full bundle verification; source script is verified but not executed; actual PCM across four-bar media wrap requires independent oracle";
     }
-    const manifest_bytes = try readInputAt(input_bundle, bundle.manifest_filename, bundle.max_manifest_bytes);
-    defer a.free(manifest_bytes);
-    const policy_bytes = try readInputAt(input_bundle, bundle.policy_filename, wire.max_policy_bytes);
-    defer a.free(policy_bytes);
-    const provenance_bytes = try readInputAt(input_bundle, bundle.provenance_filename, wire.max_provenance_bytes);
-    defer a.free(provenance_bytes);
-    const script_bytes = try readInputAt(input_bundle, bundle.script_filename, max_script_bytes);
-    defer a.free(script_bytes);
+    const manifest_bytes = if (windows) |*ctx| ctx.files[4].bytes else try readInputAt(input_bundle, bundle.manifest_filename, bundle.max_manifest_bytes);
+    defer if (windows == null) a.free(manifest_bytes);
+    const policy_bytes = if (windows) |*ctx| ctx.files[1].bytes else try readInputAt(input_bundle, bundle.policy_filename, wire.max_policy_bytes);
+    defer if (windows == null) a.free(policy_bytes);
+    const provenance_bytes = if (windows) |*ctx| ctx.files[3].bytes else try readInputAt(input_bundle, bundle.provenance_filename, wire.max_provenance_bytes);
+    defer if (windows == null) a.free(provenance_bytes);
+    const script_bytes = if (windows) |*ctx| ctx.files[2].bytes else try readInputAt(input_bundle, bundle.script_filename, max_script_bytes);
+    defer if (windows == null) a.free(script_bytes);
     const envelope_bytes = if (overlay_mode) try readInputAt(root, "envelope.json", overlay_bundle.max_manifest_bytes) else null;
     defer if (envelope_bytes) |bytes| a.free(bytes);
     const project_bytes = if (overlay_mode) try readInputAt(root, "project.toml", overlay_bundle.max_project_bytes) else null;
@@ -1285,10 +1408,11 @@ fn executeWithBudget(init: std.process.Init, args: Args, budget: *Budget, mode: 
     var host: ?*Host = null;
     defer if (host == null or (host.?.worker_custody_clear and report.session_closed and report.provider_destroyed)) {
         if (host) |value| a.destroy(value);
-        if (bank) |bytes| a.free(bytes);
+        if (windows == null) if (bank) |bytes| a.free(bytes);
         a.free(pcm);
     };
-    run(input_bundle, .{ .bank = "", .manifest = manifest_bytes, .policy = policy_bytes, .script = script_bytes, .provenance = provenance_bytes }, &bank, &report, pcm, &host, overlay_run) catch |err| {
+    if (args.windows_result) |terminal| terminal.custody = .unknown;
+    run(input_bundle, .{ .bank = "", .manifest = manifest_bytes, .policy = policy_bytes, .script = script_bytes, .provenance = provenance_bytes }, &bank, if (windows) |*ctx| ctx.files[0].bytes else null, &report, pcm, &host, overlay_run) catch |err| {
         report.error_name = @errorName(err);
     };
     if (host) |value| {
@@ -1301,6 +1425,15 @@ fn executeWithBudget(init: std.process.Init, args: Args, budget: *Budget, mode: 
         report.control_ticks = value.ticks;
         report.render_quanta = value.quanta;
     }
+    if (args.windows_result) |terminal| {
+        terminal.custody = if (host == null) .none else if (host.?.worker_custody_clear and report.session_closed and report.provider_destroyed) .closed else .unknown;
+        if (terminal.custody == .unknown) {
+            // Never read or publish potentially live Worker-owned artifacts.
+            terminal.runtime = .failed;
+            terminal.publication.reason = "RuntimeCustodyUnknown";
+            return .{ .passed = false, .error_name = report.error_name orelse "RuntimeCustodyUnknown", .cleanup_error = report.cleanup_error, .custody_closed = false };
+        }
+    }
     const rendered = pcm[0..@as(usize, @intCast(report.rendered_frames * 2))];
     report.metrics = analyze(rendered);
     report.warnings = .{ .silent_or_low_rms = report.metrics.rms < 0.00001, .clipped_samples = report.metrics.clipped_samples != 0 };
@@ -1311,39 +1444,52 @@ fn executeWithBudget(init: std.process.Init, args: Args, budget: *Budget, mode: 
         (!overlay_mode or (overlay_fact.submitted_frame != null and overlay_fact.effective_frame != null and overlay_fact.terminal_reason != null and overlay_fact.acknowledged and overlay_fact.preparation_failure == null)) and
         (!sidechain_mode or (sidechain_fact.installed != null and sidechain_fact.retired != null and sidechain_fact.retired.?.retirement_frame != null and sidechain_fact.retired.?.reserved_bytes == 0));
     report.result = if (passed) "passed" else "failed";
+    if (args.windows_result) |terminal| terminal.runtime = if (passed) .passed else .failed;
     report.requested_allocator_peak_before_artifact_bytes = budget.peak.load(.acquire);
     var artifacts: [11]Artifact = undefined;
     var artifact_count: usize = 0;
     var written: usize = 0;
-    if (report.metrics.finite) {
-        const buffer = try a.alloc(u8, @as(usize, max_frames) * 4 + 128);
-        defer a.free(buffer);
+    var retained_wav: ?[]u8 = null;
+    defer if (retained_wav) |bytes| a.free(bytes);
+    // Private Windows failed output is clearly diagnostic. No usable WAV
+    // name or report.output_sha256 may advertise unsuccessful playback.
+    if (report.metrics.finite and (windows == null or passed or report.rendered_frames != 0)) {
+        const bytes_for_wav = if (windows != null) @as(usize, @intCast(report.rendered_frames)) * 4 + 128 else @as(usize, max_frames) * 4 + 128;
+        const buffer = try a.alloc(u8, bytes_for_wav);
+        defer if (windows == null) a.free(buffer);
+        if (windows != null) retained_wav = buffer;
         var writer = std.Io.Writer.fixed(buffer);
         try audio.device.writeWavHeader(&writer, @intCast(report.rendered_frames), 48000, audio.device.channel_layout.stereo);
         try audio.device.writeWavSamples(&writer, rendered);
-        artifacts[artifact_count] = try writeFresh(output, "output.wav", writer.buffered(), &written);
-        report.output_sha256 = artifacts[artifact_count].sha256;
+        artifacts[artifact_count] = try sink.write(if (windows != null and !passed) "diagnostic.wav" else "output.wav", writer.buffered(), &written);
+        if (windows == null or passed) report.output_sha256 = artifacts[artifact_count].sha256;
         artifact_count += 1;
     }
     for ([_][]const u8{ "script.json", "bundle-manifest.json", "scene-policy.json", "preview-provenance.json" }, [_][]const u8{ script_bytes, manifest_bytes, policy_bytes, provenance_bytes }) |name, bytes| {
-        artifacts[artifact_count] = try writeFresh(output, name, bytes, &written);
+        artifacts[artifact_count] = try sink.write(name, bytes, &written);
         artifact_count += 1;
     }
     if (overlay_mode) for ([_][]const u8{ "envelope.json", "project.toml", "overlay.json", "overlay.wav" }, [_][]const u8{ envelope_bytes.?, project_bytes.?, definition_bytes.?, audio_bytes.? }) |name, bytes| {
-        artifacts[artifact_count] = try writeFresh(output, name, bytes, &written);
+        artifacts[artifact_count] = try sink.write(name, bytes, &written);
         artifact_count += 1;
     };
     if (sidechain_bytes) |bytes| {
-        artifacts[artifact_count] = try writeFresh(output, "sidechain.json", bytes, &written);
+        artifacts[artifact_count] = try sink.write("sidechain.json", bytes, &written);
         artifact_count += 1;
     }
     const report_bytes = if (constant_sidechain_mode) try boundedJson(.{ .schema = "bugu.sme.scene-constant-tempo-stinger-sidechain-report/v1", .profile = tempo_sidechain_bundle.profile, .bpm = tempo_sidechain_verified.?.bpm, .runtime_config = .{ .kind = @tagName(configuration.kind), .quantum_frames = configuration.quantum_frames, .min_plan_lead_frames = rt.scheduler.default_profile.min_plan_lead_frames, .late_race_budget_frames = rt.scheduler.default_profile.late_race_budget_frames }, .qualification = "runtime_execution_only", .pcm_qualified = false, .scene = report, .overlay = overlay_fact, .sidechain = sidechain_fact }, max_report_bytes) else if (sidechain_mode) try boundedJson(.{ .schema = "bugu.sme.scene-sidechain-report/v1", .qualification = "runtime_execution_only", .pcm_qualified = false, .scene = report, .overlay = overlay_fact, .sidechain = sidechain_fact }, max_report_bytes) else if (overlay_mode) try boundedJson(.{ .schema = if (constant_overlay_mode) "bugu.sme.scene-constant-tempo-stinger-report/v1" else "bugu.sme.scene-stinger-report/v1", .scene = report, .overlay = overlay_fact }, max_report_bytes) else try boundedJson(report, max_report_bytes);
     defer a.free(report_bytes);
-    artifacts[artifact_count] = try writeFresh(output, "report.json", report_bytes, &written);
+    artifacts[artifact_count] = try sink.write("report.json", report_bytes, &written);
     artifact_count += 1;
     const manifest = try boundedJson(.{ .schema = if (constant_sidechain_mode) "bugu.sme.scene-constant-tempo-stinger-sidechain-artifacts/v1" else if (sidechain_mode) "bugu.sme.scene-sidechain-artifacts/v1" else if (constant_overlay_mode) "bugu.sme.scene-constant-tempo-stinger-artifacts/v1" else if (overlay_mode) "bugu.sme.scene-stinger-artifacts/v1" else "bugu.sme.scene-project-artifacts/v3", .result = report.result, .files = artifacts[0..artifact_count], .listed_bytes = written, .output_budget_bytes = max_output_bytes, .self_hash_excluded = true }, 65536);
     defer a.free(manifest);
-    _ = try writeFresh(output, "artifacts.json", manifest, &written);
+    _ = try sink.write("artifacts.json", manifest, &written);
+    if (comptime builtin.os.tag == .windows) if (windows) |*ctx| {
+        const terminal = args.windows_result.?;
+        try ctx.verify();
+        terminal.publication_attempted = true;
+        terminal.publication = windows_writer.publishValidated(a, io, ctx.policy, ctx.destination.handle(), ctx.leaf, .{ .directories = &.{}, .files = sink.files[0..sink.count] }, args.windows_fault, .{ .context = ctx, .check = WindowsRun.validate });
+    };
     return .{ .passed = passed, .error_name = report.error_name, .cleanup_error = report.cleanup_error, .custody_closed = report.worker_joined and report.session_closed and report.provider_destroyed };
 }
 fn executeAuthoredWithBudget(init: std.process.Init, args: Args, budget: *Budget) !Outcome {
@@ -1507,9 +1653,9 @@ fn runAuthored(bank: []const u8, resolved: bundle.Resolved, report: *Report, pcm
     try host.play(try Program.fromResolved(&host.resolved));
 }
 
-fn run(input_bundle: std.Io.Dir, input: bundle.Inputs, bank: *?[]u8, report: *Report, pcm: []f32, host_out: *?*Host, overlay: ?OverlayRun) !void {
-    bank.* = try readInputAt(input_bundle, bundle.bank_filename, max_bank_bytes);
-    try validateBundleInventory(input_bundle);
+fn run(input_bundle: std.Io.Dir, input: bundle.Inputs, bank: *?[]u8, captured_bank: ?[]u8, report: *Report, pcm: []f32, host_out: *?*Host, overlay: ?OverlayRun) !void {
+    bank.* = if (captured_bank) |bytes| bytes else try readInputAt(input_bundle, bundle.bank_filename, max_bank_bytes);
+    if (captured_bank == null) try validateBundleInventory(input_bundle);
     report.bank_sha256 = digest(bank.*.?);
     var diagnostic: bundle.Diagnostic = .{};
     var files = input;

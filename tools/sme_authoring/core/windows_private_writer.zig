@@ -17,6 +17,7 @@ pub const c = struct {
     pub extern "c" fn bugu_private_open_volume_root([*:0]const u16) HANDLE;
     pub extern "c" fn bugu_private_open_ordinary_child(HANDLE, [*:0]const u16) HANDLE;
     pub extern "c" fn bugu_private_open_ordinary_file(HANDLE, [*:0]const u16) HANDLE;
+    pub extern "c" fn bugu_private_open_held_read(HANDLE, [*:0]const u16) HANDLE;
     pub extern "c" fn bugu_private_ordinary(HANDLE, c_int, *BuguPrivateIdentity) c_int;
     pub extern "c" fn bugu_private_component([*:0]const u16) c_int;
     pub extern "c" fn bugu_private_bootstrap(*const BuguPrivatePolicy, HANDLE, [*:0]const u16) HANDLE;
@@ -28,6 +29,8 @@ pub const c = struct {
     pub extern "c" fn bugu_private_publish(*const BuguPrivatePolicy, HANDLE, *const BuguPrivateIdentity, HANDLE, [*:0]const u16, *BuguPrivateIdentity) c_int;
     pub extern "c" fn bugu_private_write_bytes(HANDLE, [*]const u8, usize) c_int;
     pub extern "c" fn bugu_private_match_bytes(HANDLE, [*]const u8, usize) c_int;
+    pub extern "c" fn bugu_private_file_length(HANDLE, *usize) c_int;
+    pub extern "c" fn bugu_private_read_exact(HANDLE, [*]u8, usize) c_int;
 };
 comptime {
     if (@sizeOf(c.BuguPrivateIdentity) != 32 or @offsetOf(c.BuguPrivateIdentity, "attributes") != 24 or @offsetOf(c.BuguPrivateIdentity, "links") != 28) @compileError("private identity ABI mismatch");
@@ -63,6 +66,49 @@ fn leafWide(path: []const u8, out: *[256]u16) ![:0]const u16 {
     if (c.bugu_private_component(z.ptr) == 0) return error.InvalidComponent;
     return z;
 }
+pub fn validateLeaf(name: []const u8) !void {
+    var buf: [256]u16 = undefined;
+    _ = try leafWide(name, &buf);
+}
+/// Flat bundle member held from acquisition through runtime and publication.
+/// Synchronous native read avoids treating a Win32 synchronous handle as an
+/// overlapped Zig Io file. Open denies write/delete sharing.
+pub const CapturedRead = struct {
+    handle: Handle,
+    identity: Id,
+    bytes: []u8,
+    name: []const u8,
+
+    pub fn acquire(allocator: std.mem.Allocator, root: Handle, name: []const u8, cap: usize) !CapturedRead {
+        var buf: [256]u16 = undefined;
+        const h = c.bugu_private_open_held_read(root, (try leafWide(name, &buf)).ptr);
+        if (!valid(h)) return error.UnsafeWindowsSourceEntry;
+        errdefer close(h);
+        var id: Id = undefined;
+        var len: usize = 0;
+        if (c.bugu_private_ordinary(h, 0, &id) == 0 or c.bugu_private_file_length(h, &len) == 0) return error.UnsafeWindowsSourceEntry;
+        if (len > cap) return error.ResourceLimit;
+        const bytes = try allocator.alloc(u8, len);
+        errdefer allocator.free(bytes);
+        if (c.bugu_private_read_exact(h, bytes.ptr, len) == 0) return error.ProtectedInputChanged;
+        return .{ .handle = h, .identity = id, .bytes = bytes, .name = name };
+    }
+    pub fn deinit(self: *CapturedRead, allocator: std.mem.Allocator, retain_bytes: bool) void {
+        close(self.handle);
+        if (!retain_bytes) allocator.free(self.bytes);
+    }
+    pub fn verify(self: *const CapturedRead, root: Handle) !void {
+        var buf: [256]u16 = undefined;
+        const h = c.bugu_private_open_held_read(root, (try leafWide(self.name, &buf)).ptr);
+        if (!valid(h)) return error.ProtectedInputChanged;
+        defer close(h);
+        var actual: Id = undefined;
+        var held: Id = undefined;
+        if (c.bugu_private_ordinary(self.handle, 0, &held) == 0 or c.bugu_private_same_id(&held, &self.identity) == 0 or
+            c.bugu_private_ordinary(h, 0, &actual) == 0 or c.bugu_private_same_id(&actual, &self.identity) == 0 or
+            c.bugu_private_match_bytes(h, self.bytes.ptr, self.bytes.len) == 0) return error.ProtectedInputChanged;
+    }
+};
 fn valid(h: Handle) bool {
     return h != null and h != c.INVALID_HANDLE_VALUE;
 }

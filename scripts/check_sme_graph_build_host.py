@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import sys
 import subprocess
+import shutil
 import wave
 
 from check_sme_graph_read_process import FIXTURE, restore, successful
@@ -127,7 +128,24 @@ def main():
     require(inventory(source)==prior and inventory(saved)==gain_inventory and
             inventory(target_a)==a["inventory"] and inventory(target_b)==b["inventory"] and
             not any(cwd.iterdir()) and all(sha(Path(k))==v for k,v in hashes.items()),"source or runtime bundle mutated")
-    summary={"status":"PASS","builds":{"default":default,"A":a,"B":b},"expected_route":ROUTE,
+    # Existing POSIX failure behavior must remain intact. A real five-file
+    # Bank mismatch can leave an empty output.wav, report and manifest; this
+    # is diagnostic only and must never be counted as successful execution.
+    bad=work/"bad bundle";shutil.copytree(target_a,bad)
+    file=bad/"bank.smebank";payload=bytearray(file.read_bytes());payload[-1]^=1;file.write_bytes(payload)
+    protected_bad=inventory(bad)
+    diagnostic=work/"failed diagnostic"
+    failed=run("linux-actual-failed-bank",[host,"--bundle",bad,"--output-dir",diagnostic],cwd)
+    require(failed.returncode==1 and not failed.stdout and b"PayloadMismatch" in failed.stderr,"Linux failed Bank misclassified")
+    failed_report=json.loads((diagnostic/"report.json").read_text(encoding="utf-8"))
+    failed_artifacts=json.loads((diagnostic/"artifacts.json").read_text(encoding="utf-8"))
+    require(failed_report["result"]==failed_artifacts["result"]=="failed" and failed_report["rendered_frames"]==0 and
+            not failed_report["worker_started"] and failed_report["error_name"]=="PayloadMismatch" and
+            inventory(bad)==protected_bad and inventory(target_a)==a["inventory"],"Linux failure evidence lost")
+    require((diagnostic/"output.wav").exists(),"legacy failed diagnostic WAV unexpectedly removed")
+    with wave.open(str(diagnostic/"output.wav"),"rb") as wav:
+        require(wav.getnframes()==0,"pre-admission failure emitted PCM")
+    summary={"status":"PASS","linux_failure_diagnostic":"PayloadMismatch","linux_failed_diagnostic_wav_frames":0,"builds":{"default":default,"A":a,"B":b},"expected_route":ROUTE,
              "gain_saved_project_sha256":sha(saved/"project.toml"),"causal_gain_windows":causal,
              "executed_edges":ra["route_edge_ids"],"onsets":[t["onset_frame"] for t in ra["transitions"]],
              "oracle_samples":[host_data[x]["oracle"]["metrics"]["compared_samples"] for x in ("A","B")],
