@@ -12,7 +12,7 @@ import { canResubmitPending } from '../web/recovery.ts';
 
 const html = await readFile(new URL('../web/index.html', import.meta.url), 'utf8');
 class Element {
-  constructor(tag='div') { this.tag=tag; this.children=[]; this.hidden=false; this.disabled=false; this._value=null; this.dataset={}; this.attributes=new Map(); this.events=new Map(); this.classList={add(){},remove(){},toggle(){}}; this.style={setProperty(){}}; this.paused=true; this.currentTime=0; }
+  constructor(tag='div') { this.tag=tag; this.children=[]; this.hidden=false; this.disabled=false; this._value=null; this.dataset={}; this.attributes=new Map(); this.events=new Map(); this.classList={add(){},remove(){},toggle(){}}; this.style={setProperty(){}}; this.paused=true; this.playCount=0; this.currentTime=0; }
   get value() { return this._value ?? (this.tag==='select' ? this.children[0]?.value ?? '' : ''); }
   set value(value) { this._value=this.tag==='select' && !this.children.some(x=>x.value===value) ? '' : value; }
   get options() { return this.children; }
@@ -26,15 +26,21 @@ class Element {
   removeAttribute(name) { this.attributes.delete(name); if(name==='src')this.src=''; }
   getAttribute(name) { return name==='src'?this.src||null:this.attributes.get(name)??null; }
   setCustomValidity(message) { this.validationMessage=message; }
-  reportValidity() {} pause() { this.paused=true; } load() {} focus() {} select() {}
+  reportValidity() {} pause() { this.paused=true; } play() { this.playCount++; this.paused=false; return Promise.resolve(); } load() {} focus() {} select() {}
   showModal() { this.open=true; } close() { this.open=false; this.emit('close'); }
 }
 class Option extends Element { constructor(text,value) { super('option'); this.textContent=text; this.value=value; } }
 const strip = text => stripTypeScriptTypes(text,{mode:'strip'}).replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
-const appSource=strip(await readFile(new URL('../web/app.ts',import.meta.url),'utf8')).replace('void initialize();',`globalThis.app={initialize,setSession,render,destroyRoute:()=>routeAudition.destroy(),routeSelection:()=>routeAudition.selection(),loadAudio,isAudioCurrent,submitPending,cancelOperation,getPending:()=>pending,getSession:()=>session,finishOperation,refreshRecovery,startOperation,sendCommand,prepBusy:value=>{setPreparationBusy(value);render();},busy:value=>{loading=value;render();},forgetRecovery:()=>{recovery=null;recoveryUnavailable=true;}};`);
+const appSource=strip(await readFile(new URL('../web/app.ts',import.meta.url),'utf8')).replace('void initialize();',`globalThis.app={initialize,setSession,render,destroyRoute:()=>routeAudition.destroy(),routeSelection:()=>routeAudition.selection(),loadAudio,isAudioCurrent,isBusy,submitPending,cancelOperation,getPending:()=>pending,getSession:()=>session,finishOperation,refreshRecovery,startOperation,sendCommand,prepBusy:value=>{setPreparationBusy(value);render();},busy:value=>{loading=value;render();},forgetRecovery:()=>{recovery=null;recoveryUnavailable=true;}};`);
 const ok=value=>({ok:true,json:async()=>value});
 const rejected=(status=503)=>({ok:false,status,json:async()=>({error:{code:'unavailable',message:'Unavailable.'}})});
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
+// A bounded guard, not a presumed count of event-loop turns. The production
+// operation stays busy through the independently asynchronous WebCrypto load.
+async function waitFor(predicate,label) {
+ const deadline=performance.now()+15000;
+ while(!predicate()) { assert.ok(performance.now()<deadline, label); await settle(); }
+}
 function deferred() { let resolve; const promise=new Promise(done=>{resolve=done;}); return {promise,resolve}; }
 const sourceHash='b'.repeat(64), policyHash='c'.repeat(64);
 let preparationBusy=false;
@@ -44,7 +50,7 @@ function graphSession(overrides={}) {
  states:['start','middle','end'].map(id=>({id,name:id,segment_id:`segment-${id}`,layers:[{id:`layer-${id}`,name:id,sound_id:`sound-${id}`,sound_name:id,gain_db:-10}]})),
  edges:[{id:'first',from:'start',to:'middle'},{id:'last',from:'middle',to:'end'},{id:'shortcut',from:'start',to:'end'}],initial_state:'start',route:{state_ids:['start','middle','end'],edge_ids:['first','last']}},...overrides};
 }
-async function harness({capabilities={},stored=[],restoreSession=null}={}) {
+async function harness({capabilities={},stored=[],restoreSession=null,digest=null}={}) {
  preparationBusy=false;
  const elements=new Map();
  for(const match of html.matchAll(/<([a-z][a-z0-9]*)\b[^>]*\bid="([^"]+)"[^>]*>/g))elements.set(match[2],new Element(match[1]));
@@ -53,7 +59,7 @@ async function harness({capabilities={},stored=[],restoreSession=null}={}) {
  let recoveryRead=async()=>ok({scope:'current-server',instanceId:'launch',sessions:[],warnings:[],active:null}),fetchOther=async()=>rejected();
  const bootstrap={projects:[],recipes:[],capabilities:{wavPreparationV1:true,draftAuditionV3:true,portableProjectExportV3:true,explicitGraphV3:true,graphBuildV3:true,graphRouteBuildV3:true,maxActions:15,maxGenerations:8,...capabilities},limits:{}};
  class LocalURL extends URL { static createObjectURL(){const url=`blob:verified-${urls.length}`;urls.push(url);return url;} static revokeObjectURL(url){revoked.push(url);} }
- const context=vm.createContext({isAuthoredTiming,setPreparationBusy:value=>{preparationBusy=value;},mountWavPreparation:options=>{preparationContext=options.context;return {update(){},busy:()=>preparationBusy,isOpen:()=>false};},mountMediaCatalog:()=>({update(){},destroy(){},stopPlayback(){}}),mountSourceWaveform:()=>({update(){},destroy(){}}),mountGraphCanvas:(root,model,callbacks)=>{canvas={model,callbacks};return {update(model){canvas.model=model;},destroy(){}};},sameConstantTempo,LivePlayer,canResubmitPending,Event,console,URLSearchParams,URL:LocalURL,Blob,AbortController,TextEncoder,crypto:{randomUUID:()=>`request-${++id}`,subtle:webcrypto.subtle},setTimeout,
+ const context=vm.createContext({isAuthoredTiming,setPreparationBusy:value=>{preparationBusy=value;},mountWavPreparation:options=>{preparationContext=options.context;return {update(){},busy:()=>preparationBusy,isOpen:()=>false};},mountMediaCatalog:()=>({update(){},destroy(){},stopPlayback(){}}),mountSourceWaveform:()=>({update(){},destroy(){}}),mountGraphCanvas:(root,model,callbacks)=>{canvas={model,callbacks};return {update(model){canvas.model=model;},destroy(){}};},sameConstantTempo,LivePlayer,canResubmitPending,Event,console,URLSearchParams,URL:LocalURL,Blob,AbortController,TextEncoder,crypto:{randomUUID:()=>`request-${++id}`,subtle:digest?{digest}:webcrypto.subtle},setTimeout,
  document:{getElementById:find,createElement:tag=>new Element(tag),createTextNode:text=>Object.assign(new Element(),{textContent:text}),addEventListener(){}},Option,
  window:{location:{hash:'#token=test',pathname:'/',search:''},addEventListener:(...args)=>windowEvents.addEventListener(...args),setTimeout},history:{state:null,replaceState(){}},sessionStorage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)},
  fetch:async(url,options)=>{requests.push({url,options});if(url==='/api/bootstrap')return ok(bootstrap);if(url==='/api/recovery')return recoveryRead();if(restoreSession&&url===`/api/sessions/${restoreSession.id}`)return ok(restoreSession);return fetchOther(url,options);}});
@@ -79,12 +85,15 @@ function dirtySession(kind='source') {
  const s=graphSession({saved:false});s.draft.dirty=true;s.draft.history_dirty=true;s.draft.source_dirty=kind==='source';return s;
 }
 function receipt(a,extra={}) {return {id:'draft-operation',kind:'draft-audition',status:'succeeded',phase:'complete',cancellable:false,cancelRequested:false,sessionId:'session',session:graphSession({artifact:a}),artifact:a,finishedAt:'2026-11-06T01:00:00Z',receiptStatus:'persisted',diagnostics:[],...extra};}
-async function audition({s=graphSession(),mode='default',outcome={},authority=null,a=draftArtifact(s,mode),audio=null}={}) {
- const h=await harness(),poll=deferred();h.app.setSession(s);if(mode==='custom'){custom(h);append(h,'end');}
+async function audition({s=graphSession(),mode='default',outcome={},authority=null,a=draftArtifact(s,mode),audio=null,digest=null}={}) {
+ const h=await harness({digest}),poll=deferred();h.app.setSession(s);if(mode==='custom'){custom(h);append(h,'end');}
  const current=authority||{...s,artifact:a};
  h.fetchWith(async url=>url==='/api/sessions/session/draft-audition'?ok({operationId:'draft-operation'}):url==='/api/operations/draft-operation'?poll.promise:url==='/api/sessions/session'?ok(current):url.startsWith('/api/artifacts/')?audio?audio.promise:wavResponse():rejected());
- h.click('draft-audition');await settle();
- return {h,poll,a,current,complete:async()=>{poll.resolve(ok(receipt(a,{session:{...s,artifact:a},...outcome})));await flush();}};
+ h.click('draft-audition');await waitFor(()=>h.requests.some(x=>x.url==='/api/operations/draft-operation'),'draft audition did not begin polling');
+ return {h,poll,a,current,complete:async()=>{
+  poll.resolve(ok(receipt(a,{session:{...s,artifact:a},...outcome})));
+  await waitFor(()=>!h.app.isBusy(),'draft audition did not finish verification or retirement');
+ }};
 }
 
 
@@ -171,8 +180,34 @@ test('constant current-draft audition binds exact plan and route, clears stale a
   const run=await audition({s,mode,a});const {h}=run;h.click('draft-audition');await settle();assert.equal(h.posts().length,1);
   const request=JSON.parse(h.posts()[0].options.body);assert.equal(request.expectedPlanSha256,s.draft.plan_sha256);assert.equal(request.expectedDraftSha256,s.draft.draft_sha256);
   if(mode==='custom')assert.deepEqual(request.route.stateIds,['start','end']);
-  await run.complete();assert.equal(h.app.isAudioCurrent(),true);assert.equal(h.element('audio-player').paused,true);
+  await run.complete();assert.equal(h.app.isAudioCurrent(),true);assert.equal(h.element('audio-player').paused,true);assert.equal(h.element('audio-player').playCount,0);assert.equal(h.element('audio-player').src,h.urls[0]);assert.equal(h.urls.length,1);
   h.change('route-audition-mode',mode==='custom'?'default':'custom');assert.equal(h.app.isAudioCurrent(),false);assert.equal(h.element('audio-player').getAttribute('src'),null);
+ }
+});
+test('constant draft audition stays unavailable until delayed real WAV digest completes',{timeout:45000},async()=>{
+ for(const mode of ['default','custom']) {
+  const s=tempoSession(),a=draftArtifact(s,mode);a.constantTempo=s.draft.constant_tempo;
+  const release=deferred();let digestCalls=0,verified=false;
+  const run=await audition({s,a,mode,digest:async(...args)=>{
+   digestCalls++;await release.promise;
+   const hash=await webcrypto.subtle.digest(...args);verified=true;return hash;
+  }}),{h}=run;
+  const completion=run.complete();
+  try {
+   await waitFor(()=>digestCalls===1,'WAV digest not entered');
+   // The old six-timer barrier can elapse while verification is still pending.
+   await flush();
+   assert.equal(verified,false,mode);assert.equal(h.app.isBusy(),true,mode);
+   assert.equal(h.app.isAudioCurrent(),false,mode);assert.equal(h.element('audio-player').getAttribute('src'),null,mode);
+   assert.equal(h.urls.length,0,mode);assert.equal(h.element('audio-player').playCount,0,mode);
+  } finally { release.resolve();await completion; }
+  assert.equal(verified,true,mode);assert.equal(digestCalls,1,mode);
+  assert.equal(h.app.isAudioCurrent(),true,mode);assert.equal(h.urls.length,1,mode);
+  assert.equal(h.element('audio-player').src,h.urls[0],mode);
+  assert.equal(h.element('audio-player').paused,true,mode);assert.equal(h.element('audio-player').playCount,0,mode);
+  h.change('route-audition-mode',mode==='custom'?'default':'custom');
+  assert.equal(h.app.isAudioCurrent(),false,mode);assert.equal(h.element('audio-player').getAttribute('src'),null,mode);
+  assert.deepEqual(h.revoked,h.urls,mode);
  }
 });
 test('constant draft audition cancellation, navigation and changed plan reject late results',async()=>{
@@ -180,7 +215,7 @@ test('constant draft audition cancellation, navigation and changed plan reject l
   const s=tempoSession(),a=draftArtifact(s);a.constantTempo=s.draft.constant_tempo;const run=await audition({s,a});
   if(change==='cancel')await run.h.app.cancelOperation();
   else {const next=structuredClone(s);if(change==='navigation')next.id='other';else next.draft.plan_sha256='7'.repeat(64);run.h.app.setSession(next);}
-  await run.complete();assert.equal(run.h.app.isAudioCurrent(),false,change);
+  await run.complete();assert.equal(run.h.app.isAudioCurrent(),false,change);assert.equal(run.h.element('audio-player').getAttribute('src'),null,change);assert.equal(run.h.urls.length,0,change);
  }
 });
 
